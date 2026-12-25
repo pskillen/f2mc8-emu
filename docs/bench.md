@@ -84,11 +84,11 @@ coarse_step_hz=None, fine_step_hz=None)` gives a chip right after a power-on res
   can't be changed later. `crystal_hz` puts a crystal on the main clock's pins; there is none
   without it. `coarse_step_hz` and `fine_step_hz` are what one step of CRTH and CRTL takes off the
   main CR clock: 260,000 and 17,000 Hz by default. [`clocks.md`](clocks.md) has more on all of them.
-- If a cycle isn't a whole number of picoseconds, its end is rounded down, and the remainder
-  isn't lost: cycle n ends `n * 16 * 10**12 // main_cr_hz` after the waits, as long as nothing
-  has changed the clock. A change drops the remainder, and counting starts anew from there. The edges of the
-  divided machine clock are ends of cycles, so the same goes for them and for what a peripheral
-  does at one of them.
+- If a cycle isn't a whole number of picoseconds, its end is rounded down, and the remainder isn't
+  lost: cycle n ends `n * 16 * 10**12 // main_cr_hz` after the waits, as long as nothing has changed
+  the clock. A change drops the remainder, and counting starts anew from there. The edges of the
+  divided machine clock are ends of cycles, so the same goes for them and for what a peripheral does
+  at one of them.
 - `image` is what is in [flash](#flash) from the start.
 - `seed` decides everything that is undefined on a chip. The same seed gives the same
   values each time.
@@ -286,9 +286,10 @@ self.assertEqual((stop.reason, stop.register), ("unbuilt", "WPCR"))
 
 A register that isn't modelled can still be read as long as nothing has written it: it gives its
 reset value. Those with bits that no document gives a reset value for can't, and stop with
-`unbuilt`: ECCR, FSR, FSR3, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the dictionary
-`bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset value
-passes even without a peripheral behind it. To exclude that, assert `bench.machine.notes == {}`.
+`unbuilt`: ECCR, FSR, FSR3, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
+dictionary `bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset
+value passes even without a peripheral behind it. To exclude that, assert
+`bench.machine.notes == {}`.
 
 **`allow`** names one reason, or several in a tuple, for which no error is raised:
 `bench.idle(100, allow="reset")`. The call then returns where it was stopped. A refused read

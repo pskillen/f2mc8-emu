@@ -20,10 +20,10 @@ so a cycle takes 4 µs, until the program [selects another clock](clocks.md). Th
 division is kept, so the time after any number of cycles is exact, rounded down to a picosecond.
 Only what is left of a picosecond when a clock changes is dropped.
 
-A reset first waits for the oscillators (MN702-00009 p. 24, 25 and 64): after a power-on 32
-cycles of the sub-CR clock, and then, as after any other reset, 1,024 cycles of the main CR
-clock. Another reset waits for the sub-CR clock too if a program has switched it off. With the usual frequencies that is 0.576 ms after a power-on and 0.256 ms otherwise. The
-7 cycles of the reset itself follow.
+A reset first waits for the oscillators (MN702-00009 p. 24, 25 and 64): after a power-on 32 cycles
+of the sub-CR clock, and then, as after any other reset, 1,024 cycles of the main CR clock. Another
+reset waits for the sub-CR clock too if a program has switched it off. With the usual frequencies
+that is 0.576 ms after a power-on and 0.256 ms otherwise. The 7 cycles of the reset itself follow.
 
 `Machine.reset_ps` is the time of the last reset itself, before all that. If a block of the chip
 made it, that can be in the middle of an instruction, whose end the waits begin at. A run that
