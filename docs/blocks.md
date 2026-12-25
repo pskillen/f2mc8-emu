@@ -25,11 +25,11 @@ is where MN702-00009 starts to describe the registers.
 | Ports, pull-ups and analogue inputs | stops | PUL0, PUL1, PUL6, PULG, AIDRL | 82 |
 | Bank pointers at 0078 | **built** | no name | 6 |
 | System configuration | stops; if its writes are logged, output pins follow bits 7, 6 and 0 | SYSC | 606 |
-| Clocks and standby | stops | WATR, PLLC, SYCC, STBC, SYCC2, STBC2 | 28 |
-| Reset source | stops | RSRR | 67 |
+| Clocks and standby | **built**, but for the subclock and for stop, time-base timer and watch mode, which stop with `unbuilt-mode`; [clocks.md](clocks.md) | WATR, PLLC, SYCC, STBC, SYCC2, STBC2 | 28 |
+| Reset source | **built** | RSRR | 67 |
 | Interrupt levels | **built** | ILR0, ILR1, ILR2, ILR3, ILR4, ILR5 | 73 |
-| Time-base timer | stops | TBTC | 96 |
-| Watchdog | stops | WDTC | 107 |
+| Time-base timer | **built** | TBTC | 96 |
+| Watchdog | **built**, by software and by hardware; the watch prescaler as its clock stops with `unbuilt-mode` | WDTC | 107 |
 | Watch prescaler | stops | WPCR | 120 |
 | Wild registers | stops | WREN, WROR, WRARH0, WRARL0, WRDR0, WRARH1, WRARL1, WRDR1, WRARH2, WRARL2, WRDR2 | 129 |
 | 8/16-bit composite timers | stops | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
@@ -47,15 +47,12 @@ is where MN702-00009 starts to describe the registers.
 | UART/SIO baud rate | stops | PSSR0, BRSR0 | 490 |
 | I2C | stops | IBCR00, IBCR10, IBSR0, IDDR0, IAAR0, ICCR0 | 514 |
 | Flash control | stops | FSR2, FSR, SWRE0, FSR3, FSR4 | 563 |
-| Stored settings | stops | CRTH, CRTL, CRTDA, WDTH, WDTL | 585 |
+| Stored settings | **built**, but for a change of CRTDA, which stops with `unbuilt-mode` | CRTH, CRTL, CRTDA, WDTH, WDTL | 585 |
 | Comparator | stops | CMR0C | 601 |
 
 Also missing:
 
-- **clocks**: [time](time.md) passes at the speed that a reset sets, and a program can't
-  change it;
-- **interrupts from peripherals**: requests are taken by their levels, but nothing on these
-  chips raises one yet;
+- **interrupts from peripherals**: only the time-base timer raises a request yet;
 - **the pins from outside**: the [board](board.md) can drive and pull pins, but nothing on
   these chips reads them yet;
 - **flash writes by the program**: they stop with `unbuilt`. `Machine.load` is the

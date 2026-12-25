@@ -23,6 +23,7 @@ _TIME_FROM = {"table": lib.TIME_TABLE, "extras": lib.TIME_EXTRAS}
 _RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
 _BANK_POINTERS = 0x0078
 _MODE_BYTE = 0xFFFD
+_WATCHDOG_ID = 0xFFBE
 _LOG_ROOM = 512  # entries taken in one go
 _TESTED = ("mb95f636k", "xt95f636k", "cpu")  # the others differ from these in memory and pins
 # Trouble with a pin that has come about before the step that would be next
@@ -379,8 +380,9 @@ class Machine:
     cleared at any time. After a run that was interrupted from the keyboard, its last entries
     come with the next run or reset.
 
-    docs/time.md is about time_from, "table" or "extras", and the frequencies of the two
-    oscillators in the chip. Chip "cpu" keeps no time and takes none of them.
+    docs/time.md is about time_from, "table" or "extras", and docs/clocks.md about the settings
+    in Hz: the two oscillators in the chip, a crystal, and the steps by which a program trims the
+    main CR clock. Chip "cpu" keeps no time and takes none of them.
     """
 
     def __init__(
@@ -394,6 +396,9 @@ class Machine:
         time_from=None,
         main_cr_hz=None,
         sub_cr_hz=None,
+        crystal_hz=None,
+        coarse_step_hz=None,
+        fine_step_hz=None,
     ):
         if type(seed) is not int or not 0 <= seed < 1 << 64:
             raise ValueError(f"seed must be 0 to 2**64 - 1, not {seed!r}")
@@ -416,6 +421,9 @@ class Machine:
         self._set_clock("time_from", lib.OPT_TIME_FROM, _TIME_FROM.get(time_from))
         self._set_clock("main_cr_hz", lib.OPT_MAIN_CR_HZ, main_cr_hz)
         self._set_clock("sub_cr_hz", lib.OPT_SUB_CR_HZ, sub_cr_hz)
+        self._set_clock("crystal_hz", lib.OPT_CRYSTAL_HZ, crystal_hz)
+        self._set_clock("coarse_step_hz", lib.OPT_COARSE_STEP_HZ, coarse_step_hz)
+        self._set_clock("fine_step_hz", lib.OPT_FINE_STEP_HZ, fine_step_hz)
         self._planned = []  # (time, order, function) of `at`, the earliest first
         self._plans = 0  # how many there have been
         self._attached = []  # (device, names of its pins)
@@ -1012,6 +1020,14 @@ class Machine:
                 f"main CR clock {self._option(lib.OPT_MAIN_CR_HZ):,} Hz",
                 f"sub-CR clock {self._option(lib.OPT_SUB_CR_HZ):,} Hz",
             ]
+            if self.chip != "test":
+                crystal = self._option(lib.OPT_CRYSTAL_HZ)
+                found += [
+                    f"crystal {crystal:,} Hz" if crystal else "no crystal",
+                    f"trim steps {self._option(lib.OPT_COARSE_STEP_HZ):,} Hz "
+                    f"and {self._option(lib.OPT_FINE_STEP_HZ):,} Hz",
+                    self._watchdog(),
+                ]
         found += [f"{reason} {policy}" for reason, policy in self._policies.items()]
         for addr, reads in self._logged.items():
             gives = "" if reads is None else f", reads give {reads:02x}"
@@ -1019,6 +1035,16 @@ class Machine:
         if self.chip not in _TESTED:
             found.append("this member of the series is untested")
         return tuple(found)
+
+    def _watchdog(self):
+        """Which watchdog the two bytes in flash choose, MN702-00009 p. 588."""
+        if not any(info & lib.MEM_WRITTEN for info in self._mem_info(_WATCHDOG_ID, 2)):
+            return "no hardware watchdog, as the image has no bytes at ffbe and ffbf"
+        chosen = self.ram.peek(_WATCHDOG_ID, 2)
+        if chosen == b"\xa5\x96":
+            return "watchdog started by software (a596 at ffbe)"
+        sleeps = ", not in sleep" if chosen == b"\xa5\x97" else ""
+        return f"watchdog started by hardware{sleeps} ({chosen.hex()} at ffbe)"
 
     # ---- The log ----
 

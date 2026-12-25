@@ -249,12 +249,16 @@ static void test_clock_options(void)
         {F2MC8_OPT_TIME_FROM, F2MC8_TIME_TABLE, F2MC8_TIME_EXTRAS, F2MC8_TIME_TABLE},
         {F2MC8_OPT_MAIN_CR_HZ, 1000000, 100000000, 4000000},
         {F2MC8_OPT_SUB_CR_HZ, 10000, 1000000, 100000},
+        {F2MC8_OPT_CRYSTAL_HZ, 1000000, 100000000, 0},
+        {F2MC8_OPT_COARSE_STEP_HZ, 0, 1000000, 260000},
+        {F2MC8_OPT_FINE_STEP_HZ, 0, 1000000, 17000},
     };
+    const size_t count = sizeof options / sizeof options[0];
     f2mc8 *m = create_chip(1);
     int64_t value;
     size_t i;
 
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < count; i++) {
         const uint32_t option = options[i].option;
 
         CHECK(f2mc8_get_option(m, option, &value) == F2MC8_OK && value == options[i].usual);
@@ -265,7 +269,7 @@ static void test_clock_options(void)
         CHECK(f2mc8_get_option(m, option, &value) == F2MC8_OK && value == options[i].lowest);
     }
     CHECK(f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK);
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < count; i++)
         CHECK(f2mc8_set_option(m, options[i].option, options[i].lowest) == F2MC8_E_UNSUPPORTED);
     f2mc8_destroy(m);
 }

@@ -161,7 +161,7 @@ class TimeTest(unittest.TestCase):
     def test_the_bare_processor_keeps_none(self):
         m = Machine("cpu")
         self.assertIsNone(m.time_ps)
-        self.assertNotIn("time", str(m.report()))
+        self.assertNotRegex(str(m.report()), r"(?m)^  time|time from")
         for use in (lambda: m.run_for(ms=1), lambda: m.at(0, print),
                     lambda: Machine("cpu", time_from="table"),
                     lambda: Machine("cpu", main_cr_hz=4_000_000)):
