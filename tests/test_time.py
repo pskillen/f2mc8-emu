@@ -495,7 +495,11 @@ class SeveralWritesTest(unittest.TestCase):
     def test_a_refused_step_books_nothing(self):
         m = self.refused(f"MOV 0x11,#5\nMOVW A,#0x{TOGGLE:02x}07\nMOVW 0x12,A", before=2)
         m.run_for(cycles=50)
-        self.assertEqual(m.log, [])
+        # An event that nobody meant would find an empty slot, and be counted.
+        m.load(assemble(".org 0x9100\nMOV A,0x17"))
+        m.reg.pc = 0x9100
+        m.run(max_instructions=1)
+        self.assertEqual((m.reg.a & 0xFF, m.log), (0, []))
 
     def test_a_refused_step_takes_no_event_back(self):
         m = self.refused(
