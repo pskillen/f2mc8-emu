@@ -1,5 +1,6 @@
 """The whole chip: memory areas, registers, stops, the log, pins and calls."""
 
+import copy
 import ctypes
 import dataclasses
 import gc
@@ -87,8 +88,32 @@ class StopTest(unittest.TestCase):
             m.run_for(cycles=1000)
         self.assertEqual(caught.exception.stop, stop)
         message = str(caught.exception)
-        self.assertIn(f"{reason} at PC {stop.pc:04x}: {text}", message)
+        self.assertTrue(message.startswith(f"{reason} at PC {stop.pc:04x}"), message)
+        self.assertIn(f": {text}", message)
         self.assertNotIn("\n", message)
+
+    def test_the_text_shows_the_instruction(self):
+        for code, start in (
+            (load(0x0004), "no-memory at PC 9000 (MOV A,ext(0x0004)): read of 0004"),
+            (store_dir(0x56, 1), "unbuilt at PC 9000 (MOV 0x56,#0x01): write of 01 to SMC10"),
+            (b"\xfc\xfe", "cycle-limit at PC 9000 (BNZ 0x9000): the limit"),
+            (b"\x44", "undefined-opcode at PC 9000: 44 isn't"),
+            (b"\x60\x00", "fetch-unwritten at PC 9000: code at 9002"),  # cut short
+            (jump(0x0200), "fetch-unwritten at PC 0200: code at 0200"),
+            (jump(0x0000), "fetch-forbidden at PC 0000: code at PDR0"),
+        ):
+            with self.subTest(start), self.assertRaises(StopError) as caught:
+                machine(code).run_until(pc=0xFFF0, max_cycles=100)
+            self.assertTrue(str(caught.exception).startswith(start), str(caught.exception))
+        # At the end of memory, and without a start.
+        m = Machine(image={0xFFFF: b"\x11"})
+        with self.assertRaisesRegex(StopError, "^not-started at PC [0-9a-f]{4}: "):
+            m.run_for(cycles=100)
+        m.reg.pc = 0xFFFF
+        with self.assertRaisesRegex(StopError, r"^divide-by-zero at PC ffff \(DIVU A\): "):
+            m.run_for(cycles=100)
+        again = copy.copy(StopError(m.run(max_cycles=1), "x", "y", "NOP"))
+        self.assertEqual(str(again), "divide-by-zero at PC ffff (NOP): y (instead of x)")
 
     def test_undefined_opcode(self):
         self.check(machine(b"\x44"), "undefined-opcode", "44 isn't an instruction",
@@ -131,6 +156,18 @@ class StopTest(unittest.TestCase):
         m = machine(b"\xe5\x01\x23", b"\x30")
         m.ram[0x123:0x126] = bytes(3)
         self.check(m, "read-unwritten", "read of 0126", pc=CODE + 3, addr=0x126, access="read")
+
+    def test_what_to_do_about_an_unwritten_byte(self):
+        def set_it(m):
+            m.ram[0x0123] = 1
+
+        for cure in (set_it, lambda m: m.note("read-unwritten")):
+            m = machine(load(0x0123))
+            self.check(m, "read-unwritten", "read of 0123, which nothing has written since "
+                       "power-on; set m.ram[0x0123] first, or count such reads with "
+                       'm.note("read-unwritten")', pc=CODE, addr=0x123, access="read")
+            cure(m)
+            self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
 
     def test_no_memory(self):
         for addr in (
@@ -555,6 +592,23 @@ class CallTest(unittest.TestCase):
             m.call(0x0000, sp=0x400)
         self.assertEqual(everything(m), before)
 
+    def test_an_interrupted_call_stays_in_the_routine(self):
+        m = self.machine(PUSHW_A, NOP * 200, b"\x50", RET)
+        before, take = m.instructions, m._take_log
+
+        def interrupted():
+            take()
+            if m.instructions > before:
+                raise KeyboardInterrupt
+
+        with unittest.mock.patch.object(m, "_take_log", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                m.call(self.ROUTINE, a=0x1234, sp=0x400, max_cycles=100)
+        self.assertGreater(m.reg.pc, self.ROUTINE)
+        self.assertEqual((m.reg.sp, m.ram[0x3FC:0x400]), (0x3FC, b"\x12\x34\0\0"))
+        m.run_until(pc=0x0000)
+        self.assertEqual((m.reg.a, m.reg.sp), (0x1234, 0x400))
+
     def test_a_routine_that_doesnt_return(self):
         m = self.machine(PUSHW_A, jump(self.ROUTINE + 1))
         with self.assertRaisesRegex(StopError, "cycle-limit.*instead of returning from a000"):
@@ -817,14 +871,46 @@ class LogTest(unittest.TestCase):
             parts.call(CODE, sp=0x400)
         self.assertRegex(
             str(caught.exception),
-            r"^log-limit at PC \w{4}: m.log has reached its limit of 1 entries; go on after "
-            r"m.log.clear\(\) or with a higher m.log_limit \(instead of returning from 9000\)$",
+            r"^log-limit at PC \w{4} \(MOV 0x00,#0x01\): m.log has reached its limit of 1 "
+            r"entries; go on after m.log.clear\(\) or with a higher m.log_limit \(instead of returning from 9000\)$",
         )
         self.assertEqual(parts.reg.sp, 0x3FE)
         parts.log_limit = None
         self.assertEqual(parts.run_until(pc=0x0000).pc, 0x0000)
         self.assertEqual((parts.reg.sp, parts.log), (0x400, whole.log))
         self.assertEqual((parts.cycles, parts.instructions), (whole.cycles, whole.instructions))
+
+    def test_a_call_with_the_log_at_its_limit_changes_nothing(self):
+        m = machine(store_dir(0x00, 1), RET, log_limit=1)
+        m.log_register(0x00)
+        m.call(CODE, a=1, sp=0x400)
+        before = everything(m)
+        for _ in range(2):
+            with self.assertRaisesRegex(StopError, r"^log-limit at PC 9000 .*calling 9000\)$"):
+                m.call(CODE, a=2, sp=0x300)
+            self.assertEqual(everything(m), before)
+        m.log.clear()
+        self.assertEqual(m.call(CODE, a=2).a, 2)
+
+    def test_a_call_counts_what_an_interrupted_run_left_in_the_core(self):
+        m = machine(store_dir(0x00, 1), RET, log_limit=1)
+        m.log_register(0x00)
+        take = m._take_log
+
+        def interrupted():
+            if m.instructions:
+                raise KeyboardInterrupt
+            take()
+
+        with unittest.mock.patch.object(m, "_take_log", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                m.run(max_instructions=1)
+        self.assertEqual((m.log, m.instructions), ([], 1))
+        before = everything(m)[:-1]  # all but the log
+        with self.assertRaisesRegex(StopError, "^log-limit .*calling 9000"):
+            m.call(CODE, sp=0x400)
+        self.assertEqual(everything(m)[:-1], before)
+        self.assertEqual([entry.value for entry in m.log], [1])
 
     def test_what_is_met_together_with_the_limit_of_the_log(self):
         def loop():

@@ -6,7 +6,8 @@ import weakref
 from dataclasses import dataclass
 
 from . import _library as lib
-from .images import ImageError, read_image
+from .asm import decode
+from .images import IN_PIECES, ImageError, read_image
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
@@ -38,17 +39,20 @@ class Stop:
 class StopError(Exception):
     """A run ended for another reason than the one asked for. `stop` has the details.
 
-    `what` says what happened, if there is more to say than `stop` knows.
+    `what` says what happened, if there is more to say than `stop` knows. `instruction` is the
+    one at PC, as text, or "" if there is none.
     """
 
-    def __init__(self, stop: Stop, instead_of: str = "", what: str = ""):
-        super().__init__(stop, instead_of, what)
+    def __init__(self, stop: Stop, instead_of: str = "", what: str = "", instruction: str = ""):
+        super().__init__(stop, instead_of, what, instruction)
         self.stop = stop
         self.instead_of = instead_of
         self.what = what
+        self.instruction = instruction
 
     def __str__(self):
-        text = f"{self.stop.reason} at PC {self.stop.pc:04x}: {self.what or _explain(self.stop)}"
+        where = f"{self.stop.pc:04x}" + (f" ({self.instruction})" if self.instruction else "")
+        text = f"{self.stop.reason} at PC {where}: {self.what or _explain(self.stop)}"
         return f"{text} (instead of {self.instead_of})" if self.instead_of else text
 
 
@@ -139,7 +143,10 @@ def _explain(stop):
         case "fetch-forbidden":
             return f"{did}, where there is no RAM or flash"
         case "read-unwritten":
-            return f"{did}, which nothing has written since power-on"
+            return (
+                f"{did}, which nothing has written since power-on; set m.ram[{stop.addr:#06x}] "
+                'first, or count such reads with m.note("read-unwritten")'
+            )
         case "no-memory":
             return f"{did}, where this chip has nothing; are SP and the pointers right?"
         case "unbuilt" if is_flash:
@@ -364,10 +371,13 @@ class Machine:
         bytes need base, the address of the first byte.
         """
         pieces = read_image(image, base)
+        hint = "" if base is None else IN_PIECES
         for address, data in pieces.items():
             for addr, info in enumerate(self._mem_info(address, len(data)), address):
                 if info & lib.MEM_KIND != lib.MEM_FLASH:
-                    raise ImageError(f"{addr:#06x} is in the image, but isn't flash on {self.chip}")
+                    raise ImageError(
+                        f"{addr:#06x} is in the image, but isn't flash on {self.chip}{hint}"
+                    )
         for address, data in pieces.items():
             self._library.f2mc8_load(self._handle, address, data, len(data))
 
@@ -421,6 +431,9 @@ class Machine:
 
         Registers that aren't given keep their values. Afterwards PC is what it was.
         If the routine doesn't return, StopError is raised and the machine stays there.
+        An interrupt from the keyboard also leaves PC and SP as they are in the routine, with
+        the return address 0000 on the stack. Set both before you use the machine again, or
+        finish the routine with run_until(pc=0x0000).
         """
         if _address(addr) == 0x0000:
             raise ValueError("there is no routine at 0000: it is the address that call returns to")
@@ -440,6 +453,9 @@ class Machine:
             raise ValueError(f"no RAM below SP {caller_sp:04x} for the return address")
         if stack < (self.stack_floor or 0):
             raise ValueError(f"SP {caller_sp:04x} leaves no room above the stack floor")
+        self._take_log()
+        if self._log_is_at_its_limit():
+            self._expect(self._stop_here(_LOG_LIMIT, self.log_limit), (), f"calling {addr:04x}")
 
         self._library.f2mc8_poke(self._handle, stack, bytes(2), 2)
         regs.sp, regs.pc = stack, addr
@@ -546,8 +562,21 @@ class Machine:
 
     def _expect(self, stop, reasons, wanted, what=""):
         if stop.reason not in reasons:
-            raise StopError(stop, wanted, what)
+            raise StopError(stop, wanted, what, self._instruction_at(stop))
         return stop
+
+    def _instruction_at(self, stop):
+        """The instruction that a run stopped at, as text, or "" if it isn't all there."""
+        if stop.opcode is None:
+            return ""
+        data = b""
+        for addr, info in enumerate(self._mem_info(stop.pc, min(3, 0x10000 - stop.pc)), stop.pc):
+            is_memory = info & lib.MEM_KIND in (lib.MEM_RAM, lib.MEM_FLASH)
+            if not is_memory or not info & lib.MEM_WRITTEN:
+                break
+            data += self.ram.peek(addr)
+        found = decode(data, stop.pc) if data else None
+        return found.text if found and not found.is_data else ""
 
     def _stop(self, stop):
         reason = self._library.f2mc8_reason_name(stop.reason).decode("ascii")

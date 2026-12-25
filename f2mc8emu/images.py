@@ -5,6 +5,10 @@ import re
 from pathlib import Path
 
 _UPPER_SHIFTS = {2: 4, 4: 16}  # record type: how far its value is shifted
+IN_PIECES = (
+    "; an image for flash with a gap in it has to be loaded in pieces, {address: bytes}, "
+    "or from a .hex file"
+)
 _RECORD = re.compile(rb":(?:[0-9A-Fa-f]{2}){5,}")
 
 
@@ -22,7 +26,7 @@ def read_image(image, base=None) -> dict[int, bytes]:
                 raise ImageError("a dict image must be {address: bytes}")
         return _checked({address: bytes(data) for address, data in image.items()})
     if isinstance(image, (bytes, bytearray, memoryview)):
-        return _checked({_base(base, "an image of bytes"): bytes(image)})
+        return _checked({_base(base, "an image of bytes"): bytes(image)}, hint=IN_PIECES)
     if isinstance(image, (str, os.PathLike)):
         path = Path(image)
         kind = path.suffix.lower()
@@ -31,7 +35,8 @@ def read_image(image, base=None) -> dict[int, bytes]:
                 raise ImageError(f"{path}: base is only for a .bin file: a .hex file has addresses")
             return _checked(parse_hex(path.read_bytes(), str(path)), f"{path}: ")
         if kind == ".bin":
-            return _checked({_base(base, f"{path}: a .bin file"): path.read_bytes()}, f"{path}: ")
+            pieces = {_base(base, f"{path}: a .bin file"): path.read_bytes()}
+            return _checked(pieces, f"{path}: ", IN_PIECES)
         raise ImageError(f"{path}: an image file must end in .hex or .bin")
     raise ImageError(f"an image is a path, bytes or a dict, not {type(image).__name__}")
 
@@ -44,7 +49,7 @@ def _base(base, what):
     return base
 
 
-def _checked(pieces, where=""):
+def _checked(pieces, where="", hint=""):
     pieces = {address: data for address, data in sorted(pieces.items()) if data}
     if not pieces:
         raise ImageError(f"{where}the image is empty")
@@ -53,6 +58,7 @@ def _checked(pieces, where=""):
         if address < 0 or address + len(data) > 0x10000:
             raise ImageError(
                 f"{where}{len(data)} bytes at {address:#06x} don't fit the 64 KB address space"
+                f"{hint}"
             )
         if address < end:
             raise ImageError(f"{where}address {address:#06x} is given twice")
@@ -100,7 +106,7 @@ def parse_hex(text: bytes, name: str = "Intel HEX") -> dict[int, bytes]:
             memory[at] = byte
     if not ended:
         raise ImageError(f"{name}: no end record, so the file may be cut short")
-    return _joined(memory)
+    return joined(memory)
 
 
 def _check_extra_record(where, address, kind, data):
@@ -118,7 +124,7 @@ def _check_extra_record(where, address, kind, data):
         )
 
 
-def _joined(memory):
+def joined(memory):
     pieces = {}
     previous = None
     for address in sorted(memory):
