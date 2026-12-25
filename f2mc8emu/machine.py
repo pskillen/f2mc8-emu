@@ -73,7 +73,7 @@ class CallResult:
     cycles: int
     cycles_with_extras: int
     instructions: int
-    lowest_sp: int | None  # None if the routine pushed nothing
+    lowest_sp: int | None  # by the routine's own pushes, not its return address; None: no push
 
 
 @dataclass(frozen=True)
@@ -417,7 +417,8 @@ class Machine:
         regs.sp, regs.pc = stack, addr
         self._set_regs(regs)
         self._library.f2mc8_forget(self._handle)
-        self._lowest_sp = self.lowest_sp
+        # The processor's own CALL would have pushed it, so the machine's count has it.
+        self._lowest_sp = min(stack, 0xFFFF if self.lowest_sp is None else self.lowest_sp)
         self._library.f2mc8_restart_lowest_sp(self._handle)
         before = self._counts()
         stop = self._run(max_cycles, None, 0x0000, caller_sp)
@@ -528,7 +529,10 @@ class Machine:
 
     @property
     def lowest_sp(self) -> int | None:
-        """The lowest address pushed to since the last reset, or None."""
+        """The lowest address pushed to since the last reset, or None.
+
+        The return address that `call` puts on the stack is included.
+        """
         found = [n for n in (self._lowest_sp, _push(self._counts().lowest_sp)) if n is not None]
         return min(found, default=None)
 

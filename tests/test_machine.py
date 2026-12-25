@@ -469,6 +469,18 @@ class CallTest(unittest.TestCase):
         m.reset("pin")
         self.assertIsNone(m.lowest_sp)
 
+    def test_the_machines_lowest_sp_has_the_return_address(self):
+        m = self.machine(RET, PUSHW_A, b"\x50", RET)
+        self.assertIsNone(m.lowest_sp)
+        self.assertIsNone(m.call(self.ROUTINE, sp=0x480).lowest_sp)
+        self.assertEqual(m.lowest_sp, 0x47E)
+        self.assertEqual(m.call(self.ROUTINE + 1, sp=0x480).lowest_sp, 0x47C)
+        self.assertEqual(m.lowest_sp, 0x47C)
+        m.call(self.ROUTINE, sp=0x480)
+        self.assertEqual(m.lowest_sp, 0x47C)
+        m.call(self.ROUTINE, sp=0x300)
+        self.assertEqual(m.lowest_sp, 0x2FE)
+
     def test_an_image_without_a_start(self):
         m = Machine(image=RET, base=self.ROUTINE)
         self.assertFalse(m.started)
