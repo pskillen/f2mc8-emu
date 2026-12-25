@@ -706,8 +706,8 @@ class Machine:
     def assumed(self) -> dict[int, int]:
         """How often each point of docs/assumptions.md was relied on since the machine was made.
 
-        The keys are their numbers. Points that weren't are left out. So is 14, which nothing counts: every
-        cycles_with_extras rests on it.
+        The keys are their numbers. Points that weren't are left out. So is 14, which nothing
+        counts: every cycles_with_extras rests on it.
         """
         counts = {}
         for number in ASSUMPTIONS:

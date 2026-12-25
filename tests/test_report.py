@@ -48,7 +48,8 @@ class HalvesTest(unittest.TestCase):
             with self.subTest(code):
                 m = called(code)
                 self.assertEqual((m.assumed, whats(m)), ({number: 1}, []))
-                self.assertRegex(str(m.report()), rf"\n  assumption {number}  .* \(relied on once\)\n")
+                self.assertRegex(str(m.report()),
+                                 rf"\n  assumption {number}  .* \(relied on once\)\n")
         self.assertRegex(str(m.report()), r"\n  assumption 11  .* \(not relied on\)\n")
         self.assertIn("assumption 14  How many cycles the known extras take (in every count",
                       str(m.report()))

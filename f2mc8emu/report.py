@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 class Assumption(NamedTuple):
     title: str
-    always: bool  # whether it goes in the first half of a report; docs/report.md has the reasons
+    always: bool  # whether it goes in a report's first half; docs/report.md has the reasons
 
 
 # The points of docs/assumptions.md, by number, with the titles they have there.
@@ -61,8 +61,9 @@ class Report:
     """The state of a machine's counts when it was asked. `str` gives all of it as text.
 
     A test can end with `self.assertFalse(m.report().unusual)`; docs/report.md says what that
-    covers. Code that reads PS leaves assumption 1 or 2 there most of the time. All counts are since the machine was made, except
-    lowest_sp, which starts again at a reset.
+    covers. Code that reads PS leaves assumption 1 or 2 there most of the time.
+
+    All counts are since the machine was made, except lowest_sp, which starts again at a reset.
     """
 
     chip: str
