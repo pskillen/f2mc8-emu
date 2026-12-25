@@ -775,6 +775,28 @@ class SleepTest(unittest.TestCase):
         self.assertIn(len(calls), (20, 21, 22))
         self.assertEqual(m.run(max_ms=15_000, max_instructions=100).reason, "time")
 
+    def test_a_call_puts_the_sleep_back(self):
+        m = self.sleeper(i=0, delay=200, after="""
+            INCW IX
+            MOV 0x18,#1
+            .org 0x9100
+            INCW EP
+            RET""")
+        m.run(max_instructions=7)
+        m.call(0x9100)
+        self.assertEqual((m.reg.ep, m.reg.ix, m.reg.pc), (1, 0, 0x9013))
+        self.assertEqual(m.run(max_cycles=20).reason, "cycle-limit")
+        self.assertEqual((m.reg.ix, m.cycles_asleep), (0, 20))
+        # A request that comes during a call wakes the program after it.
+        while m.time_ps < at(26 + 200):
+            m.call(0x9100)
+        m.run(max_instructions=1)
+        self.assertEqual((m.reg.ix, m.cycles_asleep), (1, 20))
+        # One that was awake stays so.
+        m = self.sleeper(i=0, after=".org 0x9100\nRET")
+        m.call(0x9100, sp=0x0400)
+        self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+
     def test_many_short_sleeps(self):
         # Three of 8 s: the ten seconds are those of one sleep.
         m = chip(f"MOV 0x79,#0xcf\nMOV 0x10,#244\nMOV 0x12,#{RAISE + AGAIN + 5}\n"

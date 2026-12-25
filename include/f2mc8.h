@@ -79,6 +79,10 @@ int f2mc8_get_regs(const f2mc8 *m, f2mc8_regs *regs);
 /* Also makes a machine runnable that hasn't started, and wakes one that sleeps. Keeps what is known about the previous
    instruction. */
 int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs);
+/* Whether the processor sleeps, 0 or 1. To set 1 puts it back to sleep, for a caller that has set its registers in
+   between; a request that wakes it still does. Setting 1 gives F2MC8_E_UNSUPPORTED on chip "cpu" and before a start. */
+int f2mc8_get_asleep(const f2mc8 *m, uint32_t *asleep);
+int f2mc8_set_asleep(f2mc8 *m, uint32_t asleep);
 /* Forgets the previous instruction, as if the present state had been there for long. */
 int f2mc8_forget(f2mc8 *m);
 

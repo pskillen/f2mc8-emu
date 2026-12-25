@@ -218,6 +218,8 @@ _CHECKED = {
     "f2mc8_get_option": (_Machine, c_uint32, POINTER(c_int64)),
     "f2mc8_get_regs": (_Machine, POINTER(Regs)),
     "f2mc8_set_regs": (_Machine, POINTER(Regs)),
+    "f2mc8_get_asleep": (_Machine, POINTER(c_uint32)),
+    "f2mc8_set_asleep": (_Machine, c_uint32),
     "f2mc8_forget": (_Machine,),
     "f2mc8_get_counts": (_Machine, POINTER(Counts)),
     "f2mc8_restart_lowest_sp": (_Machine,),

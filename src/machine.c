@@ -294,6 +294,28 @@ int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs)
     return F2MC8_OK;
 }
 
+int f2mc8_get_asleep(const f2mc8 *m, uint32_t *asleep)
+{
+    if (m == NULL || asleep == NULL)
+        return F2MC8_E_ARG;
+    *asleep = m->asleep;
+    return F2MC8_OK;
+}
+
+int f2mc8_set_asleep(f2mc8 *m, uint32_t asleep)
+{
+    if (m == NULL || asleep > 1)
+        return F2MC8_E_ARG;
+    if (asleep && (m->chip == NULL || m->state != STARTED))
+        return F2MC8_E_UNSUPPORTED;
+    if (asleep)
+        f2mc8_sleep(m);
+    else
+        m->asleep = false;
+    m->log_was_full = false;
+    return F2MC8_OK;
+}
+
 int f2mc8_forget(f2mc8 *m)
 {
     if (m == NULL)

@@ -150,6 +150,9 @@ goes on to its end only if it has a limit of time. A run that is limited by inst
 also ends so, after ten seconds in which nothing woke it, neither an event nor a function
 given to `at`.
 
+Setting a register from the test, as in `m.reg.pc = 0x9000`, also ends a sleep. `call` puts it
+back: the routine runs, and the program then sleeps on unless a request has come.
+
 ## Resets
 
 If the program or a block resets the chip, the run ends with the reason `reset`, after the

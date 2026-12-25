@@ -175,6 +175,8 @@ static void test_errors(void)
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_UNSUPPORTED);
     CHECK(f2mc8_set_option(m, F2MC8_OPT_MAIN_CR_HZ, 4000000) == F2MC8_E_UNSUPPORTED);
     CHECK(f2mc8_get_option(m, F2MC8_OPT_TIME_FROM, &value) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_set_asleep(m, 1) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_set_asleep(m, 0) == F2MC8_OK);
     CHECK(get_counts(m).time_ps == F2MC8_NO_TIME);
     f2mc8_destroy(m);
 }
@@ -348,6 +350,8 @@ static void test_steps_of_a_sleeper(void)
     f2mc8 *m = NULL;
     f2mc8_step_info info;
     f2mc8_stop stop;
+    f2mc8_regs regs;
+    uint32_t asleep;
     size_t i;
 
     CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
@@ -362,6 +366,15 @@ static void test_steps_of_a_sleeper(void)
     }
     CHECK(stop.reason == F2MC8_STOP_ASLEEP);
     CHECK(get_counts(m).cycles_asleep == 100 - 4 - 4);     /* since the end of the second MOV */
+    CHECK(run(m, 0, 1000) == F2MC8_STOP_ASLEEP);
+
+    /* So do registers that are set, but the sleep can be put back. */
+    regs = get_regs(m);
+    CHECK(f2mc8_get_asleep(m, &asleep) == F2MC8_OK && asleep == 1);
+    CHECK(f2mc8_set_regs(m, &regs) == F2MC8_OK);
+    CHECK(f2mc8_get_asleep(m, &asleep) == F2MC8_OK && asleep == 0);
+    CHECK(f2mc8_set_asleep(m, 2) == F2MC8_E_ARG);
+    CHECK(f2mc8_set_asleep(m, 1) == F2MC8_OK);
     CHECK(run(m, 0, 1000) == F2MC8_STOP_ASLEEP);
 
     /* Asked for by name, an instruction wakes it. */
