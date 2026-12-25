@@ -42,6 +42,14 @@ What changes for users of 0.1.0:
 - Writing ILR0 to ILR5 no longer stops a run, reading one is no longer counted as
   `unbuilt-read`, and `log_register` takes no `reads` for them.
 - A run can end with the new reasons `time`, `reset` and `asleep`.
+- WATR, PLLC, SYCC, STBC, SYCC2, STBC2, RSRR, TBTC, WDTC, CRTH, CRTL, CRTDA, WDTH and WDTL work.
+  Writing them no longer stops a run with `unbuilt`, reading them is no longer counted as
+  `unbuilt-read`, and `log_register` takes no `reads` for them. A program that waits for a bit in
+  SYCC needs no help any more: take `log_register(0x07, reads=...)` out, it raises `ValueError`.
+- An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
+  gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
+  1.31 s with the usual sub-CR clock. An image without these bytes gets none.
+- The same `seed` gives other contents of RAM than before.
 - `pin-conflict` and `pin-floating` are new kinds of trouble, which only a test that uses the
   board's side of a pin can meet. `reserved-setting` can also be about a pin.
 - `Stop` has a new last field, `pin`, which is `None` for all that 0.1.0 knew.
