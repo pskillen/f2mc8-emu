@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 class Assumption(NamedTuple):
     title: str
-    always: bool  # which half of a report it goes in; docs/report.md has the reasons
+    always: bool  # whether it goes in the first half of a report; docs/report.md has the reasons
 
 
 # The points of docs/assumptions.md, by number, with the titles they have there.
@@ -27,6 +27,7 @@ ASSUMPTIONS = {
     14: Assumption("How many cycles the known extras take", True),
     15: Assumption("A new RP or DP in the very next instruction", True),
 }
+MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it
 
 NOTES = {
@@ -83,8 +84,9 @@ class Report:
             ("instructions", self.instructions),
             ("lowest SP", lowest),
         ]
+        unusual = {item.what for item in self.unusual}
         for number, (title, always) in ASSUMPTIONS.items():
-            if always:
+            if always and number not in unusual:
                 used = _times(self.assumed.get(number, 0))
                 if number == NEVER_MARKED:
                     used = "in every count with extras"
@@ -103,12 +105,15 @@ def is_bad(stop):
     return stop.trouble or stop.reason in _ENDINGS
 
 
-def find_unusual(assumed, notes, endings):
-    """What belongs in the second half. `endings` has the text and count of bad ones."""
+def find_unusual(assumed, notes, endings, wrong_mode):
+    """What belongs in the second half. `endings` has the text and count of bad ones.
+
+    `wrong_mode` says that an image had another mode byte than 00.
+    """
     found = [
         Unusual(number, count, f"assumption {number}: {ASSUMPTIONS[number].title}")
         for number, count in assumed.items()
-        if not ASSUMPTIONS[number].always
+        if not ASSUMPTIONS[number].always or number == MODE_BYTE and wrong_mode
     ]
     found += [
         Unusual(reason, count, f"{reason}: {NOTES.get(reason, 'passed over')}")

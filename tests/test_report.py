@@ -58,6 +58,17 @@ class HalvesTest(unittest.TestCase):
         m.call(CODE, sp=0x0480)
         self.assertEqual((m.assumed, whats(m)), ({13: 1}, []))
 
+    def test_an_image_with_a_wrong_mode_byte(self):
+        image = assemble(f".org {CODE}\nNOP\nNOP\nRET{START.replace('.db 0', '.db 1')}")
+        loaded_later = Machine()
+        loaded_later.load(image)
+        for m in (Machine(image=image), loaded_later):
+            self.assertFalse(m.started)
+            m.call(CODE, sp=0x0480)
+            self.assertTrue(m.started)  # so from now on the program itself would run
+            self.assertEqual((m.assumed, whats(m)), ({13: 1}, [13]))
+            self.assertEqual(str(m.report()).count("assumption 13"), 1)
+
     def test_assumptions_of_the_second_half(self):
         for code, registers, wanted in (
             ("MOV A,#0x11\nADDC A,#0x11\nMOV A,#0x11\nDAA", {}, {1: 1}),
@@ -251,7 +262,7 @@ class DocumentationTest(unittest.TestCase):
         self.assertEqual(sorted((int(number), title) for number, title in headings),
                          [(number, entry.title) for number, entry in ASSUMPTIONS.items()])
         page = (ROOT / "docs/report.md").read_text(encoding="utf-8")
-        rows = re.findall(r"^\| (\d+) (.*?) \| (first|second) \| .+ \|$", page, re.M)
+        rows = re.findall(r"^\| (\d+) (.*?) \| (first|second)\b[^|]* \| .+ \|$", page, re.M)
         self.assertEqual(rows, [
             (str(number), entry.title, "first" if entry.always else "second")
             for number, entry in ASSUMPTIONS.items()])

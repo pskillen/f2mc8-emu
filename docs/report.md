@@ -102,12 +102,15 @@ look right. All others are in the second half, also when that is a nuisance at t
 | 10 A direct word at the edge of a bank | second | half of the word could be somewhere else |
 | 11 One or two cycles for CMPW A and XCHW A,SP | first | ordinary programs compare words, and it changes only the cycles, by at most one each time |
 | 12 A more urgent request right after an interrupt entry | second | two interrupt routines could run in the other order |
-| 13 A mode byte other than 00 | first | every image of a single routine has it, and it can't go unseen: nothing runs until the test itself sets a register or calls a routine |
+| 13 A mode byte other than 00 | first if no byte was loaded there, second if the image has a wrong one | an image of a single routine has no mode byte, and needs none; but a whole program with a wrong one wouldn't start on a chip |
 | 14 How many cycles the known extras take | first | every count with extras rests on it, so it is never marked |
 | 15 A new RP or DP in the very next instruction | first | most programs that change a register bank use it at once |
 
-Three of these were close:
+Four of these were close:
 
+- **13** keeps a program from starting, but only until the test calls a routine or sets a
+  register. From then on `run` runs the program as if it had started. So a wrong byte in an
+  image must be seen. That holds too if an image with one was loaded over later.
 - **15 can change a result**, unlike the others in the first half: on a chip with a delay,
   the instruction would use the old bank. But a warning in most real programs would teach
   people to ignore the second half. So the report always shows how often it was relied on,

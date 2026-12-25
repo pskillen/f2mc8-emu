@@ -15,6 +15,7 @@ _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1
 _ACCESS = {lib.READ: "read", lib.WRITE: "write", lib.FETCH: "fetch"}
 _RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
 _BANK_POINTERS = 0x0078
+_MODE_BYTE = 0xFFFD
 _LOG_ROOM = 512  # entries taken in one go
 _TESTED = ("mb95f636k", "xt95f636k", "cpu")  # the others differ from these in memory and pins
 _LOG_LIMIT = "log-limit"  # the one reason to stop that the C library doesn't know
@@ -334,6 +335,7 @@ class Machine:
         weakref.finalize(self, self._library.f2mc8_destroy, self._handle)
         self.chip = chip
         self._seed = seed
+        self._wrong_mode = False  # whether an image ever had another mode byte than 00
         self._policies = {}  # reason: "counted" or "stops", where the caller chose
         self._logged = {}  # address: what reads give, or None
         self._ending = None  # the last run's Stop and its text, if it ended badly
@@ -387,6 +389,8 @@ class Machine:
                     )
         for address, data in pieces.items():
             self._library.f2mc8_load(self._handle, address, data, len(data))
+            if address <= _MODE_BYTE < address + len(data) and data[_MODE_BYTE - address]:
+                self._wrong_mode = True
 
     def reset(self, cause="power-on") -> None:
         """Reset the chip: "power-on" loses RAM, "pin" keeps it. Counts and the log go on."""
@@ -730,7 +734,7 @@ class Machine:
             instructions=counts.instructions,
             lowest_sp=self.lowest_sp,
             assumed=assumed,
-            unusual=find_unusual(assumed, self.notes, endings.values()),
+            unusual=find_unusual(assumed, self.notes, endings.values(), self._wrong_mode),
         )
 
     def _settings(self):
