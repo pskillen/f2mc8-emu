@@ -1,7 +1,7 @@
 """Software emulator for the F2MC-8FX MB95630H series of microcontrollers."""
 
 from ._library import LibraryError, library_path, library_version, load
-from .board import Pin
+from .board import Device, Pin
 from .images import ImageError
 from .machine import (
     CallResult,
@@ -19,6 +19,7 @@ from .report import Report, Unusual
 
 __all__ = [
     "CallResult",
+    "Device",
     "ImageError",
     "LibraryError",
     "Machine",

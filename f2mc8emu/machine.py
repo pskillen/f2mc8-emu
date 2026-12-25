@@ -5,6 +5,7 @@ import collections
 import copy
 import ctypes
 import dataclasses
+import itertools
 import weakref
 from dataclasses import dataclass
 from fractions import Fraction
@@ -424,7 +425,7 @@ class Machine:
         self._set_clock("fine_step_hz", lib.OPT_FINE_STEP_HZ, fine_step_hz)
         self._planned = []  # (time, order, function) of `at`, the earliest first
         self._plans = 0  # how many there have been
-        self._attached = []  # (device, names of its pins)
+        self._attached = []  # (device, names of its pins, names of its recorded pins)
         self._untold = collections.deque()  # (device, PinChange) that a device has yet to be told
         self._in_function = False  # whether a function of `at` or a device is running
         self._seed = seed
@@ -450,6 +451,12 @@ class Machine:
         if image is not None:
             self.load(image, base=base)
         self.reset()
+
+    def __deepcopy__(self, memo):
+        raise TypeError(
+            "a machine can't be copied, nor be in a snapshot as part of a device: use the one "
+            "that each call gives the device"
+        )
 
     # These refer to the machine, so it doesn't hold them: a machine without a reference cycle is
     # freed when it is dropped, and not by the garbage collector in the middle of something else.
@@ -574,13 +581,42 @@ class Machine:
             self._call(("at", time_ps, None), where, ", given to Machine.at", function, self)
 
     def _tell_devices(self):
-        """Hand over the changes that the devices wait for, the earliest first."""
+        """Hand over the changes that the devices wait for, the earliest first.
+
+        A change is off the list before its device hears of it, so an error doesn't bring it back.
+        """
         while self._untold:
-            device, change = self._untold.popleft()
+            device, change = self._untold[0]
             name = type(device).__name__
-            where = f"in {name}.on_pin for {change.pin}"
             when = f" at {in_ms(change.time_ps)}"
-            self._call((name, change.pin, None), where, when, device.on_pin, self, change)
+            if self._is_recorded(device, change):
+                changes = self._take_batch(device)
+                where = f"in {name}.on_pins"
+                if len(changes) > 1:
+                    when = f" for {len(changes)} changes, the first{when}"
+                self._call((name, "on_pins", None), where, when, device.on_pins, self, changes)
+            else:
+                self._untold.popleft()
+                where = f"in {name}.on_pin for {change.pin}"
+                self._call((name, change.pin, None), where, when, device.on_pin, self, change)
+
+    def _is_recorded(self, device, change):
+        return any(change.pin in recorded for other, _, recorded in self._attached
+                   if other is device)
+
+    def _take_batch(self, device):
+        """The changes of its recorded pins, up to the next one that it hears of by itself."""
+        batch, rest = [], collections.deque()
+        for n, (other, change) in enumerate(self._untold):
+            if other is not device:
+                rest.append((other, change))
+            elif self._is_recorded(device, change):
+                batch.append(change)
+            else:
+                rest.extend(itertools.islice(self._untold, n, None))
+                break
+        self._untold = rest
+        return batch
 
     def _call(self, place, where, more, function, *arguments):
         """Call something of the user's. An error in it leaves the machine as it is."""
@@ -1102,22 +1138,39 @@ class Machine:
         for number in [self._pin_number(name) for name in names]:
             self._library.f2mc8_pin_record(self._handle, number, 1)
 
-    def attach(self, device, *names) -> None:
+    def attach(self, device, *names, recorded=()) -> None:
         """Tell a device of every change in what the chip drives on these pins.
 
         `device.on_pin(machine, change)` gets a PinChange, before the instruction after the one
         in which it came about. It can do anything with the machine but run or reset it, and
         what it does to a pin is there for that next instruction. Several devices are told in
-        the order in which they were attached. The changes are in `log` too. docs/board.md has
-        more, also on what a device needs for `snapshot`.
+        the order in which they were attached. The changes are in `log` too.
+
+        Changes of the pins in `recorded` don't interrupt the run. `device.on_pins(machine,
+        changes)` gets lists of them, the last one when the run ends.
+
+        docs/board.md has more, also on what a device needs for `snapshot`; `Device` is a base
+        class that has it.
         """
-        if not callable(getattr(device, "on_pin", None)):
-            raise TypeError(f"{type(device).__name__} has no method on_pin")
-        if any(device is other for other, _ in self._attached):
-            raise ValueError(f"this {type(device).__name__} is attached already")
-        for number in [self._pin_number(name) for name in names]:
+        kind = type(device).__name__
+        if isinstance(recorded, str):
+            raise TypeError(f"recorded takes several names, such as ({recorded!r},)")
+        recorded = tuple(recorded)
+        if (names or not recorded) and not callable(getattr(device, "on_pin", None)):
+            raise TypeError(f"{kind} has no method on_pin")
+        if recorded and not callable(getattr(device, "on_pins", None)):
+            raise TypeError(f"{kind} has no method on_pins, which recorded pins need")
+        if any(device is other for other, _, _ in self._attached):
+            raise ValueError(f"this {kind} is attached already")
+        numbers = [self._pin_number(name) for name in (*names, *recorded)]
+        for name in names:
+            if name in recorded:
+                raise ValueError(f"{name} can't be both watched and recorded by one device")
+        for number in numbers[: len(names)]:
             self._library.f2mc8_pin_watch(self._handle, number, 1)
-        self._attached.append((device, tuple(names)))
+        for number in numbers[len(names) :]:
+            self._library.f2mc8_pin_record(self._handle, number, 1)
+        self._attached.append((device, tuple(names), recorded))
 
     def _pin_number(self, name):
         number = ctypes.c_uint32()
@@ -1146,7 +1199,7 @@ class Machine:
         has nothing to keep says so with an attribute `stateless = True`.
         """
         self._refuse_in_function()
-        for device, _ in self._attached:
+        for device, _, _ in self._attached:
             if not _is_stateless(device) and not (
                 callable(getattr(device, "save", None)) and callable(getattr(device, "load", None))
             ):
@@ -1161,7 +1214,7 @@ class Machine:
             attached=self._attachments(),
             saved=tuple(
                 None if _is_stateless(device) else copy.deepcopy(device.save())
-                for device, _ in self._attached
+                for device, _, _ in self._attached
             ),
             log=tuple(self.log),
             state=self._own_state(),
@@ -1194,7 +1247,7 @@ class Machine:
         self._taken.value = 0
         self._records = None
         self.log[:] = snapshot.log
-        devices = [device for device, _ in self._attached]
+        devices = [device for device, _, _ in self._attached]
         for name in _OWN_STATE:
             setattr(self, name, copy.copy(state[name]))
         self._endings = {place: list(ending) for place, ending in state["_endings"].items()}
@@ -1204,10 +1257,10 @@ class Machine:
                 device.load(copy.deepcopy(saved))
 
     def _attachments(self):
-        return tuple((type(device), names) for device, names in self._attached)
+        return tuple((type(device), *names) for device, *names in self._attached)
 
     def _own_state(self):
-        places = {id(device): n for n, (device, _) in enumerate(self._attached)}
+        places = {id(device): n for n, (device, _, _) in enumerate(self._attached)}
         return {
             **{name: copy.copy(getattr(self, name)) for name in _OWN_STATE},
             "_endings": {place: tuple(ending) for place, ending in self._endings.items()},
@@ -1248,8 +1301,8 @@ class Machine:
             (device, record)
             for record in records
             if type(record) is PinChange
-            for device, names in self._attached
-            if record.pin in names
+            for device, names, recorded in self._attached
+            if record.pin in names or record.pin in recorded
         ]
 
     def _record(self, entry):

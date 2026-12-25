@@ -21,6 +21,12 @@ class Pin:
         self._number = number
         self.name = name
 
+    def __deepcopy__(self, memo):
+        raise TypeError(
+            f"{self!r} belongs to its machine and can't be in a snapshot: keep the pin's name, "
+            "and ask the machine for the pin"
+        )
+
     def __repr__(self):
         return f"<pin {self.name} of {self._machine.chip}>"
 
@@ -65,3 +71,31 @@ class Pin:
             if error.code != lib.E_FULL:
                 raise
             raise ValueError("1,024 changes are waiting for their time, and no more can") from None
+
+
+class Device:
+    """Something on the board that answers the chip. docs/board.md has an example.
+
+    A subclass writes one of these methods, or both, for the pins that it is attached to:
+
+    - `on_pin(machine, change)` is called for each change of a pin before the next instruction,
+      so that the program finds the answer there;
+    - `on_pins(machine, changes)` gets the changes of the pins in `recorded` later and many at a
+      time, in a list. That is for pins that only have to be followed: it costs far less.
+
+    A snapshot of the machine keeps all attributes of the device. A subclass with attributes that
+    can't be copied, such as an open file, has its own `save` and `load`.
+    """
+
+    def attach(self, machine, *names, recorded=()) -> None:
+        """The same as machine.attach(self, ...). A subclass that knows its pins can say so here."""
+        machine.attach(self, *names, recorded=recorded)
+
+    def save(self):
+        """What a snapshot keeps of this device. The machine copies it."""
+        return vars(self)
+
+    def load(self, state) -> None:
+        """Take back what `save` gave. `state` is a copy that nobody else has."""
+        vars(self).clear()
+        vars(self).update(state)
