@@ -100,7 +100,7 @@ def parse_hex(text: bytes, name: str = "Intel HEX") -> dict[int, bytes]:
             memory[at] = byte
     if not ended:
         raise ImageError(f"{name}: no end record, so the file may be cut short")
-    return _joined(memory)
+    return joined(memory)
 
 
 def _check_extra_record(where, address, kind, data):
@@ -118,7 +118,7 @@ def _check_extra_record(where, address, kind, data):
         )
 
 
-def _joined(memory):
+def joined(memory):
     pieces = {}
     previous = None
     for address in sorted(memory):
