@@ -13,17 +13,6 @@
 
 #include "decoder.h"
 
-struct work {
-    f2mc8_step_info info;
-    uint64_t noted;                /* bit n: trouble n was met and passed over */
-    /* Why the step doesn't happen: */
-    uint32_t reason;
-    uint32_t detail;
-    uint16_t addr;
-    uint8_t access;
-    uint8_t value;
-};
-
 static void begin(struct work *w)
 {
     w->info.kind = F2MC8_STEP_STOPPED;
@@ -35,6 +24,7 @@ static void begin(struct work *w)
     w->info.bus_count = 0;
     w->info.assumed[0] = w->info.assumed[1] = 0;
     w->noted = 0;
+    w->logged = 0;
     w->reason = F2MC8_STOP_NONE;
     w->detail = 0;
     w->addr = 0;
@@ -45,17 +35,6 @@ static void begin(struct work *w)
 static void assume(struct work *w, uint32_t point)
 {
     w->info.assumed[point / 64] |= (uint64_t)1 << (point % 64);
-}
-
-/* True if the step must stop, false if the caller asked for a count instead. */
-static bool stops(const f2mc8 *m, struct work *w, uint32_t reason)
-{
-    if (m->policy[reason] == F2MC8_POLICY_NOTE) {
-        w->noted |= (uint64_t)1 << reason;
-        return false;
-    }
-    w->reason = reason;
-    return true;
 }
 
 /* ---- Addresses ---- */
@@ -98,6 +77,16 @@ static uint16_t general_register(const f2mc8 *m, struct work *w, uint8_t opcode)
 
 /* ---- Data accesses ---- */
 
+static bool may_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
+{
+    return (m->info[addr] & MAY_READ) || f2mc8_admit_read(m, w, addr, rmw);
+}
+
+static bool may_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
+{
+    return (m->info[addr] & MAY_WRITE) || f2mc8_admit_write(m, w, addr, value);
+}
+
 static void record(struct work *w, uint16_t addr, uint8_t value, uint8_t kind, bool rmw)
 {
     f2mc8_access *access = &w->info.bus[w->info.bus_count++];
@@ -110,7 +99,7 @@ static void record(struct work *w, uint16_t addr, uint8_t value, uint8_t kind, b
 
 static uint8_t read_byte(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 {
-    uint8_t value = addr == PSH_ADDRESS ? m->psh : m->mem[addr];
+    uint8_t value = m->info[addr] & MAY_READ ? m->mem[addr] : f2mc8_read_special(m, addr);
 
     record(w, addr, value, F2MC8_READ, rmw);
     return value;
@@ -119,11 +108,12 @@ static uint8_t read_byte(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw
 static void write_byte(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 {
     record(w, addr, value, F2MC8_WRITE, false);
-    if (addr == PSH_ADDRESS)
-        m->psh = value;
-    else
+    if (m->info[addr] & MAY_WRITE) {
         m->mem[addr] = value;
-    m->info[addr] |= F2MC8_MEM_WRITTEN;
+        m->info[addr] |= RAM_WRITTEN;
+    } else {
+        f2mc8_write_special(m, w, addr, value);
+    }
 }
 
 /*
@@ -152,8 +142,6 @@ static bool may_push(const f2mc8 *m, struct work *w, const uint8_t *bytes, int n
 {
     int i;
 
-    if (m->stack_floor == 0)
-        return true;
     for (i = 0; i < n; i++) {
         uint16_t addr = (uint16_t)(m->sp - 1 - i);
 
@@ -165,6 +153,8 @@ static bool may_push(const f2mc8 *m, struct work *w, const uint8_t *bytes, int n
             w->value = bytes[i];
             return false;
         }
+        if (!may_write(m, w, addr, bytes[i]))
+            return false;
     }
     return true;
 }
@@ -327,22 +317,89 @@ static void count(f2mc8 *m, struct work *w, uint32_t kind, uint32_t cycles)
         add_marks(m->assumed, w->info.assumed[0], 0);
     if (w->noted != 0)
         add_marks(m->notes, w->noted, 0);
+    if (w->logged != 0)
+        f2mc8_stamp_log(m, w->logged);
 }
 
 /* ---- One instruction ---- */
 
-static bool fetch(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
+/* Everything but a byte of memory that something has written. */
+static bool may_fetch(const f2mc8 *m, struct work *w, uint16_t addr)
 {
     uint8_t kind = m->info[addr] & F2MC8_MEM_KIND;
 
-    if (kind != F2MC8_MEM_RAM && kind != F2MC8_MEM_FLASH) {
-        w->reason = F2MC8_STOP_FETCH_FORBIDDEN;
-        w->detail = kind;
-        w->addr = addr;
-        w->access = F2MC8_FETCH;
+    w->addr = addr;
+    w->access = F2MC8_FETCH;
+    w->value = 0;
+    w->detail = 0;
+    if (kind == F2MC8_MEM_RAM || kind == F2MC8_MEM_FLASH)
+        return !f2mc8_stops(m, w, F2MC8_STOP_FETCH_UNWRITTEN);
+    w->reason = F2MC8_STOP_FETCH_FORBIDDEN;
+    w->detail = kind;
+    return false;
+}
+
+static bool fetch(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
+{
+    if (!(m->info[addr] & MAY_FETCH) && !may_fetch(m, w, addr))
         return false;
-    }
     *byte = m->mem[addr];
+    return true;
+}
+
+/* What a read-modify-write instruction makes of the byte that it read. */
+static uint8_t modified(uint8_t op, uint8_t opcode, uint8_t value)
+{
+    switch (op) {
+    case OP_SET_BIT:
+        return (uint8_t)(value | 1u << (opcode & 7));
+    case OP_CLEAR_BIT:
+        return (uint8_t)(value & ~(1u << (opcode & 7)));
+    case OP_INCREMENT:
+        return (uint8_t)(value + 1);
+    default:
+        return (uint8_t)(value - 1);
+    }
+}
+
+/*
+ * Whether the data accesses other than pushes may happen, asked in the order in
+ * which they would. `where` and `second` are the operand's bytes.
+ */
+static bool may_access(const f2mc8 *m, struct work *w, const struct row *row, uint8_t opcode,
+                       uint16_t where, uint16_t second, uint8_t constant)
+{
+    uint16_t value;
+    int i;
+
+    switch ((enum data)row->data) {
+    case DATA_NONE:
+    case DATA_PUSH:
+        return true;
+    case DATA_READ:
+        return may_read(m, w, where, false);
+    case DATA_READ_WORD:
+    case DATA_VECTOR_PUSH:
+        return may_read(m, w, where, false) && may_read(m, w, second, false);
+    case DATA_MODIFY:
+        if ((m->info[where] & (MAY_READ | MAY_WRITE)) == (MAY_READ | MAY_WRITE))
+            return true;
+        return may_read(m, w, where, true) &&
+               may_write(m, w, where, modified(row->op, opcode, f2mc8_read_special(m, where)));
+    case DATA_WRITE:
+        value = row->op == OP_STORE ? m->a : row->op == OP_STORE_T ? m->t : constant;
+        return may_write(m, w, where, (uint8_t)value);
+    case DATA_WRITE_WORD:
+        value = row->op == OP_STORE_WORD ? m->a : m->t;
+        return may_write(m, w, where, (uint8_t)(value >> 8)) &&
+               may_write(m, w, second, (uint8_t)value);
+    case DATA_POP:
+    case DATA_POP_POP:
+        for (i = 0; i < (row->data == DATA_POP ? 2 : 4); i++)
+            if (!may_read(m, w, (uint16_t)(m->sp + i), false))
+                return false;
+        return true;
+    }
     return true;
 }
 
@@ -373,7 +430,9 @@ static bool instruction(f2mc8 *m, struct work *w)
     if (row->op == OP_UNDEFINED) {
         w->addr = m->pc;
         w->access = F2MC8_FETCH;
-        if (stops(m, w, F2MC8_STOP_UNDEFINED_OPCODE))
+        w->value = 0;
+        w->detail = 0;
+        if (f2mc8_stops(m, w, F2MC8_STOP_UNDEFINED_OPCODE))
             return false;
         assume(w, ASSUME_UNDEFINED_OPCODE);
     }
@@ -442,6 +501,8 @@ static bool instruction(f2mc8 *m, struct work *w)
     }
 
     /* The last things that can stop it. */
+    if (!may_access(m, w, row, code[0], where, second, constant))
+        return false;
     if (row->data == DATA_PUSH || row->data == DATA_VECTOR_PUSH) {
         uint16_t value = row->op == OP_PUSH_A ? m->a : row->op == OP_PUSH_IX ? m->ix : next;
 
@@ -451,7 +512,11 @@ static bool instruction(f2mc8 *m, struct work *w)
             return false;
     }
     if (row->op == OP_DIVIDE && m->a == 0) {
-        if (stops(m, w, F2MC8_STOP_DIVIDE_BY_ZERO))
+        w->addr = 0;
+        w->access = 0;
+        w->value = 0;
+        w->detail = 0;
+        if (f2mc8_stops(m, w, F2MC8_STOP_DIVIDE_BY_ZERO))
             return false;
         assume(w, ASSUME_DIVIDE_BY_ZERO);
     }
@@ -699,10 +764,8 @@ static bool instruction(f2mc8 *m, struct work *w)
 
     /* Bits */
     case OP_SET_BIT:
-        store(m, w, next, where, (uint8_t)(right | 1u << (code[0] & 7)));
-        break;
     case OP_CLEAR_BIT:
-        store(m, w, next, where, (uint8_t)(right & ~(1u << (code[0] & 7))));
+        store(m, w, next, where, modified(row->op, code[0], (uint8_t)right));
         break;
     case OP_BRANCH_BIT_CLEAR:
     case OP_BRANCH_BIT_SET: {
@@ -863,7 +926,8 @@ static bool enter_interrupt(f2mc8 *m, struct work *w, uint32_t request)
     };
     uint16_t pc;
 
-    if (!may_push(m, w, pushed, 4))
+    if (!may_read(m, w, vector, false) || !may_read(m, w, (uint16_t)(vector + 1), false) ||
+        !may_push(m, w, pushed, 4))
         return false;
     use_h(m, w);
     if ((uint16_t)(sp - 1 - PSH_ADDRESS) < 3)
@@ -909,6 +973,8 @@ int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels)
 
     if (m == NULL || levels == NULL || requests >> REQUESTS != 0)
         return F2MC8_E_ARG;
+    if (m->chip != NULL)
+        return F2MC8_E_UNSUPPORTED;
     for (n = 0; n < REQUESTS; n++)
         if (levels[n] > 3)
             return F2MC8_E_ARG;
@@ -922,6 +988,7 @@ int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels)
 
 static void tell_stop(const f2mc8 *m, const struct work *w, uint32_t reason, f2mc8_stop *stop)
 {
+    const uint8_t kind = m->info[m->pc] & F2MC8_MEM_KIND;
     f2mc8_stop s;
 
     if (stop == NULL)
@@ -929,7 +996,7 @@ static void tell_stop(const f2mc8 *m, const struct work *w, uint32_t reason, f2m
     memset(&s, 0, sizeof s);
     s.reason = reason;
     s.pc = m->pc;
-    s.opcode = (m->info[m->pc] & F2MC8_MEM_KIND) == F2MC8_MEM_IO ? 0 : m->mem[m->pc];
+    s.opcode = kind == F2MC8_MEM_RAM || kind == F2MC8_MEM_FLASH ? m->mem[m->pc] : 0;
     if (reason == F2MC8_STOP_NOT_STARTED) {
         if (m->state == NO_VALID_START) {
             s.detail = 1;
@@ -989,6 +1056,8 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
     begin(&w);
     if (m->state != STARTED) {
         w.reason = F2MC8_STOP_NOT_STARTED;
+    } else if (f2mc8_log_is_full(m)) {
+        w.reason = F2MC8_STOP_LOG_FULL;
     } else {
         if (what == F2MC8_DO_NEXT)
             request = next_request(m, &w);
@@ -1014,6 +1083,7 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
 
     memset(&w, 0, sizeof w);
     begin(&w);
+    f2mc8_reset_chip(m, &w, cause == F2MC8_RESET_POWER_ON);
     m->mode = read_byte(m, &w, MODE_ADDRESS, false);
     m->pc = read_word(m, &w, 0xFFFE, 0xFFFF);
     m->a = m->t = m->ix = m->ep = m->sp = 0;
@@ -1065,6 +1135,10 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         begin(&w);
         if (m->state != STARTED) {
             reason = F2MC8_STOP_NOT_STARTED;
+            break;
+        }
+        if (f2mc8_log_is_full(m)) {
+            reason = F2MC8_STOP_LOG_FULL;
             break;
         }
         if (limits.max_cycles != 0 && m->cycles - first_cycle >= limits.max_cycles) {

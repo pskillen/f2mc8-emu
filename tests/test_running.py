@@ -521,8 +521,8 @@ class BindingTest(unittest.TestCase):
             lib.check_layout(fake)
 
     def test_a_refused_call_raises(self):
-        with self.assertRaisesRegex(lib.LibraryError, "f2mc8_create: not supported"):
-            lib.load().f2mc8_create(b"mb95f636k", 0, ctypes.byref(ctypes.c_void_p()))
+        with self.assertRaisesRegex(lib.LibraryError, "f2mc8_create: bad argument"):
+            lib.load().f2mc8_create(b"z80", 0, ctypes.byref(ctypes.c_void_p()))
 
 
 if __name__ == "__main__":

@@ -19,6 +19,8 @@
 
 #define SNAPSHOT (sizeof(f2mc8_regs) + sizeof(f2mc8_counts) + 2 * 0x10000)
 
+#define CHIP_SNAPSHOT (SNAPSHOT + 64 + 64 * 2 * sizeof(uint64_t))
+
 static f2mc8 *create(uint64_t seed)
 {
     f2mc8 *m = NULL;
@@ -116,7 +118,7 @@ static void test_errors(void)
     CHECK(f2mc8_create(NULL, 1, &m) == F2MC8_E_ARG);
     CHECK(f2mc8_create("cpu", 1, NULL) == F2MC8_E_ARG);
     CHECK(f2mc8_create("z80", 1, &m) == F2MC8_E_ARG);
-    CHECK(f2mc8_create("mb95f636k", 1, &m) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_create("MB95F636K", 1, &m) == F2MC8_E_ARG);
     CHECK(m == NULL);
     f2mc8_destroy(NULL);
 
@@ -169,6 +171,230 @@ static void test_errors(void)
     args.flags = 4;
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_ARG);
     f2mc8_destroy(m);
+}
+
+/* ---- The chip ---- */
+
+static f2mc8 *create_chip(uint64_t seed)
+{
+    f2mc8 *m = NULL;
+
+    CHECK(f2mc8_create("mb95f636k", seed, &m) == F2MC8_OK);
+    return m;
+}
+
+static void test_chip_errors(void)
+{
+    f2mc8 *m = create_chip(1);
+    f2mc8_log_entry entry;
+    uint8_t bytes[2] = {0x12, 0x34}, levels[24] = {0};
+    uint32_t number;
+    size_t taken;
+
+    CHECK(f2mc8_memory(m) == NULL);
+    CHECK(f2mc8_set_irq(m, 0, levels) == F2MC8_E_UNSUPPORTED);
+
+    /* A range that is only partly right changes nothing. */
+    CHECK(f2mc8_load(m, 0x1FFF, bytes, 2) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_peek(m, 0x1FFF, bytes, 1) == F2MC8_OK && bytes[0] == 0xFF);
+    CHECK(f2mc8_load(m, 0x0100, bytes, 1) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_load(m, 0x0078, bytes, 1) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_load(m, 0xFFFF, bytes, 2) == F2MC8_E_ARG);
+    CHECK(f2mc8_load(m, 0x1000, bytes, 2) == F2MC8_OK);
+    CHECK(f2mc8_poke(m, 0x048F, bytes, 2) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_poke(m, 0x0077, bytes, 2) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_poke(m, 0x1000, bytes, 1) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_poke(m, 0x0078, bytes, 1) == F2MC8_OK);
+    CHECK(f2mc8_poke(m, 0x048E, bytes, 2) == F2MC8_OK);
+    CHECK(f2mc8_peek(m, 0x0000, bytes, 1) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_peek(m, 0x008F, bytes, 2) == F2MC8_E_MEMORY);
+
+    CHECK(f2mc8_log_register(m, 0x0004, F2MC8_READS_STOP) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_log_register(m, 0x0100, 0) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_log_register(m, 0x0056, 256) == F2MC8_E_ARG);
+    CHECK(f2mc8_log_register(m, 0x0056, -2) == F2MC8_E_ARG);
+    CHECK(f2mc8_log_register(m, 0x0000, 0) == F2MC8_E_ARG);
+    CHECK(f2mc8_log_register(m, 0x0000, F2MC8_READS_STOP) == F2MC8_OK);
+    CHECK(f2mc8_unlog_register(m, 0x0100) == F2MC8_E_MEMORY);
+    CHECK(f2mc8_unlog_register(m, 0x0000) == F2MC8_OK);
+    CHECK(f2mc8_log_take(m, &entry, 0, 1, &taken) == F2MC8_E_ARG);
+    CHECK(f2mc8_log_take(m, &entry, sizeof entry, 1, &taken) == F2MC8_OK && taken == 0);
+
+    CHECK(f2mc8_pin_find(m, "P08", &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_find(m, "PG0", &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_find(m, "PF2", &number) == F2MC8_OK);
+    CHECK(f2mc8_pin_find(m, "P055", &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_find(m, "", &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_output(m, UINT32_MAX, &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_output(m, 27, &number) == F2MC8_E_ARG);         /* there is no PF3 */
+    CHECK(f2mc8_pin_record(m, 27, 1) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_record(m, 0, 2) == F2MC8_E_ARG);
+    f2mc8_destroy(m);
+}
+
+/* Logs every register there is, and records every pin. */
+static void log_everything(f2mc8 *m, int32_t reads)
+{
+    uint32_t n;
+
+    for (n = 0; n < 0x1000; n++)
+        if (f2mc8_log_register(m, n, reads) != F2MC8_OK)
+            f2mc8_log_register(m, n, F2MC8_READS_STOP);
+    for (n = 0; n < 64; n++)
+        f2mc8_pin_record(m, n, 1);
+}
+
+/* Takes the whole log, which must be in order. */
+static size_t take_log(f2mc8 *m)
+{
+    static f2mc8_log_entry entries[5000];
+    size_t taken, i;
+
+    CHECK(f2mc8_log_take(m, entries, sizeof entries[0], 5000, &taken) == F2MC8_OK);
+    for (i = 1; i < taken; i++)
+        CHECK(entries[i - 1].cycles <= entries[i].cycles);
+    CHECK(taken == 0 || entries[taken - 1].cycles <= get_counts(m).cycles);
+    return taken;
+}
+
+/*
+ * The most that can go into the log without room being asked for: a step that
+ * stacks PC and PS over two ports and moves all their pins twice, then a reset.
+ */
+static void test_full_log(void)
+{
+    /* MOV 03,#FF, MOV 03,#0, and again */
+    static const uint8_t fill[] = {0x85, 0x03, 0xFF, 0x85, 0x03, 0x00, 0xFE, 0xF8};
+    f2mc8 *m = create_chip(1);
+    f2mc8_regs regs;
+    f2mc8_step_info info;
+    f2mc8_stop stop;
+    f2mc8_log_entry entry;
+    const uint8_t psh = 0xAA;
+    size_t taken;
+    int i;
+
+    log_everything(m, F2MC8_READS_STOP);
+    CHECK(f2mc8_load(m, 0x9000, fill, sizeof fill) == F2MC8_OK);
+    regs = get_regs(m);
+    regs.pc = 0x9000;
+    CHECK(f2mc8_set_regs(m, &regs) == F2MC8_OK);
+    CHECK(run(m, 1000000, 0) == F2MC8_STOP_LOG_FULL);
+
+    /* A single step is refused as well. */
+    info.size = sizeof info;
+    stop.size = sizeof stop;
+    CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, &info, &stop) == F2MC8_OK);
+    CHECK(info.kind == F2MC8_STEP_STOPPED && stop.reason == F2MC8_STOP_LOG_FULL);
+
+    CHECK(f2mc8_poke(m, 0x0078, &psh, 1) == F2MC8_OK);
+    regs = get_regs(m);
+    regs.pc = 0x55FF;
+    regs.sp = 0x0004;
+    regs.h = regs.i = regs.n = regs.z = regs.v = regs.c = 1;       /* CCR FF: DDR0 */
+    CHECK(f2mc8_set_regs(m, &regs) == F2MC8_OK);
+    /* Take entries until there is just enough room by the rule. */
+    while (f2mc8_step(m, F2MC8_DO_INTERRUPT, 0, &info, &stop) == F2MC8_OK &&
+           info.kind == F2MC8_STEP_STOPPED) {
+        CHECK(stop.reason == F2MC8_STOP_LOG_FULL);
+        CHECK(f2mc8_log_take(m, &entry, sizeof entry, 1, &taken) == F2MC8_OK && taken == 1);
+    }
+    for (i = 0; i < 3; i++)
+        CHECK(f2mc8_reset(m, F2MC8_RESET_PIN, NULL, NULL) == F2MC8_OK);
+    /* Four registers, at least 16 changes at two ports, 15 pins released (P12 was). */
+    CHECK(take_log(m) >= 4096 + 4 + 16 + 15);
+    CHECK(take_log(m) == 0);
+    f2mc8_destroy(m);
+}
+
+/* What the interface shows of a chip, one byte at a time. */
+static void chip_snapshot(const f2mc8 *m, uint8_t *to)
+{
+    f2mc8_regs regs = get_regs(m);
+    f2mc8_counts counts = get_counts(m);
+    uint32_t addr, n, level;
+    uint64_t count;
+
+    memset(to, 0, CHIP_SNAPSHOT);
+    memcpy(to, &regs, sizeof regs);
+    to += sizeof regs;
+    memcpy(to, &counts, sizeof counts);
+    to += sizeof counts;
+    CHECK(f2mc8_mem_info(m, 0, to, 0x10000) == F2MC8_OK);
+    to += 0x10000;
+    for (addr = 0; addr < 0x10000; addr++)
+        f2mc8_peek(m, addr, to++, 1);
+    for (n = 0; n < 64; n++) {
+        level = 9;
+        f2mc8_pin_output(m, n, &level);
+        *to++ = (uint8_t)level;
+    }
+    for (n = 0; n < 64; n++, to += 2 * sizeof count) {
+        count = 0;
+        f2mc8_note_count(m, n, &count);
+        memcpy(to, &count, sizeof count);
+        count = 0;
+        f2mc8_assumed_count(m, n, &count);
+        memcpy(to + sizeof count, &count, sizeof count);
+    }
+}
+
+/*
+ * Random code on the chip: it repeats exactly, stays inside the machine, and
+ * whatever trouble it meets has changed nothing.
+ */
+static void test_random_code_on_the_chip(void)
+{
+    static uint8_t shots[3][CHIP_SNAPSHOT];
+    static uint8_t image[0x8000];
+    uint32_t met = 0;
+    uint32_t seed;
+
+    for (seed = 1; seed <= 300; seed++) {
+        size_t entries[2];
+        uint32_t reasons[2];
+        uint32_t state = seed;
+        size_t n;
+        int i;
+
+        for (n = 0; n < sizeof image; n++) {
+            state = state * 1664525u + 1013904223u;
+            image[n] = (uint8_t)(state >> 24);
+        }
+        image[0x7FFD] = 0;
+        image[0x7FFE] |= 0x80;
+        for (i = 0; i < 2; i++) {
+            f2mc8 *m = create_chip(seed);
+            uint32_t reason;
+
+            CHECK(f2mc8_load(m, 0x8000, image, sizeof image) == F2MC8_OK);
+            if (seed % 4 != 0)
+                log_everything(m, seed % 4 == 1 ? 0x5A : F2MC8_READS_STOP);
+            if (seed % 3 != 0)
+                for (reason = 32; reason < 43; reason++)
+                    f2mc8_set_policy(m, reason, F2MC8_POLICY_NOTE);
+            CHECK(f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK);
+            entries[i] = 0;
+            do {
+                reason = run(m, 20000, 0);
+                entries[i] += take_log(m);
+            } while (reason == F2MC8_STOP_LOG_FULL);
+            reasons[i] = reason;
+            chip_snapshot(m, shots[i]);
+            if (reason >= 32) {
+                CHECK(run(m, 20000, 0) == reason);
+                CHECK(take_log(m) == 0);
+                chip_snapshot(m, shots[2]);
+                CHECK(memcmp(shots[i], shots[2], CHIP_SNAPSHOT) == 0);
+                met |= 1u << (reason - 32);
+            }
+            f2mc8_destroy(m);
+        }
+        CHECK(reasons[0] == reasons[1] && entries[0] == entries[1]);
+        CHECK(memcmp(shots[0], shots[1], CHIP_SNAPSHOT) == 0);
+    }
+    /* The test is worth little unless it met most kinds of trouble. */
+    CHECK((met & 0x17D) == 0x17D);     /* all but division, unbuilt-read and the last two */
 }
 
 /* A caller built against a shorter struct gets no more than it has room for. */
@@ -283,6 +509,9 @@ int main(void)
 {
     test_library();
     test_errors();
+    test_chip_errors();
+    test_full_log();
+    test_random_code_on_the_chip();
     test_struct_sizes();
     test_seed_decides_memory();
     test_random_code_repeats();
