@@ -311,8 +311,6 @@ class Machine:
             raise ValueError(f"there is no chip {chip!r}; one example is 'mb95f636k'") from None
         weakref.finalize(self, self._library.f2mc8_destroy, self._handle)
         self.chip = chip
-        self.reg = Registers(self)
-        self.ram = Memory(self)
         self.log: list[RegisterWrite | PinChange] = []
         self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
         self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
@@ -329,6 +327,19 @@ class Machine:
         if image is not None:
             self.load(image, base=base)
         self.reset()
+
+    # These refer to the machine, so it doesn't hold them: a machine without a reference cycle is
+    # freed when it is dropped, and not by the garbage collector in the middle of something else.
+
+    @property
+    def reg(self) -> Registers:
+        """The processor's registers."""
+        return Registers(self)
+
+    @property
+    def ram(self) -> Memory:
+        """Memory by chip address."""
+        return Memory(self)
 
     # ---- Loading and resetting ----
 

@@ -2,9 +2,11 @@
 
 import ctypes
 import dataclasses
+import gc
 import sys
 import unittest
 import unittest.mock
+import weakref
 
 from f2mc8emu import Machine, PinChange, RegisterWrite, StopError, UnwrittenError
 from f2mc8emu import _library as lib
@@ -900,6 +902,35 @@ class RecordTest(unittest.TestCase):
         stop = machine(NOP).run(max_instructions=1)
         with self.assertRaises(dataclasses.FrozenInstanceError):
             stop.pc = 0
+
+    def test_a_dropped_machine_is_freed_at_once(self):
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+
+        def used():
+            m = machine(SP_0400, store_dir(0x01, 0xFF), b"\x44")
+            m.record_pins("P00")
+            m.ram[0x100] = m.reg.sp & 0xFF
+            with self.assertRaises(StopError):
+                m.run_for(cycles=100)
+            with self.assertRaises(StopError):
+                m.call(CODE, sp=0x400)
+            with self.assertRaises(UnwrittenError):
+                m.ram[0x200]
+            self.assertEqual(len(m.log), 1)
+            return m
+
+        for make in (Machine, used):
+            with self.subTest(make.__name__), unittest.mock.patch.object(
+                lib.load(), "f2mc8_destroy", wraps=lib.load().f2mc8_destroy
+            ) as destroy:
+                m = make()
+                gone = weakref.ref(m)
+                destroy.assert_not_called()
+                del m
+                self.assertIsNone(gone())
+                destroy.assert_called_once()
 
     def test_two_machines_do_not_affect_each_other(self):
         one, two = machine(store_dir(0x90, 1)), machine(store_dir(0x90, 1))
