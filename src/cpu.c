@@ -25,6 +25,7 @@ static void begin(struct work *w)
     w->info.assumed[0] = w->info.assumed[1] = 0;
     w->noted = 0;
     w->touched = 0;
+    w->sampled = 0;
     w->late = 0;
     w->earlier_count = 0;
     w->reason = F2MC8_STOP_NONE;
@@ -1094,7 +1095,7 @@ int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels)
     for (n = 0; n < REQUESTS; n++)
         if (levels[n] > 3)
             return F2MC8_E_ARG;
-    m->log_was_full = false;
+    m->paused = false;
     m->requests = requests;
     for (n = 0; n < REQUESTS; n++)
         f2mc8_set_level(m, n, levels[n]);
@@ -1175,7 +1176,7 @@ static void reset(f2mc8 *m, struct work *w, uint32_t cause)
     m->h_doubt = 0;
     f2mc8_drop_doubts(m, 0, sizeof m->mem);
     m->entered = 0;
-    m->log_was_full = false;
+    m->paused = false;
     m->asleep = false;
     m->reset_asked = m->reset_untold = NO_RESET;
     m->lowest_sp = NO_PUSH;
@@ -1200,6 +1201,7 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
     if (m == NULL || cause > F2MC8_RESET_PIN || !can_tell(info, stop))
         return F2MC8_E_ARG;
     memset(&w, 0, sizeof w);
+    f2mc8_forget_pin_trouble(m);
     reset(m, &w, cause);
     tell_step(&w, info);
     tell_stop(m, &w, w.reason, stop);
@@ -1229,14 +1231,29 @@ static uint32_t tell_reset(f2mc8 *m, struct work *w)
 
 /* ---- Steps ---- */
 
-/* Events that had to wait because the log was full. */
+/* Events that had to wait because the log was full, and what the board has set off since. */
 static void catch_up(f2mc8 *m, struct work *w)
 {
     begin(w);
-    if (m->next_due <= m->time_ps && !f2mc8_log_is_full(m)) {
+    if (f2mc8_log_is_full(m))
+        return;
+    if (m->next_due <= m->time_ps)
         settle(m, w);
-        reset_if_asked(m);
-    }
+    reset_if_asked(m);
+}
+
+/* What the last step has left to tell comes before the next one. */
+static bool is_held_up(f2mc8 *m, struct work *w)
+{
+    if (f2mc8_log_is_full(m))
+        w->reason = F2MC8_STOP_LOG_FULL;
+    else if (m->pins.trouble)
+        f2mc8_tell_pin_trouble(m, w);
+    else if (m->reset_untold != NO_RESET)
+        tell_reset(m, w);
+    else if (m->pins.moved_first != NO_PIN)
+        f2mc8_tell_moved(m, w);
+    return w->reason != F2MC8_STOP_NONE;
 }
 
 /* Up to the next event, or as soon as something wakes it. */
@@ -1263,7 +1280,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
     if (what == F2MC8_DO_INTERRUPT && request >= REQUESTS)
         return F2MC8_E_ARG;
 
-    m->log_was_full = false;
+    m->paused = false;
     memset(&w, 0, sizeof w);
     catch_up(m, &w);
     begin(&w);
@@ -1271,10 +1288,8 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
         m->asleep = false;
     if (m->state != STARTED) {
         w.reason = F2MC8_STOP_NOT_STARTED;
-    } else if (f2mc8_log_is_full(m)) {
-        w.reason = F2MC8_STOP_LOG_FULL;
-    } else if (m->reset_untold != NO_RESET) {
-        tell_reset(m, &w);
+    } else if (is_held_up(m, &w)) {
+        /* That step has to wait. */
     } else if (m->asleep) {
         sleep_on(m, &w);
     } else {
@@ -1332,7 +1347,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         last_cycle = m->cycles + m->slept + limits.max_cycles;
     if (limits.max_instructions != 0 && limits.max_instructions < NEVER - m->instructions)
         last_instruction = m->instructions + limits.max_instructions;
-    moved = m->log_was_full || (limits.flags & F2MC8_RUN_GOES_ON);
+    moved = m->paused || (limits.flags & F2MC8_RUN_GOES_ON);
     for (;;) {
         uint32_t request;
 
@@ -1344,6 +1359,10 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         }
         if (f2mc8_log_is_full(m)) {
             reason = F2MC8_STOP_LOG_FULL;
+            break;
+        }
+        if (m->pins.trouble) {
+            reason = f2mc8_tell_pin_trouble(m, &w);
             break;
         }
         if (m->cycles + m->slept >= last_cycle) {
@@ -1360,6 +1379,10 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         }
         if (m->reset_untold != NO_RESET) {
             reason = tell_reset(m, &w);
+            break;
+        }
+        if (m->pins.moved_first != NO_PIN) {
+            reason = f2mc8_tell_moved(m, &w);
             break;
         }
         if (m->asleep && f2mc8_wakers(m) != 0)
@@ -1396,7 +1419,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         moved = true;
         reset_if_asked(m);
     }
-    m->log_was_full = reason == F2MC8_STOP_LOG_FULL;
+    m->paused = moved && (reason == F2MC8_STOP_LOG_FULL || reason == F2MC8_STOP_PIN);
     tell_stop(m, &w, reason, stop);
     return F2MC8_OK;
 }

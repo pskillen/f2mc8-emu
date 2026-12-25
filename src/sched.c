@@ -11,11 +11,12 @@ static uint32_t number_of(const f2mc8 *m, const struct use *u)
 
 /* ---- Slots ---- */
 
-static void find_next(f2mc8 *m)
+void f2mc8_find_next(f2mc8 *m)
 {
     uint32_t n;
 
-    m->next_due = NEVER;
+    m->next_due = f2mc8_board_due(m);
+    m->next_slot = BOARD;
     for (n = 0; n < m->chip->use_count * SLOTS; n++) {
         if (m->due[n] < m->next_due) {
             m->next_due = m->due[n];
@@ -46,7 +47,7 @@ void f2mc8_book(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
     take_back(m, n);
     m->due[n] = due_ps;
     if (due_ps <= m->next_due || n == m->next_slot)
-        find_next(m);
+        f2mc8_find_next(m);
 }
 
 void f2mc8_cancel(f2mc8 *m, const struct use *u, uint32_t slot)
@@ -54,7 +55,7 @@ void f2mc8_cancel(f2mc8 *m, const struct use *u, uint32_t slot)
     if (m->rehearsal)
         return;
     take_back(m, SLOTS * number_of(m, u) + slot);
-    find_next(m);
+    f2mc8_find_next(m);
 }
 
 /* ---- Requests ---- */
@@ -94,7 +95,7 @@ void f2mc8_set_level(f2mc8 *m, uint32_t request, uint8_t level)
 void f2mc8_drop_events(f2mc8 *m)
 {
     memset(m->due, 0xFF, sizeof m->due);
-    m->next_due = NEVER;
+    f2mc8_find_next(m);
     m->overtaken = false;
     memset(m->raised, 0, sizeof m->raised);
     memset(m->holding, 0, sizeof m->holding);
@@ -117,9 +118,20 @@ void f2mc8_sleep(f2mc8 *m)
 
 /* ---- Handing out ---- */
 
+static void hand_out(f2mc8 *m, uint32_t n)
+{
+    const struct use *u = &m->chip->uses[n / SLOTS];
+
+    m->reached |= 1u << (n / SLOTS);
+    m->due[n] = NEVER;
+    f2mc8_find_next(m);
+    u->block->event(m, u, n % SLOTS, m->event_ps);
+}
+
 /*
- * A block that booked an event may have been read or written by an instruction that
- * the event falls into: then what the instruction saw is an assumption.
+ * A block that an event has reached, by itself or through a pin, may have been read or
+ * written by an instruction that the event falls into, or a pin that it has moved may have
+ * been read: then what the instruction saw is an assumption.
  */
 void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps)
 {
@@ -128,16 +140,16 @@ void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps)
     m->step_pc = m->pc;
     while (m->next_due <= until_ps && m->reset_asked == NO_RESET &&
            m->log_count <= LOG_SIZE - LOG_EVENT) {
-        const uint32_t n = m->next_slot;
-        const struct use *u = &m->chip->uses[n / SLOTS];
-
-        if (w->touched >> (n / SLOTS) & 1)
-            w->info.assumed[0] |= (uint64_t)1 << ASSUME_EVENT_INSIDE;
-        m->event_ps = m->due[n];
-        m->due[n] = NEVER;
-        find_next(m);
-        u->block->event(m, u, n % SLOTS, m->event_ps);
+        m->event_ps = m->next_due;
+        if (m->next_slot == BOARD)
+            f2mc8_change_board(m);
+        else
+            hand_out(m, m->next_slot);
     }
+    if ((m->reached & w->touched) != 0 || (m->pins.moved & w->sampled) != 0)
+        w->info.assumed[0] |= (uint64_t)1 << ASSUME_EVENT_INSIDE;
+    m->reached = 0;
+    m->pins.moved = 0;
     m->event_ps = NEVER;
     m->step_pc = step_pc;
 }

@@ -576,7 +576,7 @@ static void test_random_code_on(const char *chip, uint32_t wanted)
             if (seed % 4 != 0)
                 log_everything(m, seed % 4 == 1 ? 0x5A : F2MC8_READS_STOP);
             if (seed % 3 != 0)
-                for (reason = 32; reason < 43; reason++)
+                for (reason = 32; reason < 45; reason++)
                     f2mc8_set_policy(m, reason, F2MC8_POLICY_NOTE);
             CHECK(f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK);
             entries[i] = 0;

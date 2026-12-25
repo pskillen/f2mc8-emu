@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/machine.h"
+#include "../src/blocks/blocks.h"
 
 static uint32_t failures;
 
@@ -47,6 +47,8 @@ static bool admits(const char *chip, f2mc8 *m, struct work *w, uint16_t addr, in
     CHECK(same(&before, m), name, value);
     if (yes) {
         CHECK(w->reason == F2MC8_STOP_NONE, name, value);
+    } else if (w->reason == F2MC8_STOP_PIN_FLOATING) {
+        CHECK(value < 0 && f2mc8_pin_name(m, w->detail)[0] == 'P', name, value);
     } else {
         CHECK(w->reason == F2MC8_STOP_UNBUILT_MODE || w->reason == F2MC8_STOP_RESERVED_SETTING,
               name, value);
@@ -275,6 +277,11 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_ask_reset(&one, F2MC8_RESET_WATCHDOG));
     NOTHING(f2mc8_sleep(&one));
     NOTHING(f2mc8_drive(&one, 0, 1, 2));
+    NOTHING(f2mc8_pull_up(&one, 0, 1));
+    NOTHING(f2mc8_claim(&one, use, 0, true));
+    NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
+    NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
+    NOTHING(f2mc8_sample(&one, use, TEST_PIN_IN));
 #undef NOTHING
 }
 
@@ -288,8 +295,6 @@ static void try_reset(const char *chip, const f2mc8 *start, const struct use *us
     one = two = *start;
     memset(f2mc8_state(&one, use), 0xAA, use->block->state_size);
     memset(f2mc8_state(&two, use), 0x55, use->block->state_size);
-    memset(one.low, 0, sizeof one.low);
-    memset(two.low, 0, sizeof two.low);
     use->block->reset(&one, use, F2MC8_RESET_POWER_ON);
     use->block->reset(&two, use, F2MC8_RESET_POWER_ON);
     CHECK(same(&one, &two), use->block->name, 0);
@@ -303,10 +308,17 @@ static void try_chip(const char *chip)
     for (n = 0; n < m->chip->use_count; n++) {
         const struct use *use = &m->chip->uses[n];
         const struct block *block = use->block;
+        uint32_t role, other;
 
         CHECK(m->state_at[n] % 8 == 0 && m->state_at[n] >= used, block->name, n);
         used = m->state_at[n] + block->state_size;
         CHECK(block->slots <= SLOTS && (block->slots == 0 || block->event != NULL), block->name, n);
+        CHECK(block->roles == 0 || use->pins != NULL, block->name, n);
+        for (role = 0; use->pins != NULL && role < block->roles; role++) {
+            CHECK(f2mc8_pin_name(m, use->pins[role])[0] == 'P', block->name, role);
+            for (other = 0; other < role; other++)
+                CHECK(use->pins[role] != use->pins[other], block->name, role);
+        }
         CHECK(block->built == 0 || block->peek != NULL, block->name, n);
         CHECK(block->state_size == 0 || block->reset != NULL, block->name, n);
         if (block->reset != NULL)

@@ -27,23 +27,31 @@ enum {
     UNMODELLED, INTERRUPTS, PORT, CLOCK, RESET, TBT, WDT, NVR, CTIMER_0, CTIMER_1, LINUART, UARTSIO
 };
 
-/* Request numbers: 002-04627 p. 56. */
+enum { PORT_0, PORT_1, PORT_6, PORT_F, PORT_G };
+
+/* TO00 and TO01, TO10 and TO11, SIN and SOT, UI0 and UO0. */
+static const uint8_t timer_0_pins[] = {PIN(PORT_0, 5), PIN(PORT_0, 6)};
+static const uint8_t timer_1_pins[] = {PIN(PORT_6, 2), PIN(PORT_6, 3)};
+static const uint8_t linuart_pins[] = {PIN(PORT_0, 4), PIN(PORT_0, 3)};
+static const uint8_t uartsio_pins[] = {PIN(PORT_1, 6), PIN(PORT_1, 5)};
+
+/* Request numbers: 002-04627 p. 56. Pins: p. 8-11. */
 static const struct use uses[] = {
-    [UNMODELLED] = {&f2mc8_unmodelled, {NO_LINE, NO_LINE}},
-    [INTERRUPTS] = {&f2mc8_interrupts, {NO_LINE, NO_LINE}},
-    [PORT] = {&f2mc8_port, {NO_LINE, NO_LINE}},
-    [CLOCK] = {&f2mc8_clock, {NO_LINE, NO_LINE}},
-    [RESET] = {&f2mc8_reset_source, {NO_LINE, NO_LINE}},
-    [TBT] = {&f2mc8_tbt, {19, NO_LINE}},
-    [WDT] = {&f2mc8_wdt, {NO_LINE, NO_LINE}},
-    [NVR] = {&f2mc8_nvr, {NO_LINE, NO_LINE}},
-    [CTIMER_0] = {&f2mc8_ctimer, {[CTIMER_LOWER] = 5, [CTIMER_UPPER] = 6}},
-    [CTIMER_1] = {&f2mc8_ctimer, {[CTIMER_LOWER] = 22, [CTIMER_UPPER] = 14}},
-    [LINUART] = {&f2mc8_linuart, {[LINUART_RECEPTION] = 7, [LINUART_TRANSMISSION] = 8}},
-    [UARTSIO] = {&f2mc8_uartsio, {4, NO_LINE}},
+    [UNMODELLED] = {&f2mc8_unmodelled, {NO_LINE, NO_LINE}, NULL},
+    [INTERRUPTS] = {&f2mc8_interrupts, {NO_LINE, NO_LINE}, NULL},
+    [PORT] = {&f2mc8_port, {NO_LINE, NO_LINE}, NULL},
+    [CLOCK] = {&f2mc8_clock, {NO_LINE, NO_LINE}, NULL},
+    [RESET] = {&f2mc8_reset_source, {NO_LINE, NO_LINE}, NULL},
+    [TBT] = {&f2mc8_tbt, {19, NO_LINE}, NULL},
+    [WDT] = {&f2mc8_wdt, {NO_LINE, NO_LINE}, NULL},
+    [NVR] = {&f2mc8_nvr, {NO_LINE, NO_LINE}, NULL},
+    [CTIMER_0] = {&f2mc8_ctimer, {[CTIMER_LOWER] = 5, [CTIMER_UPPER] = 6}, timer_0_pins},
+    [CTIMER_1] = {&f2mc8_ctimer, {[CTIMER_LOWER] = 22, [CTIMER_UPPER] = 14}, timer_1_pins},
+    [LINUART] = {&f2mc8_linuart, {[LINUART_RECEPTION] = 7, [LINUART_TRANSMISSION] = 8},
+                 linuart_pins},
+    [UARTSIO] = {&f2mc8_uartsio, {4, NO_LINE}, uartsio_pins},
 };
 
-enum { PORT_0, PORT_1, PORT_6, PORT_F, PORT_G };
 #define PORT_ROWS(addr, name, n) \
     B(addr, "PDR" name, 0x00, PORT, PORT_DATA + 2 * n), \
     B(addr + 1, "DDR" name, 0x00, PORT, PORT_DIRECTION + 2 * n)
@@ -193,12 +201,13 @@ static const struct io_register registers[REGISTERS] = {
     ROW(0x0FE8, "SYSC", 0xC3, 0x00, 0x03, PORT, PORT_SYSC),
 };
 
+/* The pins, those with an open drain, and those with a pull-up. */
 static const struct port ports[PORTS] = {
-    [PORT_0] = {'0', 0xFF, 0x00},
-    [PORT_1] = {'1', 0xFF, 0x04},
-    [PORT_6] = {'6', 0xFF, 0x03},
-    [PORT_F] = {'F', 0x07, 0x04},
-    [PORT_G] = {'G', 0x06, 0x00},
+    [PORT_0] = {'0', 0xFF, 0x00, 0xFF},
+    [PORT_1] = {'1', 0xFF, 0x04, 0xFB},
+    [PORT_6] = {'6', 0xFF, 0x03, 0xFC},
+    [PORT_F] = {'F', 0x07, 0x04, 0x00},
+    [PORT_G] = {'G', 0x06, 0x00, 0x06},
 };
 
 /*

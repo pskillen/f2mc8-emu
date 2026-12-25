@@ -1,7 +1,7 @@
 /*
  * A block that no real chip has. It books events, holds requests and moves pins when a
  * program tells it to, for the tests of everything around the blocks. tests/test_time.py
- * describes its registers from the program's side.
+ * describes its registers from the program's side, and tests/test_pins.py those for pins.
  */
 #include "blocks.h"
 
@@ -11,7 +11,8 @@ struct state {
     uint8_t reload[SLOTS][2];      /* the delay with which each slot was last set */
     uint8_t lines;
     uint8_t count;
-    uint8_t driven, level;         /* pins, one for each slot */
+    uint8_t level;                 /* what the slots do to their pins, a bit for each */
+    uint8_t out, in, changes, samples, pull;
 };
 
 /* A setting. The block clears BOOKED when an event was the last one. */
@@ -19,7 +20,17 @@ struct state {
 #define REPEATS  0x08u
 #define ACTION   0x70u
 #define BOOKED   0x80u
-enum { ONLY_COUNT, RAISE_0, RAISE_1, TOGGLE, RESET, ACTIONS };
+enum { ONLY_COUNT, RAISE_0, RAISE_1, TOGGLE, RESET, SAMPLE, ACTIONS };
+
+/* TEST_OUT: the pin is claimed, and driven to one of three levels. */
+#define CLAIMS   0x80u
+#define LEVEL    0x03u
+
+/* TEST_IN. The block clears LISTENS and ONCE when that one change has come. */
+#define LISTENS  0x01u
+#define RAISES   0x02u             /* line 0, at each change */
+#define ANSWERS  0x04u             /* and books slot 3 as if that had been written */
+#define ONCE     0x80u
 
 enum { AWAKE, SLEEP, RESTART, COMMANDS };
 
@@ -28,14 +39,10 @@ static uint32_t word(const uint8_t *bytes)
     return (uint32_t)bytes[0] << 8 | bytes[1];
 }
 
-/* The first use of this block has the port after the program's, the next one the next. */
-static uint32_t port_of(const f2mc8 *m, const struct use *u)
+/* Its slots have the lowest pins of a port of its own. */
+static uint32_t port_of(const struct use *u)
 {
-    const struct use *first = m->chip->uses;
-
-    while (first->block != u->block)
-        first++;
-    return 1 + (uint32_t)(u - first);
+    return u->pins[TEST_PIN_0] / 8;
 }
 
 static void book(f2mc8 *m, const struct use *u, const struct state *s, uint32_t slot)
@@ -52,7 +59,27 @@ static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
 
     (void)cause;
     *(struct state *)f2mc8_state(m, u) = start;
-    f2mc8_drive(m, port_of(m, u), 0, 0);
+}
+
+/* The bits that a program may set in the registers that aren't slots. */
+static uint8_t usable(const f2mc8 *m, const struct use *u, uint32_t reg)
+{
+    switch (reg) {
+    case TEST_LINES:
+        return 3;
+    case TEST_COMMAND:
+        return SLEEP | RESTART;
+    case TEST_OUT:
+        return CLAIMS | LEVEL;
+    case TEST_IN:
+        return LISTENS | RAISES | ANSWERS | ONCE;
+    case TEST_LEVEL:
+        return 0;
+    case TEST_PULL:
+        return m->chip->ports[port_of(u)].pull_up;
+    default:
+        return 0xFF;
+    }
 }
 
 static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t reg,
@@ -62,7 +89,7 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
     const uint8_t value = access->value;
 
     if (access->kind != F2MC8_WRITE)
-        return true;
+        return reg != TEST_LEVEL || access->rmw || f2mc8_admit_pin(m, w, u->pins[TEST_PIN_IN]);
     if (reg >= TEST_SLOT_0 && reg < TEST_LINES) {
         w->reason = F2MC8_STOP_RESERVED_SETTING;
         if ((value & CLOCK) > MCLK_32) {
@@ -77,8 +104,12 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
         w->reason = F2MC8_STOP_NONE;
         if ((value & ACTION) >> 4 >= ACTIONS)
             w->detail = value & ACTION;
-    } else if ((reg == TEST_LINES && value > 3) || (reg == TEST_COMMAND && value >= COMMANDS)) {
-        w->detail = value;
+    } else if (reg == TEST_OUT && (value & LEVEL) > F2MC8_RELEASED) {
+        w->reason = F2MC8_STOP_RESERVED_SETTING;
+        w->detail = value & LEVEL;
+        return false;
+    } else {
+        w->detail = value & (uint8_t)~usable(m, u, reg);
     }
     if (w->detail != 0)
         w->reason = F2MC8_STOP_UNBUILT_MODE;
@@ -99,6 +130,18 @@ static uint8_t peek(const f2mc8 *m, const struct use *u, uint32_t reg, bool rmw)
         return s->count;
     case TEST_COMMAND:
         return AWAKE;
+    case TEST_OUT:
+        return s->out;
+    case TEST_IN:
+        return s->in;
+    case TEST_LEVEL:
+        return rmw ? 0 : f2mc8_peek_pin(m, u->pins[TEST_PIN_IN]);
+    case TEST_CHANGES:
+        return s->changes;
+    case TEST_SAMPLES:
+        return s->samples;
+    case TEST_PULL:
+        return s->pull;
     default:
         return s->setting[reg - TEST_SLOT_0];
     }
@@ -138,11 +181,35 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
         else if (value == RESTART)
             f2mc8_ask_reset(m, F2MC8_RESET_SOFTWARE);
         break;
+    case TEST_OUT:
+        s->out = value;
+        f2mc8_claim(m, u, TEST_PIN_OUT, value & CLAIMS);
+        if (value & CLAIMS)
+            f2mc8_drive_pin(m, u, TEST_PIN_OUT, value & LEVEL);
+        break;
+    case TEST_IN:
+        s->in = value;
+        f2mc8_listen(m, u, TEST_PIN_IN, value & LISTENS);
+        break;
+    case TEST_LEVEL:
+        break;
+    case TEST_CHANGES:
+        s->changes = value;
+        break;
+    case TEST_SAMPLES:
+        s->samples = value;
+        break;
+    case TEST_PULL:
+        s->pull = value;
+        f2mc8_pull_up(m, port_of(u), value);
+        break;
     default:
         reg -= TEST_SLOT_0;
         s->setting[reg] = value;
         s->reload[reg][0] = s->delay[0];
         s->reload[reg][1] = s->delay[1];
+        if ((value & ACTION) >> 4 == TOGGLE)
+            f2mc8_claim(m, u, TEST_PIN_0 + reg, true);
         if (value & BOOKED)
             book(m, u, s, reg);
         else
@@ -169,13 +236,41 @@ static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
         f2mc8_request(m, u, action - RAISE_0, true);
         break;
     case TOGGLE:
-        s->driven |= (uint8_t)(1u << slot);
         s->level ^= (uint8_t)(1u << slot);
-        f2mc8_drive(m, port_of(m, u), s->driven & (uint8_t)~s->level, s->driven & s->level);
+        f2mc8_drive_pin(m, u, TEST_PIN_0 + slot, s->level >> slot & 1);
         break;
     case RESET:
         f2mc8_ask_reset(m, F2MC8_RESET_WATCHDOG);
         break;
+    case SAMPLE:
+        s->samples = (uint8_t)(s->samples << 1 | f2mc8_sample(m, u, TEST_PIN_IN));
+        break;
+    }
+}
+
+static void pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, uint64_t time_ps)
+{
+    struct state *s = f2mc8_state(m, u);
+
+    (void)role;                        /* it listens to one only, and counts every change */
+    (void)level;
+    (void)time_ps;
+    s->changes++;
+    if (s->in & RAISES) {
+        s->lines |= 1;
+        f2mc8_request(m, u, 0, true);
+    }
+    if (s->in & ANSWERS) {
+        s->setting[SLOTS - 1] |= BOOKED;
+        s->reload[SLOTS - 1][0] = s->delay[0];
+        s->reload[SLOTS - 1][1] = s->delay[1];
+        if (word(s->delay) == 0)       /* the next edge is the first that is still to come */
+            s->reload[SLOTS - 1][1] = 1;
+        book(m, u, s, SLOTS - 1);
+    }
+    if (s->in & ONCE) {
+        s->in &= (uint8_t)~(ONCE | LISTENS);
+        f2mc8_listen(m, u, TEST_PIN_IN, false);
     }
 }
 
@@ -184,10 +279,12 @@ const struct block f2mc8_test = {
     .built = (1u << TEST_REGISTERS) - 1,
     .state_size = sizeof(struct state),
     .slots = SLOTS,
+    .roles = TEST_ROLES,
     .reset = reset,
     .admit = admit,
     .peek = peek,
     .read = read,
     .write = write,
     .event = event,
+    .pin = pin,
 };

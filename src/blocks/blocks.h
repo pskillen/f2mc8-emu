@@ -43,7 +43,7 @@ enum {
     CTIMER_T00CR0, CTIMER_T01CR0, CTIMER_T00CR1, CTIMER_T01CR1, CTIMER_T00DR, CTIMER_T01DR,
     CTIMER_TMCR0
 };
-enum { CTIMER_LOWER, CTIMER_UPPER };           /* its request lines */
+enum { CTIMER_LOWER, CTIMER_UPPER, CTIMER_ROLES };     /* its request lines and output pins */
 
 extern const struct block f2mc8_linuart;
 enum {
@@ -51,17 +51,22 @@ enum {
     LINUART_BGR0
 };
 enum { LINUART_RECEPTION, LINUART_TRANSMISSION };
+enum { LINUART_SIN, LINUART_SOT, LINUART_ROLES };      /* its pins */
 
 extern const struct block f2mc8_uartsio;
 enum {
     UARTSIO_SMC1, UARTSIO_SMC2, UARTSIO_SSR, UARTSIO_TDR, UARTSIO_RDR, UARTSIO_PSSR, UARTSIO_BRSR
 };
+enum { UARTSIO_UI, UARTSIO_UO, UARTSIO_ROLES };
 
 /* On chip "test" only. */
 extern const struct block f2mc8_test;
 enum {
     TEST_DELAY_HIGH, TEST_DELAY_LOW, TEST_SLOT_0, TEST_LINES = TEST_SLOT_0 + SLOTS, TEST_COUNT,
-    TEST_COMMAND, TEST_REGISTERS
+    TEST_COMMAND, TEST_OUT, TEST_IN, TEST_LEVEL, TEST_CHANGES, TEST_SAMPLES, TEST_PULL,
+    TEST_REGISTERS
 };
+/* A pin for each slot, one that only TEST_OUT moves, and one to listen to. */
+enum { TEST_PIN_0, TEST_PIN_OUT = TEST_PIN_0 + SLOTS, TEST_PIN_IN, TEST_ROLES };
 
 #endif
