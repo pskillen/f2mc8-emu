@@ -217,7 +217,8 @@ typedef struct f2mc8_step_info {
 #define F2MC8_DO_INTERRUPT    2u           /* enter the interrupt `request`, whatever is due */
 
 /* info and stop may be null. */
-/* A step that meets trouble doesn't happen: kind is STOPPED, and stop says why. */
+/* A step that meets trouble doesn't happen: kind is STOPPED, and stop says why. Nor does one while the log is full:
+   the reason is then F2MC8_STOP_LOG_FULL. */
 int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop);
 /* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. */
 int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop);
@@ -247,8 +248,9 @@ typedef struct f2mc8_log_entry {
 
 /*
  * Log every write to one register, by address. If the register isn't built, writes are then allowed, and reads give
- * `reads` (0 to 255), or are trouble if that is F2MC8_READS_STOP. A register that is built works as usual as well,
- * and `reads` must be F2MC8_READS_STOP.
+ * `reads` (0 to 255). With F2MC8_READS_STOP reads stay as they are without logging: F2MC8_STOP_UNBUILT_READ, by default
+ * noted and giving the reset value, while the register still has a known one; F2MC8_STOP_UNBUILT after that. A register
+ * that is built works as usual as well, and `reads` must be F2MC8_READS_STOP.
  */
 int f2mc8_log_register(f2mc8 *m, uint32_t addr, int32_t reads);
 int f2mc8_unlog_register(f2mc8 *m, uint32_t addr);
@@ -260,7 +262,7 @@ int f2mc8_log_take(f2mc8 *m, f2mc8_log_entry *out, size_t entry_size, size_t roo
 
 #define F2MC8_LOW       0u
 #define F2MC8_HIGH      1u
-#define F2MC8_RELEASED  2u                 /* the chip doesn't drive it */
+#define F2MC8_RELEASED  2u                 /* the chip doesn't drive it: an input, or open drain with data 1 */
 
 int f2mc8_pin_find(const f2mc8 *m, const char *name, uint32_t *pin);           /* datasheet names: "P05" */
 int f2mc8_pin_output(const f2mc8 *m, uint32_t pin, uint32_t *level);           /* the chip's side only */
