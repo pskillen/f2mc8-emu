@@ -1,7 +1,7 @@
 # How the emulator is checked
 
-There is no real chip behind any of this yet, and no other emulator to compare with.
-So the processor is checked in several ways that fail for different reasons, and this
+There is no real chip behind any of this yet, and no other emulator or simulator is
+used for comparison. So the processor is checked in several ways that fail for different reasons, and this
 page says what each can and can't show. What is simplified in the chip around the
 processor is in [`blocks.md`](blocks.md).
 
