@@ -67,6 +67,20 @@ class DocsTest(unittest.TestCase):
             assemble("\n.org 0\nMOV A,#300")
         self.assertIn(("text", f"{caught.exception}\n"), blocks)
 
+    def test_the_page_about_the_report(self):
+        text = (ROOT / "docs/report.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^```(\w+)\n(.*?)^```", text, re.M | re.S)
+        output = io.StringIO()
+        names = {"self": self}
+        with contextlib.redirect_stdout(output):
+            exec(blocks[0][1], names)
+        self.assertEqual(("text", output.getvalue()), blocks[1])
+        # It shows a run that isn't ordinary, so the check for that must fail.
+        (_, ordinary), (_, expected) = blocks[2:]
+        with self.assertRaisesRegex(AssertionError, "assumption 5: DAA"):
+            exec(ordinary, names)
+        exec(expected, names)
+
     def test_every_register_is_in_the_list_of_blocks(self):
         table = re.findall(r"^\|.*?\|.*?\|(.*?)\|", (ROOT / "docs/blocks.md").read_text(), re.M)
         listed = [name.strip() for cell in table for name in cell.split(",")]

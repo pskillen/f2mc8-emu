@@ -8,9 +8,12 @@ Page numbers without a document number are of 002-07004.
 
 The core marks every step that relies on an entry. In C, `f2mc8_step` returns
 the marks in `assumed`, and `f2mc8_assumed_count` gives the number of steps per
-entry. In Python, `f2mc8emu.testing.Cpu` returns them in `Step.assumed`. A run
-that marks nothing rests on the documents alone, apart from entry 14. Numbers
-are never reused.
+entry. In Python, `Machine.assumed` has these counts, and `f2mc8emu.testing.Cpu`
+returns the marks of a step in `Step.assumed`. A run that marks nothing rests on
+the documents alone, apart from entry 14. Numbers are never reused.
+
+[The run report](report.md) names the entries that a run relied on by the numbers
+and titles below, and says which of them a test should worry about.
 
 ## Flags
 

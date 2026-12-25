@@ -24,7 +24,8 @@ If a document is silent, unclear or contradicts itself, don't choose quietly. Ad
 entry to [`docs/assumptions.md`](docs/assumptions.md) saying what is open, what you
 chose, why, and what measurement would settle it. Give it the next number, and
 have the core mark each step that relies on it (`enum assumption` in
-`src/machine.h`).
+`src/machine.h`). Add it to `ASSUMPTIONS` in `f2mc8emu/report.py`, and say in
+[`docs/report.md`](docs/report.md) why it is in the half of the report where you put it.
 
 ## What must stay out
 

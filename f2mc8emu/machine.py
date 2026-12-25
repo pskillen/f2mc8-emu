@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from . import _library as lib
 from .asm import decode
 from .images import IN_PIECES, ImageError, read_image
+from .report import ASSUMPTIONS, Report, find_unusual
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
@@ -15,6 +16,7 @@ _ACCESS = {lib.READ: "read", lib.WRITE: "write", lib.FETCH: "fetch"}
 _RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
 _BANK_POINTERS = 0x0078
 _LOG_ROOM = 512  # entries taken in one go
+_TESTED = ("mb95f636k", "xt95f636k", "cpu")  # the others differ from these in memory and pins
 _LOG_LIMIT = "log-limit"  # the one reason to stop that the C library doesn't know
 
 
@@ -331,6 +333,10 @@ class Machine:
             raise ValueError(f"there is no chip {chip!r}; one example is 'mb95f636k'") from None
         weakref.finalize(self, self._library.f2mc8_destroy, self._handle)
         self.chip = chip
+        self._seed = seed
+        self._policies = {}  # reason: "counted" or "stops", where the caller chose
+        self._logged = {}  # address: what reads give, or None
+        self._ending = None  # how the last run ended
         self.log: list[RegisterWrite | PinChange] = []
         self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
         self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
@@ -489,7 +495,12 @@ class Machine:
         self._set_regs(regs)
         return result
 
-    def _run(self, cycles, instructions, pc=None, sp=None):
+    def _run(self, *limits):
+        self._ending = None  # it stays that way if the run is interrupted
+        self._ending = self._run_on(*limits)
+        return self._ending
+
+    def _run_on(self, cycles, instructions, pc=None, sp=None):
         """Run on through a full log. If several things end the run, a limit comes first, then
         the address, then the limit of the log.
         """
@@ -644,6 +655,7 @@ class Machine:
             self._library.f2mc8_set_policy(self._handle, self._reason(reason), lib.POLICY_NOTE)
         except lib.LibraryError:
             raise ValueError(f"{reason} can't be passed over") from None
+        self._policies[reason] = "counted"
 
     def stop_on(self, reason) -> None:
         """Stop at this kind of trouble from now on. By default all but "unbuilt-read" do."""
@@ -651,6 +663,7 @@ class Machine:
         if number < lib.STOP_UNDEFINED_OPCODE:
             raise ValueError(f"{reason} isn't trouble, so it can't be set")
         self._library.f2mc8_set_policy(self._handle, number, lib.POLICY_STOP)
+        self._policies[reason] = "stops"
 
     @property
     def notes(self) -> dict[str, int]:
@@ -663,6 +676,51 @@ class Machine:
                 if count.value:
                     counts[name] = count.value
         return counts
+
+    @property
+    def assumed(self) -> dict[int, int]:
+        """How often each point of docs/assumptions.md was relied on, by its number.
+
+        Points that weren't are left out. So is 14, which nothing counts: every
+        cycles_with_extras rests on it.
+        """
+        counts = {}
+        for number in ASSUMPTIONS:
+            count = ctypes.c_uint64()
+            self._library.f2mc8_assumed_count(self._handle, number, count)
+            if count.value:
+                counts[number] = count.value
+        return counts
+
+    def report(self) -> Report:
+        """What everything so far rests on, and whether something unusual happened."""
+        assumed, counts, ending = self.assumed, self._counts(), self._ending
+        ending_text = ending and str(StopError(ending, instruction=self._instruction_at(ending)))
+        return Report(
+            chip=self.chip,
+            settings=self._settings(),
+            cycles=counts.cycles,
+            cycles_with_extras=counts.cycles_with_extras,
+            instructions=counts.instructions,
+            lowest_sp=self.lowest_sp,
+            assumed=assumed,
+            unusual=find_unusual(assumed, self.notes, ending, ending_text),
+        )
+
+    def _settings(self):
+        floor, limit = self.stack_floor, self.log_limit
+        found = [
+            f"seed {self._seed}",
+            "no stack floor" if floor is None else f"stack floor {floor:04x}",
+            "no log limit" if limit is None else f"log limit {limit:,} entries",
+            *(f"{reason} {policy}" for reason, policy in self._policies.items()),
+        ]
+        for addr, reads in self._logged.items():
+            gives = "" if reads is None else f", reads give {reads:02x}"
+            found.append(f"writes to {self._name(addr) or f'{addr:04x}'} logged{gives}")
+        if self.chip not in _TESTED:
+            found.append("this member of the series is untested")
+        return tuple(found)
 
     # ---- The log ----
 
@@ -702,6 +760,7 @@ class Machine:
                 name = self._name(addr) or f"{addr:04x}"
                 raise ValueError(f"{name} is modelled, so reads can't be given") from None
             raise
+        self._logged[addr] = reads
 
     def record_pins(self, *names) -> None:
         """Log every change in what the chip drives on these pins, such as "P05"."""

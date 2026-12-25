@@ -90,6 +90,10 @@ Neither cycle count is exact. The manual leaves open when some instructions take
 longer: `cycles` leaves those extras out, `cycles_with_extras` takes each at one
 cycle ([assumption 14](docs/assumptions.md)). There is no time in seconds yet.
 
+`print(m.report())` says what a result rests on, and whether the run did something a tester
+should look at. A test can end with `assert not m.report().unusual`
+([the run report](docs/report.md)).
+
 If a run ends for another reason than the one you asked for, it raises `StopError`,
 and the text says what happened, at which instruction, and at which register. `Machine.run` returns
 the reason instead. To go on past something that isn't modelled, use
