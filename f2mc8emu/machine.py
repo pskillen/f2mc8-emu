@@ -143,7 +143,10 @@ def _explain(stop):
         case "fetch-forbidden":
             return f"{did}, where there is no RAM or flash"
         case "read-unwritten":
-            return f"{did}, which nothing has written since power-on"
+            return (
+                f"{did}, which nothing has written since power-on; set m.ram[{stop.addr:#06x}] "
+                'first, or count such reads with m.note("read-unwritten")'
+            )
         case "no-memory":
             return f"{did}, where this chip has nothing; are SP and the pointers right?"
         case "unbuilt" if is_flash:

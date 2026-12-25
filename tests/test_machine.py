@@ -157,6 +157,18 @@ class StopTest(unittest.TestCase):
         m.ram[0x123:0x126] = bytes(3)
         self.check(m, "read-unwritten", "read of 0126", pc=CODE + 3, addr=0x126, access="read")
 
+    def test_what_to_do_about_an_unwritten_byte(self):
+        def set_it(m):
+            m.ram[0x0123] = 1
+
+        for cure in (set_it, lambda m: m.note("read-unwritten")):
+            m = machine(load(0x0123))
+            self.check(m, "read-unwritten", "read of 0123, which nothing has written since "
+                       "power-on; set m.ram[0x0123] first, or count such reads with "
+                       'm.note("read-unwritten")', pc=CODE, addr=0x123, access="read")
+            cure(m)
+            self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+
     def test_no_memory(self):
         for addr in (
             0x0004, 0x007F, 0x0080, 0x008F, 0x0490, 0x0F7F, 0x0F89, 0x0FFF, 0x2000, 0x7FFF,
@@ -859,8 +871,8 @@ class LogTest(unittest.TestCase):
             parts.call(CODE, sp=0x400)
         self.assertRegex(
             str(caught.exception),
-            r"^log-limit at PC \w{4} \(MOV 0x00,#0x01\): m.log has reached its limit of 1 entries; go on after "
-            r"m.log.clear\(\) or with a higher m.log_limit \(instead of returning from 9000\)$",
+            r"^log-limit at PC \w{4} \(MOV 0x00,#0x01\): m.log has reached its limit of 1 "
+            r"entries; go on after m.log.clear\(\) or with a higher m.log_limit \(instead of returning from 9000\)$",
         )
         self.assertEqual(parts.reg.sp, 0x3FE)
         parts.log_limit = None
