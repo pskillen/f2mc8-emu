@@ -11,17 +11,25 @@ HEADERS := $(sort $(shell find include src -name '*.h'))
 
 LIBRARY = build/libf2mc8.so
 SANITIZED = build/sanitize/libf2mc8.so
+SETTINGS = build/settings
 TEST = $(PYTHON) -m unittest discover -s tests -t .
 
-.PHONY: all check sanitize clean
+.PHONY: all check sanitize clean FORCE
 
 all: $(LIBRARY)
 
-$(LIBRARY): $(SOURCES) $(HEADERS) Makefile
+# Rewritten only when its text changes, so another compiler or flag, or a file
+# added or deleted, rebuilds both libraries.
+$(SETTINGS): export TEXT = $(CC) $(REQUIRED) $(CFLAGS) $(SANITIZE) $(LDFLAGS) $(SOURCES) $(HEADERS)
+$(SETTINGS): FORCE
+	@mkdir -p $(@D)
+	@test "$$(cat $@ 2>/dev/null)" = "$$TEXT" || printf '%s\n' "$$TEXT" > $@
+
+$(LIBRARY): $(SOURCES) $(HEADERS) Makefile $(SETTINGS)
 	@mkdir -p $(@D)
 	$(CC) $(REQUIRED) $(CFLAGS) -shared -o $@ $(SOURCES) $(LDFLAGS)
 
-$(SANITIZED): $(SOURCES) $(HEADERS) Makefile
+$(SANITIZED): $(SOURCES) $(HEADERS) Makefile $(SETTINGS)
 	@mkdir -p $(@D)
 	$(CC) $(REQUIRED) $(SANITIZE) -shared -o $@ $(SOURCES) $(LDFLAGS)
 
