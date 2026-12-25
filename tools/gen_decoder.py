@@ -7,6 +7,7 @@ import re
 import sys
 import tomllib
 
+MOST_CYCLES = 17                 # DIVU A
 LENGTHS = {
     "-": 1, "t": 1, "at": 1, "ep": 1, "reg": 1, "vector": 1,
     "d8": 2, "dir": 2, "ix": 2, "rel": 2, "dir:b": 2, "ep,d8": 2, "reg,d8": 2,
@@ -20,6 +21,22 @@ AH_RULES = {"-": "AH_KEPT", "word": "AH_WORD", "AL": "AH_FROM_AL"}
 DATA = (
     "-", "read", "read word", "write", "write word", "modify",
     "push", "pop", "pop pop", "vector push",
+)
+
+# Each has its case in src/cpu.c, and the compiler insists on it.
+OPERATIONS = (
+    "nothing", "undefined", "load", "add", "subtract", "compare", "and", "or", "xor",
+    "rotate_left", "rotate_right", "adjust_add", "adjust_subtract", "increment", "decrement",
+    "store", "store_t", "store_d8", "load_word", "add_word", "subtract_word", "compare_word",
+    "and_word", "or_word", "xor_word", "store_word", "store_word_t", "multiply", "divide",
+    "a_to_sp", "a_to_ix", "a_to_ep", "a_to_ps", "pc_to_a", "sp_to_a", "ix_to_a", "ep_to_a",
+    "ps_to_a", "d16_to_sp", "d16_to_ix", "d16_to_ep", "swap", "exchange_t", "exchange_pc",
+    "exchange_sp", "exchange_ix", "exchange_ep", "increment_a", "decrement_a", "increment_sp",
+    "decrement_sp", "increment_ix", "decrement_ix", "increment_ep", "decrement_ep", "set_bit",
+    "clear_bit", "branch_bit_clear", "branch_bit_set", "set_i", "clear_i", "branch_c_clear",
+    "branch_c_set", "branch_n_clear", "branch_n_set", "branch_z_clear", "branch_z_set",
+    "branch_not_less", "branch_less", "jump_a", "jump", "call", "call_vector", "return",
+    "return_interrupt", "push_a", "push_ix", "pop_a", "pop_ix",
 )
 
 
@@ -58,11 +75,13 @@ def check(row):
         flag not in allowed for flag, (_, allowed) in zip(row["flags"], FLAGS)
     ):
         raise ValueError(f"{where}: bad flags {row['flags']!r}")
-    for column, allowed in (("t", T_RULES), ("ah", AH_RULES), ("data", DATA)):
+    for column, allowed in (("t", T_RULES), ("ah", AH_RULES), ("data", DATA), ("op", OPERATIONS)):
         if row[column] not in allowed:
             raise ValueError(f"{where}: bad {column} {row[column]!r}")
-    pair = isinstance(row["cycles"], list)
-    if pair != (row["form"] == "rel") or (pair and len(row["cycles"]) != 2):
+    counts = row["cycles"] if isinstance(row["cycles"], list) else [row["cycles"]]
+    if len(counts) != (2 if row["form"] == "rel" else 1) or any(
+        type(count) is not int or not 1 <= count <= MOST_CYCLES for count in counts
+    ):
         raise ValueError(f"{where}: bad cycles {row['cycles']!r}")
 
 
@@ -94,7 +113,7 @@ def generate(text):
     ordered = [rows[code] for code in range(256)]
     parts = [
         "/* Made by tools/gen_decoder.py from isa/f2mc8fx.toml. Don't edit. */\n",
-        enum("op", sorted({symbol("OP_", row["op"]) for row in ordered})),
+        enum("op", [symbol("OP_", op) for op in OPERATIONS]),
         enum("form", [symbol("FORM_", form) for form in LENGTHS]),
         enum("data", [symbol("DATA_", data) for data in DATA]),
         enum("t_rule", T_RULES.values()),

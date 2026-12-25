@@ -33,12 +33,23 @@ class TableTest(unittest.TestCase):
 
     def test_a_bad_table_is_refused(self):
         row = '  [0x44, "undefined", "-", 1, 1, "-----", "-", "-", "-", "undefined"],\n'
-        self.assertIn(row, TABLE)
+        # Other rows still have the right name.
+        misspelt = ('"and"],', '"annd"],', 1)
+        one_count = ("[2, 4]", "4", 1)
+        for text in (row, misspelt[0], one_count[0]):
+            self.assertIn(text, TABLE)
         for name, text in {
             "missing": TABLE.replace(row, ""),
             "twice": TABLE.replace(row, row + row),
             "length": TABLE.replace(row, row.replace("1, 1", "2, 1")),
             "flags": TABLE.replace(row, row.replace("-----", "--?--")),
+            "no such operation": TABLE.replace(*misspelt),
+            "no cycles": TABLE.replace(row, row.replace("1, 1", "1, 0")),
+            "negative cycles": TABLE.replace(row, row.replace("1, 1", "1, -1")),
+            "too many cycles": TABLE.replace(row, row.replace("1, 1", "1, 300")),
+            "cycles as text": TABLE.replace(row, row.replace("1, 1", '1, "1"')),
+            "cycles as a boolean": TABLE.replace(row, row.replace("1, 1", "1, true")),
+            "one count for a branch": TABLE.replace(*one_count),
             "no pages": re.sub(r"pages = \[261\]", "pages = []", TABLE),
         }.items():
             with self.subTest(name), self.assertRaises(ValueError):

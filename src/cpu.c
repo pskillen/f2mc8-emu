@@ -477,7 +477,7 @@ static bool instruction(f2mc8 *m, struct work *w)
         break;
     }
 
-    switch (row->op) {
+    switch ((enum op)row->op) {        /* no default: the compiler reports a missing case */
     case OP_NOTHING:
     case OP_UNDEFINED:
         break;
@@ -777,8 +777,6 @@ static bool instruction(f2mc8 *m, struct work *w)
         break;
     case OP_POP_IX:
         m->ix = pop_word(m, w);
-        break;
-    default:
         break;
     }
 
