@@ -172,7 +172,8 @@ nine states of the timers.
 `tests/test_ctimer_from_the_manual.py` has 24 more, written in the same way as those for the clocks.
 They found no mistake in the count or the times. Three were changed to run here: two read the count
 in a way that no program can, and one had the noise filter stop, which p. 168 and 169 of the manual
-don't ask for.
+don't ask for. A fourth has one more step before it starts, the write to SYSC that gives a crystal
+its pins. What it expects is as it was.
 
 `tests/test_timers_and_pins.py` has the timers' outputs on a board: devices that answer them, a port
 that is read while a timer has its pin, pull-ups, and snapshots.

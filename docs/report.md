@@ -166,6 +166,7 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30 and 31).
 | 32 Settings of a composite timer that runs or is just being started | second | an interrupt could come that stays away here, or a pin start at the other level |
 | 33 The upper composite timer in 16-bit operation | second | the timer could run in another mode, or a pin move that stands still here |
 | 34 What the data registers of a composite timer take and give | second | the program reads another number, or a period has another length |
+| 46 A crystal without its pins | second | a program that waits for the main clock hangs, and most likely SYSC was forgotten |
 
 Some of these were close:
 
