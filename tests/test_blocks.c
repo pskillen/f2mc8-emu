@@ -349,8 +349,214 @@ static void try_chip(const char *chip)
     f2mc8_destroy(m);
 }
 
+/* ---- Snapshots ---- */
+
+static uint32_t next(uint32_t *random, uint32_t limit)
+{
+    *random = *random * 1664525u + 1013904223u;
+    return (*random >> 12) % limit;
+}
+
+/*
+ * A program of 3 bytes for each instruction that keeps both test blocks busy: events of
+ * every kind, pins that they move and listen to, sleep, bit instructions. Its interrupt
+ * routine lowers the requests.
+ */
+static void write_program(uint8_t *flash, uint32_t *random)
+{
+    /* Register, bits that may vary, bits that are always set */
+    static const uint8_t stores[][3] = {
+        {0x11, 0x3F, 0x01}, {0x21, 0x3F, 0x01},                     /* a delay above 0 */
+        {0x12, 0x3D, 0x80}, {0x13, 0x3D, 0x80}, {0x14, 0x5D, 0x80}, {0x15, 0x3D, 0x80},
+        {0x22, 0x3D, 0x80}, {0x23, 0x3D, 0x80}, {0x24, 0x5D, 0x80}, {0x25, 0x3D, 0x80},
+        {0x19, 0x01, 0x80}, {0x1A, 0x87, 0x00}, {0x2A, 0x87, 0x01}, {0x1E, 0x0F, 0x00},
+        {0x79, 0xFF, 0x00}, {0x7A, 0xFF, 0x00}, {0x7B, 0xFF, 0x00}, {0x18, 0x00, 0x01},
+        {0x00, 0xFF, 0x00}, {0x01, 0x3F, 0x00},
+    };
+    static const uint8_t routine[] = {0x85, 0x16, 0x03, 0x85, 0x26, 0x03, 0x30};
+    uint32_t at, n;
+
+    for (at = 0; at < 0x600; at += 3) {
+        const uint8_t *s = stores[next(random, sizeof stores / sizeof stores[0])];
+
+        switch (next(random, 4)) {
+        case 0:
+            flash[at] = (uint8_t)(0xA0 + next(random, 16));         /* CLRB or SETB */
+            flash[at + 1] = next(random, 2) ? 0x1C : 0x2C;
+            break;
+        case 1:
+            break;                                                  /* NOP */
+        default:
+            flash[at] = 0x85;                                       /* MOV dir,#d8 */
+            flash[at + 1] = s[0];
+            flash[at + 2] = (uint8_t)((next(random, 0x100) & s[1]) | s[2]);
+        }
+    }
+    flash[at] = 0x21;                                               /* JMP */
+    flash[at + 1] = 0x80;
+    memcpy(flash + 0x700, routine, sizeof routine);
+    for (n = 0; n < REQUESTS; n++)
+        flash[0x7FFA - 2 * n] = 0x87;
+    flash[0x7FFD] = 0;
+    flash[0x7FFE] = 0x80;
+}
+
+static f2mc8 *busy(uint32_t seed)
+{
+    static uint8_t flash[0x8000];
+    uint32_t random = seed, pin, n;
+    f2mc8_regs regs = {.size = sizeof regs};
+    f2mc8 *m = made("test");
+    uint64_t time_ps;
+
+    memset(flash, 0, sizeof flash);
+    write_program(flash, &random);
+    f2mc8_load(m, 0x8000, flash, sizeof flash);
+    f2mc8_set_policy(m, F2MC8_STOP_PIN_FLOATING, F2MC8_POLICY_NOTE);
+    f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL);
+    f2mc8_get_regs(m, &regs);
+    regs.sp = 0x0400;
+    regs.i = 1;
+    regs.il = 3;
+    f2mc8_set_regs(m, &regs);
+    for (pin = 0; pin < PINS; pin++) {
+        f2mc8_pin_record(m, pin, next(&random, 2));
+        f2mc8_pin_watch(m, pin, next(&random, 4) == 0);
+    }
+    f2mc8_log_register(m, 0x1C, F2MC8_READS_STOP);
+    time_ps = m->time_ps;
+    for (n = next(&random, 200); n > 0; n--) {
+        time_ps += next(&random, 100000) * 1000u + 1;
+        if (next(&random, 2))
+            f2mc8_pin_drive(m, 6, next(&random, 3), time_ps);
+        else
+            f2mc8_pin_pull(m, 6, next(&random, 3), time_ps);
+    }
+    return m;
+}
+
+/* Runs on through whatever ends a run, in the same way for machines that are the same. */
+static void go_on(f2mc8 *m, uint64_t cycles)
+{
+    const uint64_t last = m->cycles + m->slept + cycles;
+
+    while (m->cycles + m->slept < last) {
+        f2mc8_run_args args = {.size = sizeof args};
+        f2mc8_stop stop = {.size = sizeof stop};
+        f2mc8_log_entry entries[50];
+        f2mc8_regs regs = {.size = sizeof regs};
+        size_t taken;
+
+        args.max_cycles = last - m->cycles - m->slept;
+        f2mc8_run(m, &args, &stop);
+        if (stop.reason == F2MC8_STOP_LOG_FULL)
+            f2mc8_log_take(m, entries, sizeof entries[0], 50, &taken);
+        if (stop.reason == F2MC8_STOP_ASLEEP)
+            f2mc8_set_asleep(m, 0);
+        if (stop.reason >= F2MC8_STOP_UNDEFINED_OPCODE) {
+            /* A setting that isn't allowed just then: the next instruction. */
+            f2mc8_get_regs(m, &regs);
+            regs.pc = (uint16_t)(regs.pc + 3);
+            f2mc8_set_regs(m, &regs);
+        }
+    }
+}
+
+static void try_snapshots(void)
+{
+    const char *chip = "test";
+    const size_t size = f2mc8_snapshot_size();
+    uint8_t *data = malloc(size), *again = malloc(size);
+    uint32_t asleep = 0, booked = 0, driven = 0, logged = 0, moved = 0, random = 47, seed;
+
+    if (data == NULL || again == NULL)
+        exit(1);
+    for (seed = 1; seed <= 200; seed++) {
+        f2mc8 *straight = busy(seed), *other = busy(seed + 1000);
+
+        go_on(straight, 1 + next(&random, 3000));
+        go_on(other, 1 + next(&random, 1000));
+        asleep += straight->asleep;
+        booked += straight->next_slot != BOARD;
+        driven += straight->pins.queue_count != 0;
+        logged += straight->log_count != 0;
+        moved += straight->pins.moved_first != NO_PIN;
+        CHECK(f2mc8_snapshot(straight, data, size) == F2MC8_OK, "snapshot", seed);
+        CHECK(f2mc8_restore(other, data, size) == F2MC8_OK, "restore", seed);
+        CHECK(same(straight, other), "restored", seed);
+        go_on(straight, 2000);
+        go_on(other, 2000);
+        CHECK(same(straight, other), "run on", seed);
+        CHECK(f2mc8_snapshot(other, again, size) == F2MC8_OK, "snapshot", seed);
+        CHECK(memcmp(data, again, size) != 0, "it ran", seed);
+        f2mc8_destroy(straight);
+        f2mc8_destroy(other);
+    }
+    CHECK(asleep >= 10, "asleep", asleep);
+    CHECK(booked >= 100, "events", booked);
+    CHECK(driven >= 50, "board", driven);
+    CHECK(logged >= 100, "log", logged);
+    CHECK(moved >= 1, "moved", moved);
+    free(data);
+    free(again);
+}
+
+/* Refused, and then nothing has changed. */
+static void try_bad_snapshots(void)
+{
+    static const char *const others[] = {"mb95f636k", "cpu"};
+    static f2mc8 before;
+    const char *chip = "test";
+    const size_t size = f2mc8_snapshot_size();
+    uint8_t *data = malloc(size);
+    f2mc8 *m = busy(1), *from = busy(2);
+    size_t at;
+    int i;
+
+    if (data == NULL)
+        exit(1);
+    before = *m;
+    f2mc8_snapshot(from, data, size);
+    /* Every byte of the header, and one here and there in the rest. */
+    for (at = 0; at < size; at += at < size - sizeof before ? 1 : 1 + size / 400) {
+        const int error = (data[at] ^= 0x10, f2mc8_restore(m, data, size));
+
+        CHECK(error == F2MC8_E_UNSUPPORTED || error == F2MC8_E_ARG, "damaged", at);
+        CHECK(same(m, &before), "damaged", at);
+        data[at] ^= 0x10;
+    }
+    CHECK(f2mc8_restore(m, data, size - 1) == F2MC8_E_ARG, "short", 0);
+    CHECK(f2mc8_restore(m, data, 10) == F2MC8_E_ARG, "short", 1);
+    CHECK(f2mc8_restore(m, NULL, size) == F2MC8_E_ARG, "null", 0);
+    CHECK(f2mc8_restore(NULL, data, size) == F2MC8_E_ARG, "null", 1);
+    CHECK(f2mc8_snapshot(NULL, data, size) == F2MC8_E_ARG, "null", 2);
+    CHECK(f2mc8_snapshot(m, NULL, size) == F2MC8_E_ARG, "null", 3);
+    CHECK(f2mc8_snapshot(m, data, size - 1) == F2MC8_E_ARG, "short", 2);
+    CHECK(same(m, &before), "refused", 0);
+    for (i = 0; i < 2; i++) {
+        f2mc8 *other;
+
+        if (f2mc8_create(others[i], 1, &other) != F2MC8_OK)
+            exit(1);
+        before = *other;
+        CHECK(f2mc8_restore(other, data, size) == F2MC8_E_UNSUPPORTED, "another chip", i);
+        CHECK(same(other, &before), "another chip", i);
+        f2mc8_snapshot(other, data, size);
+        CHECK(f2mc8_restore(m, data, size) == F2MC8_E_UNSUPPORTED, "another chip", i);
+        CHECK(f2mc8_restore(other, data, size) == F2MC8_OK, "its own", i);
+        CHECK(same(other, &before), "its own", i);
+        f2mc8_destroy(other);
+        f2mc8_snapshot(from, data, size);
+    }
+    f2mc8_destroy(m);
+    f2mc8_destroy(from);
+    free(data);
+}
+
 int main(void)
 {
+    try_snapshots();
+    try_bad_snapshots();
     try_chip("mb95f636k");
     try_chip("mb95f632h");
     try_chip("test");

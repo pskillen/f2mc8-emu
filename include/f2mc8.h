@@ -350,6 +350,19 @@ int f2mc8_pin_wire(f2mc8 *m, uint32_t pin, uint32_t other);
 int f2mc8_pin_record(f2mc8 *m, uint32_t pin, uint32_t on);
 int f2mc8_pin_watch(f2mc8 *m, uint32_t pin, uint32_t on);
 
+/* ---- Snapshots ---- */
+
+/*
+ * The whole machine as bytes: memory, blocks, pins and what waits for them, counts, settings, and the log. data has
+ * room for f2mc8_snapshot_size() bytes, and size says so.
+ *
+ * f2mc8_restore takes them back, into any machine of the same chip. One of another chip or another build of the
+ * library is F2MC8_E_UNSUPPORTED; one that was damaged, F2MC8_E_ARG. Then nothing has changed.
+ */
+size_t f2mc8_snapshot_size(void);
+int f2mc8_snapshot(const f2mc8 *m, void *data, size_t size);
+int f2mc8_restore(f2mc8 *m, const void *data, size_t size);
+
 #ifdef __cplusplus
 }
 #endif
