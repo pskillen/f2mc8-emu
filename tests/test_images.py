@@ -145,8 +145,11 @@ class LoadTest(unittest.TestCase):
                     m.load(image, base=base)
         m.load({0x1000: data[:0x1000], 0x8000: data[0x1000:]})
         self.assertEqual((m.ram[0x1FFF], m.ram[0x8000]), (0, 0x20))
+        # A dict is in pieces already.
         with self.assertRaisesRegex(ImageError, "isn't flash on mb95f636k$"):
             m.load({0x2000: b"\0"})
+        with self.assertRaisesRegex(ImageError, "don't fit the 64 KB address space$"):
+            m.load({0xFFFF: b"\0\0"})
 
     def test_only_bytes_in_the_file_count_as_written(self):
         m = Machine(image={0x9000: b"\0", 0x9002: b"\0"})
