@@ -356,7 +356,8 @@ class _Assembler:
         elif text:
             word, *rest = text.split(None, 1)
             equ = rest and re.fullmatch(r"equ\s+(.+)", rest[0], re.IGNORECASE)
-            if equ and ALIASES.get(word.upper(), word.upper()) not in _MNEMONICS:
+            is_name = word[0] != "." and ALIASES.get(word.upper(), word.upper()) not in _MNEMONICS
+            if equ and is_name:
                 raise _Wrong(f"there is no equ; write {word} = {equ[1]}")
             operands = [part.strip() for part in rest[0].split(",")] if rest else []
             if "" in operands:

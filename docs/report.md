@@ -1,0 +1,144 @@
+# The run report
+
+A test can pass for a reason that wouldn't hold on a chip. `Machine.report()` says what a
+result rests on:
+
+```python
+from f2mc8emu import Machine
+from f2mc8emu.asm import assemble
+
+program = assemble("""
+        .org 0x9000
+        CLRC
+        MOV A,#0x5D             ; not a decimal number
+        ADDC A,#0x37
+        DAA
+        RET
+""")
+m = Machine(image=program)
+m.call(0x9000, sp=0x0480)
+print(m.report())
+```
+
+```text
+Always true of this emulator:
+  chip           mb95f636k
+  setting        seed 1
+  setting        no stack floor
+  setting        log limit 1,000,000 entries
+  cycles         19 by the manual's tables, 24 with extras
+  instructions   5
+  lowest SP      047e
+  assumption 11  One or two cycles for CMPW A and XCHW A,SP (not relied on)
+  assumption 13  A mode byte other than 00 (relied on once)
+  assumption 14  How many cycles the known extras take (in every count with extras)
+  assumption 15  A new RP or DP in the very next instruction (not relied on)
+This run did something unusual:
+  assumption 5: DAA where its table has no line (once)
+```
+
+The counts are those since the machine was made, except the lowest SP, which starts again
+at a reset. The numbers are those of the [assumptions](assumptions.md). What a chip has and
+this emulator lacks is in [`blocks.md`](blocks.md).
+
+## In a test
+
+The second half is `unusual`, a tuple that is empty if there was nothing of the kind. End a
+test with
+
+```python
+self.assertFalse(m.report().unusual)
+```
+
+or, without `unittest`,
+
+```python
+assert not m.report().unusual, m.report()
+```
+
+If that fails, the text says what is in it. Python says nothing about a bare `assert`, so
+that form needs the report after the comma. A test that expects something there names it,
+and so still fails for anything else:
+
+```python
+self.assertEqual([item.what for item in m.report().unusual], [5])
+```
+
+**What that line leaves out.** It says nothing about the first half, and one assumption there
+can change a result: 15. If the code under test changes RP or DP, add
+
+```python
+self.assertNotIn(15, m.assumed)
+```
+
+It also says nothing about an image without a mode byte (13), which wouldn't start on a chip.
+
+**Code that reads PS**, to save it or to change a bank, relies on 1 or 2 each time, unless H
+comes straight from ADDC, SUBC (not ADDCW or SUBCW) or MOVW PS,A, or the read is the first
+instruction of a call. A test of such code expects that, with `[1]` or `[2]` in the place of
+`[5]` above. It then no longer notices a DAA or DAS that relies on the same assumption, so
+test decimal sums on a machine of their own.
+
+`what` is one of these:
+
+- the number of an assumption. `Machine.assumed` has the counts of all of them, of both
+  halves;
+- the reason of a note, such as `"unbuilt-read"`: trouble that was counted instead of
+  stopping the run, as in `Machine.notes`. A division by zero or an opcode 44 that is
+  passed over comes twice, as a note and as assumption 6 or 7;
+- `"ending"`: a run ended in trouble, for want of a valid start, or at the limit of the
+  log. `Machine.run` returns that without raising an error, so it is easily missed, and the
+  report keeps it for good. The same ending at the same place is one line with a count. An
+  ending that `allow` lets through is kept as well. One that was raised as a `StopError` is
+  here only until the next run or call. So is the limit of the log, however it was met:
+  nothing goes on before the log is cleared or the limit raised.
+
+A run that reaches its limit of cycles or instructions is not here, even if it was meant to
+get somewhere else. `run_until` and `call` raise an error then, but `run` with `until_pc`
+only returns the reason `cycle-limit` or `instruction-limit`: use `run_until`, or check that
+the reason is `pc`.
+
+## Which assumption goes where
+
+A warning that comes with nearly every program is soon read by nobody, but one that is
+missing can let a wrong result pass. So an assumption is in the second half if it can change
+what a program computes or does, also when sound programs rely on it at times, as with 1
+and 2. The first half has those that change only the count of cycles (11 and 14), an image
+that was never meant to start by itself (13), and one exception, 15.
+
+| Assumption | Half | Why |
+|---|---|---|
+| 1 H after an instruction that isn't an addition or a subtraction | second | it can change the result of DAA or DAS, or a saved PS |
+| 2 H after a word operation, a comparison, or INC and DEC | second | as 1, and one of its choices is weak |
+| 3 A request right after I or IL changed | second | an interrupt could come one instruction earlier or later, or inside a section meant to be safe from it |
+| 4 A store into the next instruction | second | other code could run; few programs do it |
+| 5 DAA where its table has no line | second | the sum can be wrong, and the operands most likely are |
+| 6 Division by zero | second | A and T are made up |
+| 7 Opcode 44 | second | the program is almost certainly lost |
+| 8 Addresses past either end of memory | second | another byte could be meant, and it is mostly a mistake |
+| 9 Stacking PS over its own mirror at 0078 | second | registers could come back wrong; no sound program has its stack there |
+| 10 A direct word at the edge of a bank | second | half of the word could be somewhere else |
+| 11 One or two cycles for CMPW A and XCHW A,SP | first | ordinary programs compare words, and it changes only the cycles, by at most one each time |
+| 12 A more urgent request right after an interrupt entry | second | two interrupt routines could run in the other order |
+| 13 A mode byte other than 00 | first if no byte was loaded there, second if the image has a wrong one | an image of a single routine has no mode byte, and needs none; but a whole program with a wrong one wouldn't start on a chip |
+| 14 How many cycles the known extras take | first | every count with extras rests on it, so it is never marked |
+| 15 A new RP or DP in the very next instruction | first | most programs that change a register bank use it at once |
+
+Four of these were close:
+
+- **13** keeps a program from starting, but only until the test calls a routine or sets a
+  register. From then on `run` runs the program as if it had started. So a wrong byte in an
+  image must be seen: the report shows it as soon as the image is loaded, and goes on when
+  another is loaded on top. A `.bin` file that is filled up with FF has a wrong one too, even
+  if it holds a single routine: leave the filling out.
+- **15 can change a result**, unlike the others in the first half: on a chip with a delay,
+  the instruction would use the old bank. But a warning in most real programs would teach
+  people to ignore the second half. So the report always shows how often it was relied on,
+  and a test that must not depend on it says `self.assertNotIn(15, m.assumed)`. A NOP after
+  the change removes the doubt.
+- **1 and 2** also come from sound code that only saves PS and puts it back, where H rarely
+  matters. The emulator can't tell that from code that uses H, and a wrong decimal sum must
+  not pass unseen, so they stay in the second half.
+- **1, 2, 3 and 12 with interrupts.** An interrupt entry stacks the whole PS, and so
+  relies on 1 or 2 nearly every time, without harm. In this version nothing in a `Machine`
+  raises a request. Once something does, this has to be looked at again.

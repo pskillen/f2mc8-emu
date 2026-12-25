@@ -13,7 +13,7 @@ around the processor is in [`blocks.md`](blocks.md).
 | Comparison with a second model: random steps on both | `make check`, some seconds; `make compare`, 10 million steps | slips and misreadings that only one of the two has, in combinations nobody thought of | what both read wrongly in the same way, and errors in the documents |
 | [Another disassembler](#another-disassembler), f2mc8dasm, on every opcode | `make f2mc8dasm`, which needs that program | a wrong name, operand or length in the instruction table | what an instruction does, its flags and its cycles |
 | Arithmetic: all products, quotients multiplied back, sums taken back, decimal sums | `make check` | wrong results and carries, whatever a document says | which register or flag a result belongs in |
-| Planted faults: 82 faults in the processor, one at a time | `make faults` | checks that can't see | kinds of fault that aren't on the list |
+| Planted faults: 83 faults in the processor, one at a time | `make faults` | checks that can't see | kinds of fault that aren't on the list |
 
 The first two rest on the same three documents ([NOTICE](../NOTICE.md)). If a document
 is wrong about a cycle count or an interrupt, everything above passes. Only
@@ -26,6 +26,9 @@ no code or table with the emulator. The emulator's core was written by one AI mo
 and the second model by one of another vendor. It had the published documents and a
 description of the interface, and never saw the core. It was revised once by the same
 model, after a check against the documents that sent back questions with page numbers.
+Two small things in it were changed later, not by its author: an undefined opcode right
+after an interrupt entry no longer ends the doubt about the next request (assumption 12),
+and a comment about 0078 no longer takes a side on a point that is open.
 
 Where the documents don't settle something, the second model says so in its result in
 most cases, instead of choosing quietly. It names no doubt about H after CMP, CMPW,

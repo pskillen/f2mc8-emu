@@ -3,6 +3,7 @@
 | Page | Status | Covers |
 |---|---|---|
 | [`assumptions.md`](assumptions.md) | written, for the processor | points the documents leave open, and the choice made for each |
+| [`report.md`](report.md) | written | what a test result rests on: `Machine.report()`, and what in it is unusual |
 | [`assembler.md`](assembler.md) | written | the assembler for test programs, and the disassembler |
 | [`test-cases.md`](test-cases.md) | written | the format of the instruction test cases, and how to run them |
 | [`accuracy.md`](accuracy.md) | written, for the processor | how the emulator is checked, and what that can't show |

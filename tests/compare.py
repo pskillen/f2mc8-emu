@@ -376,9 +376,9 @@ class Pair:
             self.forget()  # new I and IL are no instruction's doing
         elif kind == 13:
             self.interrupts(g)
-        elif kind == 14:  # an address in the code that comes next
+        elif kind == 14:  # in the code that comes next, or just past it for PUSHW
             self.set(g.pick(("a", "ix", "ep", "sp")),
-                     (self.model.pc + g.bits(2)) & 0xFFFF)
+                     (self.model.pc + g.pick(range(5))) & 0xFFFF)
         else:
             self.forget()
 

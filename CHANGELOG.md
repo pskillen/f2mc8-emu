@@ -9,6 +9,8 @@
   using one stops the run and names the register.
 - `Machine` in Python: load a `.hex` or `.bin` image, run, call one routine, log register
   writes and pin changes. A run ends when the log reaches `log_limit` entries.
+- `Machine.report()`: what a run rests on, as text and for tests, with all that was unusual
+  in one tuple. `Machine.assumed` counts the assumptions that a run relied on.
 - `f2mc8emu.asm`: a small assembler for test programs, and a disassembler. The text of a
   `StopError` shows the instruction it stopped at.
 - An example, `examples/call_routine.py`.

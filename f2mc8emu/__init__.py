@@ -13,6 +13,7 @@ from .machine import (
     StopError,
     UnwrittenError,
 )
+from .report import Report, Unusual
 
 __all__ = [
     "CallResult",
@@ -23,8 +24,10 @@ __all__ = [
     "PinChange",
     "RegisterWrite",
     "Registers",
+    "Report",
     "Stop",
     "StopError",
+    "Unusual",
     "UnwrittenError",
     "library_path",
     "library_version",

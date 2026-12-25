@@ -321,6 +321,9 @@ class ProgramTest(unittest.TestCase):
             ("MOV A,x\n.org 5\nx:", "60 00 05"),  # not known yet, so extended
             ("JMP 5", "21 00 05"),
             ("equ = 5\nJMP equ + 1", "21 00 06"),  # equ is a name like any other
+            ("equ = 5\n.db equ + 1, equ", "06 05"),
+            ("equ = 5\n.dw equ + 1", "00 06"),
+            ("equ = 0x8FFF\n.org equ + 1\nx: JMP x", "21 90 00"),
             ("JMP ext(5)", "21 00 05"),
         ):
             with self.subTest(text):

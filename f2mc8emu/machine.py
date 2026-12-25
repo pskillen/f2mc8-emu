@@ -8,13 +8,16 @@ from dataclasses import dataclass
 from . import _library as lib
 from .asm import decode
 from .images import IN_PIECES, ImageError, read_image
+from .report import ASSUMPTIONS, Report, find_unusual, is_bad
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
 _ACCESS = {lib.READ: "read", lib.WRITE: "write", lib.FETCH: "fetch"}
 _RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
 _BANK_POINTERS = 0x0078
+_MODE_BYTE = 0xFFFD
 _LOG_ROOM = 512  # entries taken in one go
+_TESTED = ("mb95f636k", "xt95f636k", "cpu")  # the others differ from these in memory and pins
 _LOG_LIMIT = "log-limit"  # the one reason to stop that the C library doesn't know
 
 
@@ -331,6 +334,12 @@ class Machine:
             raise ValueError(f"there is no chip {chip!r}; one example is 'mb95f636k'") from None
         weakref.finalize(self, self._library.f2mc8_destroy, self._handle)
         self.chip = chip
+        self._seed = seed
+        self._wrong_mode = False  # whether an image ever had another mode byte than 00
+        self._policies = {}  # reason: "counted" or "stops", where the caller chose
+        self._logged = {}  # address: what reads give, or None
+        self._ending = None  # the last run's Stop and its text, if it ended badly
+        self._endings = {}  # place: [text, count], of the bad ones that no error was raised for
         self.log: list[RegisterWrite | PinChange] = []
         self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
         self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
@@ -380,6 +389,8 @@ class Machine:
                     )
         for address, data in pieces.items():
             self._library.f2mc8_load(self._handle, address, data, len(data))
+            if address <= _MODE_BYTE < address + len(data) and data[_MODE_BYTE - address]:
+                self._wrong_mode = True
 
     def reset(self, cause="power-on") -> None:
         """Reset the chip: "power-on" loses RAM, "pin" keeps it. Counts and the log go on."""
@@ -399,7 +410,13 @@ class Machine:
     # ---- Running ----
 
     def run(self, *, max_cycles=None, max_instructions=None, until_pc=None) -> Stop:
-        """Run until a limit, until PC gets to until_pc, or until something else ends it."""
+        """Run until a limit, until PC gets to until_pc, or until something else ends it.
+
+        That is returned, whatever it is. If it was trouble, `report` goes on saying so.
+        """
+        return self._keep(self._run_checked(max_cycles, max_instructions, until_pc))
+
+    def _run_checked(self, max_cycles=None, max_instructions=None, until_pc=None):
         for name, limit in (("max_cycles", max_cycles), ("max_instructions", max_instructions)):
             if limit is not None and not _is_count(limit):
                 raise ValueError(f"{name} must be at least 1, not {limit!r}")
@@ -412,7 +429,7 @@ class Machine:
     def run_for(self, *, cycles, allow=()) -> Stop:
         """Run for that many cycles. Raise StopError if it ends for another reason."""
         allow = self._allowed(allow)
-        stop = self.run(max_cycles=cycles)
+        stop = self._run_checked(cycles)
         return self._expect(stop, ("cycle-limit", *allow), f"running {cycles} cycles")
 
     def run_until(self, *, pc, max_cycles=10_000_000, allow=()) -> Stop:
@@ -421,7 +438,7 @@ class Machine:
         If PC is there already, run on until it comes back.
         """
         allow = self._allowed(allow)
-        stop = self.run(max_cycles=max_cycles, until_pc=pc)
+        stop = self._run_checked(max_cycles, None, pc)
         return self._expect(stop, ("pc", *allow), f"reaching {pc:04x}")
 
     def call(
@@ -455,7 +472,8 @@ class Machine:
             raise ValueError(f"SP {caller_sp:04x} leaves no room above the stack floor")
         self._take_log()
         if self._log_is_at_its_limit():
-            self._expect(self._stop_here(_LOG_LIMIT, self.log_limit), (), f"calling {addr:04x}")
+            stop = self._end(self._stop_here(_LOG_LIMIT, self.log_limit))
+            self._expect(stop, (), f"calling {addr:04x}")
 
         self._library.f2mc8_poke(self._handle, stack, bytes(2), 2)
         regs.sp, regs.pc = stack, addr
@@ -489,7 +507,28 @@ class Machine:
         self._set_regs(regs)
         return result
 
-    def _run(self, cycles, instructions, pc=None, sp=None):
+    def _run(self, *limits):
+        self._ending = None  # it stays that way if the run is interrupted
+        return self._end(self._run_on(*limits))
+
+    def _end(self, stop):
+        """Remember a bad ending, with the instruction that is there now."""
+        if is_bad(stop):
+            self._ending = stop, str(StopError(stop, instruction=self._instruction_at(stop)))
+        return stop
+
+    def _keep(self, stop):
+        """A run's ending is given back without an error, so only a report can remind of it.
+
+        A full log needs no reminder: nothing runs on until the caller has done something.
+        """
+        if self._ending and stop.reason != _LOG_LIMIT:
+            text = self._ending[1]
+            self._endings.setdefault((stop.reason, stop.pc, stop.addr), [text, 0])[1] += 1
+            self._ending = None
+        return stop
+
+    def _run_on(self, cycles, instructions, pc=None, sp=None):
         """Run on through a full log. If several things end the run, a limit comes first, then
         the address, then the limit of the log.
         """
@@ -563,7 +602,7 @@ class Machine:
     def _expect(self, stop, reasons, wanted, what=""):
         if stop.reason not in reasons:
             raise StopError(stop, wanted, what, self._instruction_at(stop))
-        return stop
+        return self._keep(stop)
 
     def _instruction_at(self, stop):
         """The instruction that a run stopped at, as text, or "" if it isn't all there."""
@@ -644,6 +683,7 @@ class Machine:
             self._library.f2mc8_set_policy(self._handle, self._reason(reason), lib.POLICY_NOTE)
         except lib.LibraryError:
             raise ValueError(f"{reason} can't be passed over") from None
+        self._policies[reason] = "counted"
 
     def stop_on(self, reason) -> None:
         """Stop at this kind of trouble from now on. By default all but "unbuilt-read" do."""
@@ -651,6 +691,7 @@ class Machine:
         if number < lib.STOP_UNDEFINED_OPCODE:
             raise ValueError(f"{reason} isn't trouble, so it can't be set")
         self._library.f2mc8_set_policy(self._handle, number, lib.POLICY_STOP)
+        self._policies[reason] = "stops"
 
     @property
     def notes(self) -> dict[str, int]:
@@ -663,6 +704,56 @@ class Machine:
                 if count.value:
                     counts[name] = count.value
         return counts
+
+    @property
+    def assumed(self) -> dict[int, int]:
+        """How often each point of docs/assumptions.md was relied on since the machine was made.
+
+        The keys are their numbers. Points that weren't are left out. So is 14, which nothing
+        counts: every cycles_with_extras rests on it.
+        """
+        counts = {}
+        for number in ASSUMPTIONS:
+            count = ctypes.c_uint64()
+            self._library.f2mc8_assumed_count(self._handle, number, count)
+            if count.value:
+                counts[number] = count.value
+        return counts
+
+    def report(self) -> Report:
+        """What everything so far rests on, and whether something unusual happened."""
+        assumed, counts = self.assumed, self._counts()
+        endings = {place: tuple(ending) for place, ending in self._endings.items()}
+        if self._ending:
+            stop, text = self._ending
+            place = stop.reason, stop.pc, stop.addr
+            text, count = endings.get(place, (text, 0))
+            endings[place] = text, count + 1
+        return Report(
+            chip=self.chip,
+            settings=self._settings(),
+            cycles=counts.cycles,
+            cycles_with_extras=counts.cycles_with_extras,
+            instructions=counts.instructions,
+            lowest_sp=self.lowest_sp,
+            assumed=assumed,
+            unusual=find_unusual(assumed, self.notes, endings.values(), self._wrong_mode),
+        )
+
+    def _settings(self):
+        floor, limit = self.stack_floor, self.log_limit
+        found = [
+            f"seed {self._seed}",
+            "no stack floor" if floor is None else f"stack floor {floor:04x}",
+            "no log limit" if limit is None else f"log limit {limit:,} entries",
+            *(f"{reason} {policy}" for reason, policy in self._policies.items()),
+        ]
+        for addr, reads in self._logged.items():
+            gives = "" if reads is None else f", reads give {reads:02x}"
+            found.append(f"writes to {self._name(addr) or f'{addr:04x}'} logged{gives}")
+        if self.chip not in _TESTED:
+            found.append("this member of the series is untested")
+        return tuple(found)
 
     # ---- The log ----
 
@@ -702,6 +793,7 @@ class Machine:
                 name = self._name(addr) or f"{addr:04x}"
                 raise ValueError(f"{name} is modelled, so reads can't be given") from None
             raise
+        self._logged[addr] = reads
 
     def record_pins(self, *names) -> None:
         """Log every change in what the chip drives on these pins, such as "P05"."""

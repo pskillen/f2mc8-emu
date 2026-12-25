@@ -1,0 +1,132 @@
+"""What a run rests on, and what a tester should look at before believing it."""
+
+from dataclasses import dataclass
+from typing import NamedTuple
+
+
+class Assumption(NamedTuple):
+    title: str
+    always: bool  # whether it goes in a report's first half; docs/report.md has the reasons
+
+
+# The points of docs/assumptions.md, by number, with the titles they have there.
+ASSUMPTIONS = {
+    1: Assumption("H after an instruction that isn't an addition or a subtraction", False),
+    2: Assumption("H after a word operation, a comparison, or INC and DEC", False),
+    3: Assumption("A request right after I or IL changed", False),
+    4: Assumption("A store into the next instruction", False),
+    5: Assumption("DAA where its table has no line", False),
+    6: Assumption("Division by zero", False),
+    7: Assumption("Opcode 44", False),
+    8: Assumption("Addresses past either end of memory", False),
+    9: Assumption("Stacking PS over its own mirror at 0078", False),
+    10: Assumption("A direct word at the edge of a bank", False),
+    11: Assumption("One or two cycles for CMPW A and XCHW A,SP", True),
+    12: Assumption("A more urgent request right after an interrupt entry", False),
+    13: Assumption("A mode byte other than 00", True),
+    14: Assumption("How many cycles the known extras take", True),
+    15: Assumption("A new RP or DP in the very next instruction", True),
+}
+MODE_BYTE = 13  # in the second half after all if the byte is in the image
+NEVER_MARKED = 14  # every cycles_with_extras rests on it
+
+NOTES = {
+    "undefined-opcode": "an opcode that isn't an instruction, passed over",
+    "divide-by-zero": "a division by zero, passed over",
+    "fetch-unwritten": "code that nothing has written, run anyway",
+    "read-unwritten": "a read of memory that nothing has written",
+    "unbuilt-read": "a read of a register that isn't modelled, which gave its reset value",
+}
+_ENDINGS = ("not-started", "log-limit")  # not trouble, but no end that anyone asked for
+
+
+@dataclass(frozen=True)
+class Unusual:
+    """Something that a run did and that a tester should know.
+
+    `what` is the number of an assumption, the reason of a note as in `Machine.notes`, or
+    "ending" for a run that ended badly.
+    """
+
+    what: int | str
+    count: int
+    text: str
+
+    def __str__(self):
+        return f"{self.text} ({_times(self.count)})"
+
+
+@dataclass(frozen=True)
+class Report:
+    """The state of a machine's counts when it was asked. `str` gives all of it as text.
+
+    A test can end with `self.assertFalse(m.report().unusual)`; docs/report.md says what that
+    covers. Code that reads PS leaves assumption 1 or 2 there most of the time.
+
+    All counts are since the machine was made, except lowest_sp, which starts again at a reset.
+    """
+
+    chip: str
+    settings: tuple[str, ...]
+    cycles: int
+    cycles_with_extras: int
+    instructions: int
+    lowest_sp: int | None
+    assumed: dict[int, int]
+    unusual: tuple[Unusual, ...]
+
+    def __str__(self):
+        lowest = "no push" if self.lowest_sp is None else f"{self.lowest_sp:04x}"
+        rows = [
+            ("chip", self.chip),
+            *(("setting", text) for text in self.settings),
+            ("cycles", f"{self.cycles} by the manual's tables, "
+                       f"{self.cycles_with_extras} with extras"),
+            ("instructions", self.instructions),
+            ("lowest SP", lowest),
+        ]
+        unusual = {item.what for item in self.unusual}
+        for number, (title, always) in ASSUMPTIONS.items():
+            if always and number not in unusual:
+                count = self.assumed.get(number, 0)
+                used = f"relied on {_times(count)}" if count else "not relied on"
+                if number == NEVER_MARKED:
+                    used = "in every count with extras"
+                rows.append((f"assumption {number}", f"{title} ({used})"))
+        lines = ["Always true of this emulator:"]
+        lines += [f"  {name:<13}  {value}" for name, value in rows]
+        if self.unusual:
+            lines += ["This run did something unusual:", *(f"  {item}" for item in self.unusual)]
+        else:
+            lines.append("This run did nothing unusual.")
+        return "\n".join(lines)
+
+
+def is_bad(stop):
+    """Whether a tester has to know that a run ended like this."""
+    return stop.trouble or stop.reason in _ENDINGS
+
+
+def find_unusual(assumed, notes, endings, wrong_mode):
+    """What belongs in the second half. `endings` has the text and count of bad ones.
+
+    `wrong_mode` says that an image had another mode byte than 00. That is listed even before
+    a reset has read the byte.
+    """
+    if wrong_mode:
+        assumed = {**assumed, MODE_BYTE: assumed.get(MODE_BYTE, 0)}
+    found = [
+        Unusual(number, count, f"assumption {number}: {ASSUMPTIONS[number].title}")
+        for number, count in assumed.items()
+        if not ASSUMPTIONS[number].always or number == MODE_BYTE and wrong_mode
+    ]
+    found += [
+        Unusual(reason, count, f"{reason}: {NOTES.get(reason, 'passed over')}")
+        for reason, count in notes.items()
+    ]
+    found += [Unusual("ending", count, f"a run ended with {text}") for text, count in endings]
+    return tuple(found)
+
+
+def _times(count):
+    return {0: "from the next reset on", 1: "once"}.get(count, f"{count:,} times")
