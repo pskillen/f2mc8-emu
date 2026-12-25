@@ -634,8 +634,10 @@ class Machine:
         """Run on through a full log and the functions of `at`. If several things end the run, a
         limit comes first, then the address, then the limit of the log.
         """
-        flags = (lib.RUN_STOP_PC if pc is not None else 0) | (
-            lib.RUN_STOP_SP if sp is not None else 0
+        flags = (
+            (lib.RUN_STOP_PC if pc is not None else 0)
+            | (lib.RUN_STOP_SP if sp is not None else 0)
+            | (lib.RUN_PAUSES if until_ps is None else 0)
         )
         args = lib.RunArgs(
             flags=flags,

@@ -147,7 +147,8 @@ and they count for `max_cycles`.
 
 If nothing is booked that could wake the program, the run ends with the reason `asleep`. It
 goes on to its end only if it has a limit of time. A run that is limited by instructions alone
-also ends so, after ten seconds in which only events came that wake nobody.
+also ends so, after ten seconds in which nothing woke it, neither an event nor a function
+given to `at`.
 
 ## Resets
 

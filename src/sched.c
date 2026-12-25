@@ -109,8 +109,10 @@ void f2mc8_ask_reset(f2mc8 *m, uint32_t cause)
 
 void f2mc8_sleep(f2mc8 *m)
 {
-    if (!m->rehearsal)
-        m->asleep = true;
+    if (m->rehearsal)
+        return;
+    m->asleep = true;
+    m->asleep_since = f2mc8_now(m);
 }
 
 /* ---- Handing out ---- */

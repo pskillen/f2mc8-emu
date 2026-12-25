@@ -1301,7 +1301,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
 
 /* ---- Running ---- */
 
-/* A run that has no limit but of instructions gives up on a sleeper after this. */
+/* A run that no limit of cycles or time can end gives up on a sleeper after this. */
 #define LONGEST_SLEEP 10000000000000u          /* 10 s */
 
 int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
@@ -1309,13 +1309,14 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
     f2mc8_run_args limits;
     struct work w;
     uint64_t last_cycle = NEVER, last_instruction = NEVER;
-    uint64_t asleep_since = NEVER;
     uint32_t reason;
+    bool gives_up;                     /* on a sleeper, after LONGEST_SLEEP */
     bool moved;                        /* false only at a boundary where stop_pc is passed */
 
     if (m == NULL || !f2mc8_can_give(stop) || !f2mc8_take(&limits, sizeof limits, args))
         return F2MC8_E_ARG;
-    if ((limits.flags & ~(F2MC8_RUN_STOP_PC | F2MC8_RUN_STOP_SP | F2MC8_RUN_GOES_ON)) ||
+    if ((limits.flags & ~(F2MC8_RUN_STOP_PC | F2MC8_RUN_STOP_SP | F2MC8_RUN_GOES_ON |
+                          F2MC8_RUN_PAUSES)) ||
         limits.reserved != 0)
         return F2MC8_E_ARG;
     if ((limits.flags & F2MC8_RUN_STOP_SP) && !(limits.flags & F2MC8_RUN_STOP_PC))
@@ -1326,6 +1327,10 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         return F2MC8_E_UNSUPPORTED;
     if (limits.until_ps == 0)
         limits.until_ps = NEVER;
+    gives_up = limits.max_cycles == 0 &&
+               (limits.until_ps == NEVER || (limits.flags & F2MC8_RUN_PAUSES));
+    if (!(limits.flags & F2MC8_RUN_GOES_ON))
+        m->asleep_since = m->time_ps;
 
     memset(&w, 0, sizeof w);
     catch_up(m, &w);
@@ -1363,16 +1368,11 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
             reason = tell_reset(m, &w);
             break;
         }
-        if (m->asleep && f2mc8_wakers(m) != 0) {
+        if (m->asleep && f2mc8_wakers(m) != 0)
             m->asleep = false;
-            asleep_since = NEVER;
-        }
         if (m->asleep) {
-            if (asleep_since == NEVER)
-                asleep_since = m->time_ps;
             if ((m->next_due == NEVER && limits.until_ps == NEVER) ||
-                (limits.max_cycles == 0 && limits.until_ps == NEVER &&
-                 m->time_ps - asleep_since >= LONGEST_SLEEP)) {
+                (gives_up && m->time_ps - m->asleep_since >= LONGEST_SLEEP)) {
                 reason = F2MC8_STOP_ASLEEP;
                 break;
             }

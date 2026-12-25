@@ -168,7 +168,7 @@ static void test_errors(void)
     args.max_cycles = 1;
     args.flags = F2MC8_RUN_STOP_SP;
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_ARG);
-    args.flags = 8;
+    args.flags = 16;
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_ARG);
     args.flags = 0;
     args.until_ps = 1;

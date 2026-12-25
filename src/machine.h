@@ -214,6 +214,7 @@ struct f2mc8 {
     uint64_t whole, part, parts, rest;
     uint64_t ticks;                /* of the machine clock since the last reset ended */
     uint64_t slept;                /* those of all time in which the processor slept */
+    uint64_t asleep_since;         /* when that began, or a later run that found it asleep */
     uint64_t event_ps;             /* when the event is due that is being delivered, or NEVER */
     uint64_t due[USES * SLOTS];    /* or NEVER */
     uint64_t next_due;             /* the earliest of these */

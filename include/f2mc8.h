@@ -196,7 +196,10 @@ typedef struct f2mc8_run_args {
 
 #define F2MC8_RUN_STOP_PC  1u
 #define F2MC8_RUN_STOP_SP  2u
-#define F2MC8_RUN_GOES_ON  4u              /* goes on with an earlier run: stop_pc also counts where it starts */
+#define F2MC8_RUN_GOES_ON  4u              /* goes on with an earlier run: stop_pc also counts where it starts, and a
+                                              sleep as long as it has been */
+#define F2MC8_RUN_PAUSES   8u              /* until_ps is only a pause, after which the caller goes on: it is no limit
+                                              that lets a processor sleep for more than 10 seconds */
 
 /*
  * What happens between two steps, in this order:
@@ -211,7 +214,7 @@ typedef struct f2mc8_run_args {
  */
 
 /* One of max_cycles, max_instructions and until_ps must be given; until_ps is refused with F2MC8_E_UNSUPPORTED on chip
-   "cpu". A processor that sleeps for 10 seconds under max_instructions alone counts as F2MC8_STOP_ASLEEP.
+   "cpu". A processor that sleeps for 10 seconds of a run under max_instructions alone counts as F2MC8_STOP_ASLEEP.
    F2MC8_OK whenever the machine ran, whatever the reason in `stop`. */
 int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop);
 

@@ -757,6 +757,32 @@ class SleepTest(unittest.TestCase):
         self.assertEqual(m.run(max_instructions=100).reason, "asleep")
         self.assertIn(m.time_ps // 10**12, (10, 11))
 
+    def test_a_function_that_comes_again_wakes_nobody(self):
+        # As a simulated device does that looks at the chip now and then.
+        m = chip("MOV 0x18,#1\nNOP")
+        calls = []
+
+        def look(m):
+            calls.append(m.time_ps)
+            if len(calls) < 100:  # or the test wouldn't end when it should fail
+                m.at(m.time_ps + 10**12, look)
+
+        m.at(m.time_ps + 10**12, look)
+        self.assertEqual(m.run(max_instructions=100).reason, "asleep")
+        self.assertIn(len(calls), (10, 11))
+        # Each run has its own ten seconds, and one with a limit of time needs none.
+        self.assertEqual(m.run(max_instructions=100).reason, "asleep")
+        self.assertIn(len(calls), (20, 21, 22))
+        self.assertEqual(m.run(max_ms=15_000, max_instructions=100).reason, "time")
+
+    def test_many_short_sleeps(self):
+        # Three of 8 s: the ten seconds are those of one sleep.
+        m = chip(f"MOV 0x79,#0xcf\nMOV 0x10,#244\nMOV 0x12,#{RAISE + AGAIN + 5}\n"
+                 "loop: MOV 0x18,#1\nMOV 0x16,#1\nINCW IX\nJMP loop")
+        self.assertEqual(m.run(max_instructions=3 + 3 * 4).reason, "instruction-limit")
+        self.assertEqual(m.reg.ix, 3)
+        self.assertGreater(m.time_ps, 23 * 10**12)
+
     def test_a_reset_wakes_it(self):
         m = self.sleeper()
         m.run(max_instructions=8)
