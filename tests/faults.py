@@ -47,6 +47,22 @@ PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
 INSIDE = ("C tests",)
 
+# The tests most likely to catch a fault in a file, which run first. It only saves time:
+# all others of the method follow, and a file or a test that isn't here loses nothing.
+FIRST = {
+    CPU: ("tests.test_running", "tests.test_time"),
+    CLOCK: ("tests.test_time", "tests.test_clock_from_the_manual", "tests.test_clock"),
+    SCHED: ("tests.test_time",),
+    PORT: ("tests.test_ports",),
+    PINS: ("tests.test_pins", "tests.test_devices", "tests.test_ports"),
+    SNAPSHOT: ("tests.test_snapshots",),
+    CLOCKS: ("tests.test_clock_from_the_manual", "tests.test_clock"),
+    RESETS: ("tests.test_clock_from_the_manual", "tests.test_clock"),
+    NVR: ("tests.test_clock_from_the_manual", "tests.test_clock"),
+    TBT: ("tests.test_clock_from_the_manual", "tests.test_clock"),
+    WDT: ("tests.test_clock_from_the_manual", "tests.test_clock"),
+}
+
 
 class Fault(NamedTuple):
     what: str
@@ -780,13 +796,24 @@ def c_tests_catch(names, library):
     return None
 
 
-def catches(method, library):
-    """What `method` says against the library, or None if it has no objection."""
+def in_order(arguments, file):
+    """The arguments of a method, with the tests that FIRST has for the file before the others."""
+    first = [name for name in FIRST.get(file, ()) if name in arguments]
+    rest = [name for name in arguments if name not in first]
+    start = next((n for n, name in enumerate(rest) if name.startswith("tests.")), len(rest))
+    return rest[:start] + first + rest[start:]
+
+
+def catches(method, library, file=None):
+    """What `method` says against the library, or None if it has no objection.
+
+    file: where the fault is, which decides what runs first.
+    """
     if method in C_TESTS:
         return c_tests_catch(C_TESTS[method], library)
     try:
         result = subprocess.run(
-            [sys.executable, "-B", *METHODS[method]],
+            [sys.executable, "-B", *in_order(METHODS[method], file)],
             cwd=ROOT,
             env={**os.environ, "F2MC8_LIBRARY": str(library)},
             capture_output=True,
@@ -833,7 +860,7 @@ def main():
             try:
                 c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
                 library = build(Path(folder) / "copy", fault, c_tests)
-                answers = {method: catches(method, library) for method in methods}
+                answers = {method: catches(method, library, fault.file) for method in methods}
             except Broken as error:
                 broken.append(number)
                 print(f"{number:3} {fault.what}: NO RESULT, {error}", flush=True)
