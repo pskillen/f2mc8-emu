@@ -293,16 +293,20 @@ and titles below, and says which of them a test should worry about.
 - **Marked when:** the count of an interval timer matches.
 - **Chip test:** let a timer with the value 2 drive its pin, and compare that with one of 4.
 
-### 31. The first period of the composite timer
+### 31. The first period of the composite timer, and one with a clear in it
 
 - **Open:** how long it is. The timer catches a clock that is running already, so there is an
   error of up to one count (MN702-00009 p. 59). Whether the first edge that it sees makes the
-  count 00 or 01, p. 144 leaves open.
+  count 00 or 01, p. 144 leaves open. And whether a timer that counts the time-base timer gets an
+  edge when that is cleared: all its bits go to 1 (p. 92 and 97), and the one that is counted may
+  have been 0.
 - **Choice:** the count is 00 from the write that starts the timer, and the first edge makes it
   01. So the first period has n counts too, but the first of them is cut short, by up to its whole
-  length. An edge at the very end of the instruction counts.
+  length. An edge at the very end of the instruction counts. A clear is no edge.
 - **Why:** p. 150 says about PWM that the first pulse comes out short, by one count.
-- **Marked when:** a composite timer starts.
+  About a clear p. 98 only says that it can change the cycles of what counts this clock.
+- **Marked when:** a composite timer starts, or the time-base timer is cleared, also by a change to
+  sub-CR clock mode, in the second half of a count of a composite timer that runs with it.
 - **Chip test:** start a timer with a slow count clock and a small value at different phases of
   the prescaler, and measure from another pin's edge to its own first one.
 
@@ -348,8 +352,8 @@ and titles below, and says which of them a test should worry about.
 - **Why:** p. 163 says that stopping clears the count, and p. 170 has no exception. 00 is also what a
   reset leaves there, and it can do harm only once the timer runs. A 16-bit timer that couldn't
   have a byte of 00 would lack every value below 100 hex.
-- **Marked when:** a data register is read while the timer stands still, or the lower one is
-  written in 16-bit operation without the upper one before it in 16-bit operation too, or 00 is written to one of them.
+- **Marked when:** a data register is read while the timer stands still, or 00 is written to one,
+  or in 16-bit operation the lower one is written, and the upper one wasn't since MOD was set.
 - **Chip test:** write a data register, read it, start the timer, stop it, and read again.
 
 ### 4. A store into the next instruction

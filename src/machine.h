@@ -337,6 +337,7 @@ struct f2mc8 {
     /* The time-base counter: how far it had come at that tick, and earlier edges by tap. */
     uint64_t counted, counted_at;
     uint64_t taps[TAPS];
+    uint64_t cleared;              /* what the time-base counter had counted at its last clear */
     uint64_t sub_cr_from;          /* when the sub-CR clock began to run steadily */
     bool sub_cr_on;
     bool instant;                  /* the access being made takes no time: see f2mc8_next_edge */
@@ -559,6 +560,12 @@ uint64_t f2mc8_edge_time(const f2mc8 *m, enum clock clock, uint64_t edge);
  * write: it acts before what is due at the very end of its instruction, so that comes next.
  */
 uint64_t f2mc8_next_edge(const f2mc8 *m, enum clock clock);
+/*
+ * In clock, after CLOCK_TIMEBASE_CLEARED: whether the output of TIMEBASE(n), n > 0, was low. A
+ * clear sets all bits of the counter to 1, MN702-00009 p. 97, so that may have been an edge.
+ * It has no number here.
+ */
+bool f2mc8_was_low(const f2mc8 *m, enum clock clock);
 
 /* What has happened when a block's clock is called. */
 enum clock_change {

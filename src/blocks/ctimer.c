@@ -120,8 +120,8 @@ static void book(f2mc8 *m, const struct use *u, const struct state *s, uint32_t 
     const uint64_t now = f2mc8_now(m);
 
     /* An edge at the end of the write that stops its clock has been, but has no time any more. */
-    f2mc8_book(m, u, n, f2mc8_edges(m, clock, now) >= t->match ? now
-                                                               : f2mc8_edge_time(m, clock, t->match));
+    f2mc8_book(m, u, n,
+               f2mc8_edges(m, clock, now) >= t->match ? now : f2mc8_edge_time(m, clock, t->match));
 }
 
 /* Edges until a count gets to the latch's value. If it is there, that is a whole turn away. */
@@ -205,9 +205,15 @@ static void clock_changed(f2mc8 *m, const struct use *u, uint32_t what)
 
     if (!(what & (CLOCK_RATE | CLOCK_TIMEBASE_CLEARED)))
         return;
-    for (n = CTIMER_LOWER; n <= (is_wide(s) ? CTIMER_LOWER : CTIMER_UPPER); n++)
-        if (counts(&s->timers[n]))
-            book(m, u, s, n);
+    for (n = CTIMER_LOWER; n <= (is_wide(s) ? CTIMER_LOWER : CTIMER_UPPER); n++) {
+        const enum clock clock = clock_of(&s->timers[n]);
+
+        if (!counts(&s->timers[n]))
+            continue;
+        if ((what & CLOCK_TIMEBASE_CLEARED) && clock >= FIRST_TIMEBASE && f2mc8_was_low(m, clock))
+            f2mc8_assume(m, ASSUME_FIRST_PERIOD);
+        book(m, u, s, n);
+    }
 }
 
 /* ---- Registers ---- */

@@ -50,7 +50,7 @@ Always true of this emulator:
   assumption 21  Several oscillators to wait for (not relied on)
   assumption 24  How soon a sleep begins and ends (not relied on)
   assumption 30  How many counts a period of the composite timer has (not relied on)
-  assumption 31  The first period of the composite timer (not relied on)
+  assumption 31  The first period of the composite timer, and one with a clear in it (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -162,7 +162,7 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30 and 31).
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
 | 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
 | 30 How many counts a period of the composite timer has | first | every use of the timer rests on it, and a long period is hardly another one |
-| 31 The first period of the composite timer | first | only the first period of a run is shorter or longer, by one count |
+| 31 The first period of the composite timer, and one with a clear in it | first | only these periods are shorter or longer, by one count |
 | 32 Settings of a composite timer that runs or is just being started | second | an interrupt could come that stays away here, or a pin start at the other level |
 | 33 The upper composite timer in 16-bit operation | second | the timer could run in another mode, or a pin move that stands still here |
 | 34 What the data registers of a composite timer take and give | second | the program reads another number, or a period has another length |

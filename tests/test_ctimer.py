@@ -834,6 +834,30 @@ class ClockTest(TimerCase):
             times.append(bench.time_ps)
         self.assertEqual(times[0], times[1])
 
+    def test_a_clear_that_may_be_an_edge(self):
+        """P. 92 and 97: it sets the bit that the timer counts, which was 0 for half of the time.
+
+        No edge is counted, and assumption 31 is marked.
+        """
+        for code, control, register, value in (
+                (TIMEBASE, STA, "TBTC", 1), (TIMEBASE, STA, "SYCC", SUB_CR),
+                (TIMEBASE, STA | HO, "TBTC", 1), (TIMEBASE, 0, "TBTC", 1), (5, STA, "TBTC", 1)):
+            for n in (0, 1):
+                for passed in (1, 31, 32, 63, 64, 95, 96):
+                    bench = Bench()
+                    bench.write("SYCC", MAIN_CR)
+                    bench.write(f"T0{n}DR", 5)
+                    bench.write(f"T0{n}CR0", select(code, CONTINUOUS))
+                    bench.write(f"T0{n}CR1", control)
+                    bench.write("TBTC", 1)
+                    bench.idle(passed)
+                    before = bench.read(f"T0{n}DR"), bench.machine.assumed.get(31, 0)
+                    bench.write(register, value)
+                    marked = (code, control) == (TIMEBASE, STA) and passed % 64 >= 32
+                    self.assertEqual(
+                        (bench.read(f"T0{n}DR"), bench.machine.assumed.get(31, 0)),
+                        (before[0], before[1] + marked), (code, control, register, n, passed))
+
     def test_in_sub_cr_mode(self):
         """P. 37: the time-base timer stands still there, and the machine clock doesn't."""
         bench = Bench()
