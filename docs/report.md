@@ -90,8 +90,8 @@ on a machine of their own.
   log. `Machine.run` returns that without raising an error, so it is easily missed, and the
   report keeps it for good. The same ending at the same place is one line with a count. An
   ending that `allow` lets through is kept as well. One that was raised as a `StopError` is
-  here only until the next run or call, and so is a `call` that is refused because the log
-  is at its limit.
+  here only until the next run or call. So is the limit of the log, however it was met:
+  nothing goes on before the log is cleared or the limit raised.
 
 A run that reaches its limit of cycles or instructions is not here, even if it was meant to
 get somewhere else. `run_until` and `call` raise an error then, but `run` with `until_pc`

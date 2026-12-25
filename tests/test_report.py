@@ -213,6 +213,10 @@ class EndingTest(unittest.TestCase):
         m.log_register(0x56)
         self.assertEqual(m.run(max_cycles=1_000_000).reason, "log-limit")
         self.assertIn("ended with log-limit", m.report().unusual[0].text)
+        # Whoever goes on has seen it, and nothing is lost.
+        m.log.clear()
+        m.run(max_cycles=100)
+        self.assertEqual(whats(m), [])
 
 
 class TextTest(unittest.TestCase):

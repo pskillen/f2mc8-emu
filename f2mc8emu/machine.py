@@ -518,8 +518,11 @@ class Machine:
         return stop
 
     def _keep(self, stop):
-        """A run's ending is given back without an error, so only a report can remind of it."""
-        if self._ending:
+        """A run's ending is given back without an error, so only a report can remind of it.
+
+        A full log needs no reminder: nothing runs on until the caller has done something.
+        """
+        if self._ending and stop.reason != _LOG_LIMIT:
             text = self._ending[1]
             self._endings.setdefault((stop.reason, stop.pc, stop.addr), [text, 0])[1] += 1
             self._ending = None
