@@ -136,6 +136,18 @@ class EveryValueTest(unittest.TestCase):
         self.assertEqual((bench.read("AIDRL"), bench.read("SYSC")), (0x00, 0xC3))
         self.assertEqual(bench.machine.notes, {})
 
+    def test_a_reset_clears_them_again(self):
+        bench = Bench()
+        names = [f"{kind}{p}" for kind in ("PDR", "DDR") for p in PORTS]
+        names += [f"PUL{p}" for p in PULLED] + ["AIDRL"]
+        for cause in ("pin", "power-on"):
+            for name in names:
+                bench.write(name, 0xFF)
+            bench.reset(cause)
+            self.assertEqual({name: bench.read(name, rmw=True) for name in names},
+                             dict.fromkeys(names, 0))
+            self.assertEqual({bench.pin(entry[:3]).level for entry in PINS}, {None})
+
     def test_what_is_kept(self):
         bench = Bench()
         names = [f"DDR{p}" for p in PORTS] + [f"PUL{p}" for p in PULLED] + ["AIDRL"]
@@ -311,8 +323,7 @@ class SystemTest(unittest.TestCase):
             self.assertEqual(bench.read("PDRF"), level << 2)
 
     def test_a_word_across_two_registers(self):
-        # PDR0 and DDR0 in one instruction, and SYSC's rule looks at PDRF as the first byte of
-        # the same word has left it.
+        # PDR0 and DDR0 in one instruction.
         m = Machine(image=assemble(".org 0x9000\nMOVW A,#0xFFFF\nMOVW 0x00,A\nNOP"))
         m.reg.pc = 0x9000
         m.run(max_instructions=2)
@@ -368,6 +379,26 @@ class InputOfAPeripheralTest(unittest.TestCase):
         look()
         self.assertEqual(seen, [(1, 1, 0, 0), (0, 0, 1, 0), (0, 0, 1, 0), (1, 1, 2, 1)])
         self.assertGreater(bench.machine.assumed[CLOSED], 0)
+
+    def test_a_peripheral_that_cant_see_a_high_pin_is_marked(self):
+        def marks(bench):
+            return bench.machine.assumed.get(CLOSED, 0)
+
+        bench = Bench("test")
+        bench.write("AIDRL", 0x00)
+        pin = bench.pin("P06")
+        pin.drive(1)
+        self.assertEqual(marks(bench), 0)  # nobody cares
+        bench.write("INA", 0x01)
+        self.assertEqual(marks(bench), 1)
+        pin.drive(0)
+        self.assertEqual(marks(bench), 1)
+        pin.drive(1)
+        self.assertEqual(marks(bench), 2)
+        bench.write("AIDRL", 0x40)
+        self.assertEqual(marks(bench), 2)
+        bench.write("AIDRL", 0x00)
+        self.assertEqual(marks(bench), 3)
 
     def test_a_low_pin_makes_no_edge_when_its_input_is_switched(self):
         bench = Bench("test")

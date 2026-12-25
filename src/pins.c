@@ -196,6 +196,14 @@ static void tell_blocks(f2mc8 *m, uint32_t pin, uint32_t level)
     m->pins.telling = false;
 }
 
+/* A peripheral waits for edges of a pin that is high, and can't see that: assumption 26. */
+static void note_closed(f2mc8 *m, uint32_t pin)
+{
+    if (is_set(m->pins.closed, pin) && m->pins.listeners[pin] != 0 &&
+        m->pins.level[pin] == F2MC8_HIGH)
+        m->assumed[ASSUME_CLOSED_INPUT]++;
+}
+
 /* Something about this pin has changed, and with it perhaps the level of its wire. */
 static void look(f2mc8 *m, uint32_t pin)
 {
@@ -214,8 +222,7 @@ static void look(f2mc8 *m, uint32_t pin)
             follow_conflict(m, at, before, level);
             if (heard(level, closed) != heard(before, closed))
                 tell_blocks(m, at, heard(level, closed));
-            else if (closed && level == F2MC8_HIGH && p->listeners[at] != 0)
-                m->assumed[ASSUME_CLOSED_INPUT]++;
+            note_closed(m, at);
         }
         at = p->wired[at];
     } while (at != pin);
@@ -311,7 +318,10 @@ void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins)
         const uint32_t level = p->level[pin];
 
         /* Without a listener the level may be an old one. */
-        if ((moved & 1) && p->listeners[pin] != 0 && heard(level, closed) != heard(level, !closed))
+        if (!(moved & 1) || p->listeners[pin] == 0)
+            continue;
+        note_closed(m, pin);
+        if (heard(level, closed) != heard(level, !closed))
             tell_blocks(m, pin, heard(level, closed));
     }
 }
@@ -375,6 +385,8 @@ void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on)
     assert(role < u->block->roles && u->block->pin != NULL);
     attend(m, pin);
     m->pins.listeners[pin] = (uint16_t)(on ? others | bit : others);
+    if (on)
+        note_closed(m, pin);
 }
 
 /* The same for the same pin at the same time, however often somebody looks. */

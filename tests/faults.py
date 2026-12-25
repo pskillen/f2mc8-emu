@@ -519,6 +519,8 @@ IN_THE_PORTS = [
           "            f2mc8_rests_on(w, ASSUME_LATCH_OR_PIN);", "            (void)w;"),
     Fault("a high level behind a closed input isn't marked", PINS,
           "        f2mc8_rests_on(w, ASSUME_CLOSED_INPUT);", "        (void)w;"),
+    Fault("a peripheral at a high pin that it can't see isn't marked", PINS,
+          "        m->assumed[ASSUME_CLOSED_INPUT]++;", "        (void)pin;"),
     Fault("a peripheral hears a pin whose input is switched off", PINS,
           "return closed ? F2MC8_LOW :", "return closed && level > 9 ? F2MC8_LOW :"),
     Fault("switching an input off is no edge for a peripheral", PINS,
