@@ -373,8 +373,6 @@ AROUND_IT = [
     Fault("a recorded pin ends a run as well", PINS,
           "if (is_set(p->watched, pin) && p->moved_first == NO_PIN)",
           "if (p->moved_first == NO_PIN)"),
-    Fault("a run that was held up at its start stops at its stop address", CPU,
-          "m->paused = moved && (reason", "m->paused = (reason"),
     # Snapshots
     Fault("a damaged snapshot is taken", SNAPSHOT,
           "header.checksum != checksum_of(header, machine)", "false"),
@@ -558,6 +556,8 @@ IN_THE_PORTS = [
 ]
 
 SEEN_FROM_C = [
+    Fault("a run that was held up at its start stops at its stop address", CPU,
+          "m->paused = moved && (reason", "m->paused = (reason"),
     Fault("trouble with a pin comes before the change that a device waits for", CPU,
           "    } else if (m->pins.moved_first != NO_PIN) {\n",
           "    } else if (m->pins.trouble && trouble == TOLD) {\n"
