@@ -507,7 +507,11 @@ static inline uint64_t f2mc8_now(const f2mc8 *m)
  * cycles of the source clock, p. 88-90; SUB_CR(n) after 2^n cycles of the sub-CR clock, 16
  * at most.
  */
-enum clock { MCLK, MCLK_2, MCLK_4, MCLK_8, MCLK_16, MCLK_32, FIRST_TIMEBASE = 16, FIRST_SUB_CR = 48 };
+enum clock {
+    MCLK, MCLK_2, MCLK_4, MCLK_8, MCLK_16, MCLK_32,
+    FIRST_TIMEBASE = 16,
+    FIRST_SUB_CR = 48
+};
 #define TIMEBASE(n) ((enum clock)(FIRST_TIMEBASE + (n)))
 #define SUB_CR(n) ((enum clock)(FIRST_SUB_CR + (n)))
 

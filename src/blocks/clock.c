@@ -40,7 +40,7 @@ enum mode { MODE_SUB = 0, MODE_MAIN = 2, MODE_SUB_CR = 4, MODE_MAIN_CR = 6, MODE
  * The oscillators in the order in which they are waited for. p. 26 has an order for each
  * mode, and this one agrees with them all, as far as they are built.
  */
-enum oscillator { SUB_CR_CLOCK, MAIN_CR_CLOCK, PLL_CLOCK, MAIN_CLOCK, OSCILLATORS, NOBODY = OSCILLATORS };
+enum oscillator { SUB_CR_CLOCK, MAIN_CR_CLOCK, PLL_CLOCK, MAIN_CLOCK, NOBODY };
 #define BIT(oscillator) ((uint8_t)(1u << (oscillator)))
 
 #define SECOND 1000000000000u      /* in picoseconds */

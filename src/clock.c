@@ -235,7 +235,6 @@ void f2mc8_sleep(f2mc8 *m)
 
 void f2mc8_wake(f2mc8 *m)
 {
-    m->wake_ps = NEVER;
     if (!m->asleep)
         return;
     m->asleep = false;
