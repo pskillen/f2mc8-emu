@@ -85,18 +85,23 @@ SETB and CLRB get what was last written, for all bits (p. 84). BBC and BBS only 
 read like MOV.
 
 **One read asks all inputs of the port.** So it stops with `pin-floating` if any of them is open,
-also one that the program masks out afterwards. The message names all that are. Make unused pins outputs or give them a resistor, as
-the datasheet asks of a real board (002-04627 p. 18), or use `m.note("pin-floating")`.
+also one that the program masks out afterwards. The message names all that are. Make unused pins
+outputs or give them a resistor, as the datasheet asks of a real board (002-04627 p. 18), or use
+`m.note("pin-floating")`.
 
 **Inputs that are switched off:**
 
 - P00 to P07, the pins with an analogue input (002-04627 p. 9 and 10), after every reset, until
   the program sets their bits in AIDRL (MN702-00009 p. 85);
-- PF0, PF1, PG1 and PG2 while SYSC makes them the pins of the oscillators (002-04627 p. 12).
+- PF0, PF1, PG1 and PG2 while SYSC makes them the pins of the oscillators (002-04627 p. 12). The
+  port doesn't drive them then either, and the pull-ups of PG1 and PG2 are off, whatever PULG says.
 
 Such a pin is low for peripherals as well. A read that hides a high level like this counts as
 [assumption 26](assumptions.md), which the [report](report.md) shows: most likely the program
 has forgotten AIDRL.
+
+PF2 isn't one of these pins: while it is the reset pin, bit 2 of PDRF still shows its level, or
+what was last written if the direction bit is 1 (002-04627 p. 52).
 
 **The input of a peripheral can be read meanwhile**, as when a program looks at the line of a
 serial port (MN702-00009 p. 84). The direction bit must be 0, or the port drives the line itself.

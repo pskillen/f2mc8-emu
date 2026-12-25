@@ -361,7 +361,8 @@ and titles below, and says which of them a test should worry about.
   disabled, and 002-04627 p. 60 blocked.
 - **Choice:** both see a low level, whatever the pin does, even if it floats.
 - **Why:** in the drawings (002-04627 p. 12 and 34-36) the switch is an AND gate between the pin
-  and everything that reads it.
+  and everything that reads it. For an input that stop mode blocks, p. 38 says outright that it is
+  held low.
 - **Marked when:** a program or a peripheral reads such a pin, or a peripheral waits for its
   edges, while the pin is high.
 - **Chip test:** hold a pin of port 0 high after a reset and read the port.
