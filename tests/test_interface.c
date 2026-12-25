@@ -307,6 +307,51 @@ static void test_full_log(void)
     f2mc8_destroy(m);
 }
 
+/* A caller whose entries are shorter or longer than the library's. */
+static void test_log_entry_sizes(void)
+{
+    /* MOV 03,#FF ; MOV 01,#0F */
+    static const uint8_t code[] = {0x85, 0x03, 0xFF, 0x85, 0x01, 0x0F};
+    const size_t own = sizeof(f2mc8_log_entry), sizes[] = {offsetof(f2mc8_log_entry, time_ps),
+                                                           sizeof(f2mc8_log_entry) + 8};
+    size_t s, i, taken;
+
+    for (s = 0; s < 2; s++) {
+        const size_t size = sizes[s], known = size < own ? size : own;
+        f2mc8_log_entry wanted[2];
+        uint8_t *out = malloc(2 * size);       /* no byte more, for the sanitizer to see */
+        int from;
+
+        CHECK(out != NULL);
+        for (from = 0; from < 2; from++) {
+            f2mc8 *m = create_chip(1);
+            f2mc8_regs regs = get_regs(m);
+
+            CHECK(f2mc8_log_register(m, 0x0001, F2MC8_READS_STOP) == F2MC8_OK);
+            CHECK(f2mc8_log_register(m, 0x0003, F2MC8_READS_STOP) == F2MC8_OK);
+            CHECK(f2mc8_load(m, 0x9000, code, sizeof code) == F2MC8_OK);
+            regs.pc = 0x9000;
+            CHECK(f2mc8_set_regs(m, &regs) == F2MC8_OK);
+            CHECK(run(m, 0, 2) == F2MC8_STOP_INSTRUCTIONS);
+            if (from == 0) {
+                CHECK(f2mc8_log_take(m, wanted, own, 2, &taken) == F2MC8_OK && taken == 2);
+            } else {
+                memset(out, 0xEE, 2 * size);
+                CHECK(f2mc8_log_take(m, (f2mc8_log_entry *)(void *)out, size, 2, &taken) ==
+                      F2MC8_OK && taken == 2);
+            }
+            f2mc8_destroy(m);
+        }
+        CHECK(wanted[0].addr == 0x0003 && wanted[1].addr == 0x0001);
+        for (i = 0; i < 2; i++) {
+            CHECK(memcmp(out + i * size, &wanted[i], known) == 0);
+            for (taken = known; taken < size; taken++)
+                CHECK(out[i * size + taken] == 0);
+        }
+        free(out);
+    }
+}
+
 /* What the interface shows of a chip, one byte at a time. */
 static void chip_snapshot(const f2mc8 *m, uint8_t *to)
 {
@@ -511,6 +556,7 @@ int main(void)
     test_errors();
     test_chip_errors();
     test_full_log();
+    test_log_entry_sizes();
     test_random_code_on_the_chip();
     test_struct_sizes();
     test_seed_decides_memory();
