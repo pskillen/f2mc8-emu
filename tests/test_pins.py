@@ -244,6 +244,40 @@ class LevelTest(unittest.TestCase):
         bench.write("OUTB", 0x81)
         self.assertEqual(bench.pin("P07").output, 1)
 
+    def test_what_is_left_of_two_claims(self):
+        for first, second in (("A", "B"), ("B", "A")):
+            for level in (0, 1, 2):
+                bench = Bench("test")
+                bench.write(f"OUT{first}", 0x80 | level)
+                bench.write(f"OUT{second}", 0x80 | (level + 1) % 3, allow="reserved-setting")
+                bench.write(f"OUT{second}", 0x00, allow="reserved-setting")
+                self.assertEqual(bench.pin("P07").output, {0: 0, 1: 1, 2: None}[level])
+                bench.write(f"OUT{first}", 0x00)
+                bench.write(f"OUT{first}", 0x82)
+                self.assertEqual(bench.pin("P07").output, None)
+
+    def test_a_reset_ends_two_claims(self):
+        bench = Bench("test")
+        bench.write("OUTA", 0x80)
+        bench.write("OUTB", 0x81, allow="reserved-setting")
+        bench.reset("pin")
+        bench.idle(1)
+        bench.write("OUTA", 0x82)
+        self.assertEqual(bench.pin("P07").output, None)
+
+    def test_a_wire_counts_at_once(self):
+        bench = Bench("test")
+        bench.write("INA", 0x01)  # P06
+        bench.pin("PB1").drive(1)
+        bench.wire("P06", "PB1")
+        self.assertEqual((bench.read("CHANGESA"), bench.read("HEARDA")), (1, 1))
+        bench.pin("P05").drive(0)
+        bench.wire("PB1", "P05")
+        with self.assertRaisesRegex(StopError, "pin-conflict"):
+            bench.idle(1)
+        self.assertEqual((bench.read("CHANGESA", allow=CLASH), bench.read("HEARDA", allow=CLASH)),
+                         (2, 3))
+
     def test_a_program_stops_after_the_second_claim(self):
         m = chip("MOV 0x19,#0x81\nMOV 0x29,#0x81\nNOP")
         with self.assertRaisesRegex(StopError, "reserved-setting") as caught:

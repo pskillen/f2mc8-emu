@@ -227,6 +227,7 @@ struct pins {
     uint8_t attended[PORTS];       /* pins for which somebody needs to know a new level */
     uint8_t level[PINS];           /* only of these */
     uint16_t claimants[PINS];      /* bit n: use n has claimed it */
+    uint16_t lows[PINS], highs[PINS];          /* and drives it to that level */
     uint16_t listeners[PINS];
 
     /* What a run still has to end with. */
@@ -483,7 +484,8 @@ void f2mc8_pull_up(f2mc8 *m, uint32_t port, uint8_t pins);
 /*
  * A block names a pin by its role in struct use. One that it has claimed is released until
  * it drives it, to F2MC8_LOW, _HIGH or _RELEASED. A second claim of the same pin ends the
- * run after the step: no block has to look out for that.
+ * run after the step: no block has to look out for that. Until one of the two gives it up,
+ * the pin has the level of whoever drove it last.
  */
 void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on);
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);

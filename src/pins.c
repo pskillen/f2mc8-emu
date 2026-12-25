@@ -275,28 +275,35 @@ void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
         return;
     assert(role < u->block->roles && !p->telling && m->event_ps == NEVER);
     p->claimants[pin] = (uint16_t)(on ? others | bit : others);
+    p->lows[pin] &= (uint16_t)others;
+    p->highs[pin] &= (uint16_t)others;
     put(p->claimed, pin, p->claimants[pin] != 0);
-    if (others == 0) {
-        put(p->claim_low, pin, false);
-        put(p->claim_high, pin, false);
-    }
-    p->doubled &= ~MARK(pin);
-    if (p->claimants[pin] & (p->claimants[pin] - 1u))
+    if (p->claimants[pin] & (p->claimants[pin] - 1u)) {
         p->doubled |= MARK(pin);
+    } else {
+        /* A single one, or the one that is left, has the pin to itself. */
+        p->doubled &= ~MARK(pin);
+        put(p->claim_low, pin, p->lows[pin] != 0);
+        put(p->claim_high, pin, p->highs[pin] != 0);
+    }
     review(p);
     settle_port(m, pin / 8);
 }
 
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level)
 {
+    struct pins *p = &m->pins;
     const uint32_t pin = u->pins[role];
+    const uint32_t bit = 1u << (u - m->chip->uses);
 
     if (m->rehearsal)
         return;
-    assert(role < u->block->roles && !m->pins.telling);
-    assert(m->pins.claimants[pin] >> (u - m->chip->uses) & 1);
-    put(m->pins.claim_low, pin, level == F2MC8_LOW);
-    put(m->pins.claim_high, pin, level == F2MC8_HIGH);
+    assert(role < u->block->roles && !p->telling);
+    assert(p->claimants[pin] & bit);
+    p->lows[pin] = (uint16_t)((p->lows[pin] & ~bit) | (level == F2MC8_LOW ? bit : 0));
+    p->highs[pin] = (uint16_t)((p->highs[pin] & ~bit) | (level == F2MC8_HIGH ? bit : 0));
+    put(p->claim_low, pin, level == F2MC8_LOW);
+    put(p->claim_high, pin, level == F2MC8_HIGH);
     settle_port(m, pin / 8);
 }
 
@@ -384,6 +391,8 @@ void f2mc8_release_pins(f2mc8 *m)
     memset(p->listeners, 0, sizeof p->listeners);
     memset(p->claimants, 0, sizeof p->claimants);
     memset(p->claimed, 0, sizeof p->claimed);
+    memset(p->lows, 0, sizeof p->lows);
+    memset(p->highs, 0, sizeof p->highs);
     p->doubled = 0;
     review(p);
     for (n = 0; n < PORTS; n++) {
