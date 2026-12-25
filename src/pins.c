@@ -196,22 +196,12 @@ static void attend(f2mc8 *m, uint32_t pin)
     put(m->pins.attended, pin, true);
 }
 
-/* What comes of the port and the claims, now that one of them has changed. */
-static void settle_port(f2mc8 *m, uint32_t n)
+/* The chip's side of these pins of a port has changed, and somebody wants to know. */
+static void follow(f2mc8 *m, uint32_t n, uint32_t moved)
 {
     struct pins *p = &m->pins;
-    const uint8_t claimed = p->claimed[n];
-    const uint8_t low = (uint8_t)((p->port_low[n] & ~claimed) | (p->claim_low[n] & claimed));
-    const uint8_t high = (uint8_t)(((p->port_high[n] & ~claimed) | (p->claim_high[n] & claimed)) &
-                                   ~m->chip->ports[n].open_drain);
-    uint32_t moved = (uint32_t)((p->low[n] ^ low) | (p->high[n] ^ high));
     uint32_t pin;
 
-    p->low[n] = low;
-    p->high[n] = high;
-    if (m->event_ps != NEVER)
-        p->moved |= (uint64_t)moved << 8 * n;
-    moved &= (uint32_t)(p->recorded[n] | p->watched[n] | p->attended[n]);
     for (pin = 8 * n; moved != 0; pin++, moved >>= 1) {
         if (!(moved & 1))
             continue;
@@ -222,6 +212,25 @@ static void settle_port(f2mc8 *m, uint32_t n)
         if (is_set(p->attended, pin))
             look(m, pin);
     }
+}
+
+/* What comes of the port and the claims, now that one of them has changed. */
+static void settle_port(f2mc8 *m, uint32_t n)
+{
+    struct pins *p = &m->pins;
+    const uint8_t claimed = p->claimed[n];
+    const uint8_t low = (uint8_t)((p->port_low[n] & ~claimed) | (p->claim_low[n] & claimed));
+    const uint8_t high = (uint8_t)(((p->port_high[n] & ~claimed) | (p->claim_high[n] & claimed)) &
+                                   ~m->chip->ports[n].open_drain);
+    const uint32_t moved = (uint32_t)((p->low[n] ^ low) | (p->high[n] ^ high));
+    const uint32_t followed = moved & (p->recorded[n] | p->watched[n] | p->attended[n]);
+
+    p->low[n] = low;
+    p->high[n] = high;
+    if (m->event_ps != NEVER)
+        p->moved |= (uint64_t)moved << 8 * n;
+    if (followed != 0)
+        follow(m, n, followed);
 }
 
 /* ---- What blocks may use ---- */
