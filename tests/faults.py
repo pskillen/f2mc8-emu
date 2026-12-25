@@ -393,7 +393,7 @@ AROUND_IT = [
           "access->value = read_byte(m, &w, access->addr, access->rmw);",
           "access->value = read_byte(m, &w, access->addr, false);"),
     Fault("a conflict keeps the access away that would end it", CPU,
-          "if (!is_held_up(m, &w, false))", "if (!is_held_up(m, &w, true))"),
+          "if (!is_held_up(m, &w, PASSED_OVER))", "if (!is_held_up(m, &w, TOLD))"),
     Fault("idling passes a cycle too many", CPU,
           "last_cycle - m->cycles - m->slept);\n        settle(m, &w);\n        reset_if",
           "last_cycle - m->cycles - m->slept + 1);\n        settle(m, &w);\n        reset_if"),
@@ -443,12 +443,17 @@ AROUND_IT = [
     Fault("a sample in a conflict counts as one of a floating pin", PINS,
           "} else if (level_of(m, pin) == F2MC8_FLOATING) {",
           "} else if (heard(level_of(m, pin), false) == F2MC8_FLOATING) {"),
-    Fault("a limit hides a conflict", CPU, "        if (m->pins.trouble) {",
-          "        if (m->pins.trouble && m->cycles + m->slept < last_cycle) {"),
-    Fault("a limit hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
-          "        if (m->reset_untold != NO_RESET && m->cycles + m->slept < last_cycle) {"),
-    Fault("time that has come hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
-          "        if (m->reset_untold != NO_RESET && m->time_ps < limits.until_ps) {"),
+    Fault("a limit hides a conflict", CPU, "        if (is_held_up(m, &w, trouble)) {",
+          "        if ((m->cycles + m->slept < last_cycle || !m->pins.trouble) &&\n"
+          "            is_held_up(m, &w, trouble)) {"),
+    Fault("a limit hides a reset", CPU, "        if (is_held_up(m, &w, trouble)) {",
+          "        if ((m->cycles + m->slept < last_cycle || m->reset_untold == NO_RESET) &&\n"
+          "            is_held_up(m, &w, trouble)) {"),
+    Fault("time that has come hides a reset", CPU, "        if (is_held_up(m, &w, trouble)) {",
+          "        if ((m->time_ps < limits.until_ps || m->reset_untold == NO_RESET) &&\n"
+          "            is_held_up(m, &w, trouble)) {"),
+    Fault("a run doesn't announce trouble with a pin", CPU,
+          "    trouble = limits.flags & F2MC8_RUN_ANNOUNCES ? ANNOUNCED : TOLD;", "    trouble = TOLD;"),
     Fault("a reset is told twice", CPU,
           "    w->detail = m->reset_untold;\n    m->reset_untold = NO_RESET;\n",
           "    w->detail = m->reset_untold;\n"),
@@ -537,8 +542,13 @@ IN_THE_PORTS = [
 ]
 
 SEEN_FROM_C = [
-    Fault("a full log hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
-          "        if (m->reset_untold != NO_RESET && !f2mc8_log_is_full(m)) {"),
+    Fault("trouble with a pin comes before the change that a device waits for", CPU,
+          "    } else if (m->pins.moved_first != NO_PIN) {\n",
+          "    } else if (m->pins.trouble && trouble == TOLD) {\n"
+          "        f2mc8_tell_pin_trouble(m, w);\n"
+          "    } else if (m->pins.moved_first != NO_PIN) {\n"),
+    Fault("a full log hides a reset", CPU, "    if (m->reset_untold != NO_RESET) {",
+          "    if (m->reset_untold != NO_RESET && !f2mc8_log_is_full(m)) {"),
     Fault("a pin's change makes a value refused that was allowed", TEST_BLOCK,
           "    if (s->in & ANSWERS) {\n",
           "    if (s->in & ANSWERS) {\n        s->setting[SLOTS - 1] |= BOOKED;\n"),

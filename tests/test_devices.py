@@ -2,7 +2,8 @@
 
 import unittest
 
-from f2mc8emu import Device, Machine
+from f2mc8emu import Device, Machine, StopError
+from f2mc8emu.testing import Bench
 from tests.test_time import CYCLE, chip
 
 # P00 to P07 count up as fast as they can.
@@ -146,6 +147,103 @@ class RecordedTest(unittest.TestCase):
         self.assertEqual(m._attached, [])
         m.attach(OnlyMany(), recorded=("P00",))
         m.attach(OnlyOne(), "P00")
+
+
+class Reader(Device):
+    """Holds P01 low as long as P00 is low, as a chip does on a data line in both directions."""
+
+    def __init__(self, lets_go=True):
+        self.lets_go = lets_go
+
+    def on_pin(self, machine, change):
+        if change.level == 0:
+            machine.pin("P01").drive(0)
+        elif self.lets_go:
+            machine.pin("P01").release()
+
+    def on_pins(self, machine, changes):
+        self.on_pin(machine, changes[-1])
+
+
+class TurnTest(unittest.TestCase):
+    """The program turns a line round, and the device lets go because of the same change."""
+
+    PROGRAM = """
+        MOV 0x01,#1
+        MOVW A,#0x0303
+        MOVW 0x00,A
+        NOP
+        NOP
+    """
+
+    def attach(self, machine, way, lets_go=True):
+        device = Reader(lets_go)
+        if way == "watched":
+            machine.attach(device, "P00")
+        elif way == "recorded":
+            machine.attach(device, recorded=("P00",))
+        else:
+            # Without a device: functions for the moments after the first and third instruction.
+            now, pin = machine.time_ps, machine.pin("P01")
+            machine.at(now + 4 * CYCLE, lambda m: pin.drive(0))
+            if lets_go:
+                machine.at(now + way * CYCLE, lambda m: pin.release())
+
+    def bench(self, way, lets_go=True):
+        bench = Bench("test")
+        self.attach(bench.machine, way, lets_go)
+        bench.write("DDR0", 1, cycles=4)
+        bench.write("PDR0", 3, cycles=3)
+        bench.write("DDR0", 3, cycles=4)
+        return bench.machine
+
+    def program(self, way, lets_go=True, **limits):
+        m = chip(self.PROGRAM)
+        self.attach(m, way, lets_go)
+        if way == "recorded":
+            m.run(max_instructions=1)  # its answers come at the end of a run
+            limits = {name: n - 1 for name, n in limits.items()}
+        return m, m.run(**limits)
+
+    def test_no_conflict_if_it_lets_go_at_that_moment(self):
+        for way in ("watched", "recorded", 11):
+            for count in (3, 4):  # the third is the last step of the run, or not
+                with self.subTest(way=way, count=count):
+                    m, stop = self.program(way, max_instructions=count)
+                    self.assertEqual((stop.reason, m.instructions), ("instruction-limit", count))
+                    self.assertEqual((m.pin("P00").level, m.pin("P01").level), (1, 1))
+            with self.subTest(way=way, bench=True):
+                m = self.bench(way)
+                self.assertEqual((m.pin("P00").level, m.pin("P01").level), (1, 1))
+
+    def test_a_limit_doesnt_hide_the_conflict_that_is_left(self):
+        for way in ("watched", "recorded", 11):
+            with self.subTest(way=way):
+                m, stop = self.program(way, False, max_instructions=3)
+                self.assertEqual((stop.reason, stop.pin, m.instructions),
+                                 ("pin-conflict", "P01", 3))
+                with self.assertRaisesRegex(StopError, "pin-conflict.*P01"):
+                    self.bench(way, False)
+
+    def test_limits_of_cycles_and_time(self):
+        # The run ends with the instruction that makes the conflict, and it is told all the same.
+        for limits in ({"max_cycles": 11}, {"max_ms": 11 * CYCLE / 10**9}):
+            for lets_go, reason in ((True, None), (False, "pin-conflict")):
+                with self.subTest(limits, lets_go=lets_go):
+                    m, stop = self.program("watched", lets_go, **limits)
+                    self.assertEqual(m.instructions, 3)
+                    self.assertIn(stop.reason, (reason,) if reason else ("cycle-limit", "time"))
+
+    def test_a_function_a_moment_later_is_too_late(self):
+        _, stop = self.program(12, max_instructions=4)
+        self.assertEqual((stop.reason, stop.pin), ("pin-conflict", "P01"))
+
+    def test_the_same_by_single_steps(self):
+        for way in ("watched", 11):
+            m = chip(self.PROGRAM)
+            self.attach(m, way)
+            reasons = [m.run(max_instructions=1).reason for _ in range(5)]
+            self.assertEqual(reasons, ["instruction-limit"] * 5)
 
 
 class ErrorTest(unittest.TestCase):

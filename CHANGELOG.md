@@ -28,9 +28,9 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
 - `Machine.reset_ps`, the exact time of the last reset, and `reset_ps` in the counts in C.
 - `Machine.cycles_asleep`, and in the report the time and the new settings.
 - In C: `until_ps` in the arguments of a run, `cycles_asleep` in the counts, three options,
-  `F2MC8_RUN_GOES_ON`, `F2MC8_RUN_PAUSES`, `F2MC8_STEP_SLEPT`, `f2mc8_get_asleep` and
-  `f2mc8_set_asleep`; `f2mc8_pin_name`, `_level`, `_drive`, `_pull`, `_wire` and `_watch`;
-  `f2mc8_bus_access`, `f2mc8_idle` and `f2mc8_get_requests`; `f2mc8_snapshot`,
+  `F2MC8_RUN_GOES_ON`, `F2MC8_RUN_PAUSES`, `F2MC8_RUN_ANNOUNCES`, `F2MC8_STEP_SLEPT`,
+  `f2mc8_get_asleep` and `f2mc8_set_asleep`; `f2mc8_pin_name`, `_level`, `_drive`, `_pull`,
+  `_wire` and `_watch`; `f2mc8_bus_access`, `f2mc8_idle` and `f2mc8_get_requests`; `f2mc8_snapshot`,
   `f2mc8_snapshot_size` and `f2mc8_restore`; `F2MC8_E_FULL`. The version of the interface is
   still 1.
 - `make speed` measures how fast the emulator is.

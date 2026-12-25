@@ -136,20 +136,25 @@ static uint32_t lowest(uint64_t pins)
     return pin;
 }
 
+uint32_t f2mc8_pin_in_trouble(const f2mc8 *m)
+{
+    const struct pins *p = &m->pins;
+
+    return p->clashed != 0 ? lowest(p->clashed) : p->doubled != 0 ? lowest(p->doubled) : p->floated;
+}
+
 uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w)
 {
     struct pins *p = &m->pins;
 
+    w->detail = f2mc8_pin_in_trouble(m);
     if (p->clashed != 0) {
         w->reason = F2MC8_STOP_PIN_CONFLICT;
-        w->detail = lowest(p->clashed);
         renew_conflicts(m);
     } else if (p->doubled != 0) {
         w->reason = F2MC8_STOP_RESERVED_SETTING;
-        w->detail = lowest(p->doubled);
     } else {
         w->reason = F2MC8_STOP_PIN_FLOATING;
-        w->detail = p->floated;
         p->floated = NO_PIN;
         review(p);
     }
@@ -160,6 +165,7 @@ uint32_t f2mc8_tell_moved(f2mc8 *m, struct work *w)
 {
     w->reason = F2MC8_STOP_PIN;
     w->detail = m->pins.moved_first;
+    w->value = 0;
     m->pins.moved_first = NO_PIN;
     return w->reason;
 }

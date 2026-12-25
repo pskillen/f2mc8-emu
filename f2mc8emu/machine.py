@@ -771,7 +771,8 @@ class Machine:
 
     def _run_on(self, cycles, instructions, pc=None, sp=None, until_ps=None, held=False):
         """Run on through a full log, watched pins and the functions of `at`. If several things
-        end the run, a reset comes first, then a limit, the address, and the limit of the log.
+        end the run, a reset comes first, then trouble with a pin, a limit, the address, and the
+        limit of the log.
 
         held: only let time pass, without the processor.
         """
@@ -781,6 +782,7 @@ class Machine:
             (lib.RUN_STOP_PC if pc is not None else 0)
             | (lib.RUN_STOP_SP if sp is not None else 0)
             | (lib.RUN_PAUSES if until_ps is None else 0)
+            | lib.RUN_ANNOUNCES
         )
         args = lib.RunArgs(
             flags=flags,
@@ -807,6 +809,8 @@ class Machine:
             args.until_ps = min((t for t in (nearest, until_ps) if t is not None), default=0)
             go(self._handle, args, stop)
             self._take_in(stop)
+            if stop.reason == lib.STOP_PIN and self._is_in_trouble(stop):
+                return self._stop(stop)
             now = self._counts()
             if stop.reason == lib.STOP_TIME:
                 if until_ps is not None and now.time_ps >= until_ps:
@@ -835,6 +839,22 @@ class Machine:
                 if regs.pc == pc and sp in (None, regs.sp):
                     return self._stop_here("pc")
                 return self._stop_here(_LOG_LIMIT, self.log_limit)
+
+    def _is_in_trouble(self, stop):
+        """Whether there is trouble with a pin now that the devices know of the last changes.
+
+        A conflict isn't told before everybody has had a say at this moment, which includes the
+        functions of `at` that are due. `stop` becomes what it is.
+        """
+        args = lib.RunArgs(until_ps=self.time_ps)
+        while stop.reason in (lib.STOP_LOG_FULL, lib.STOP_PIN):
+            args.flags = lib.RUN_ANNOUNCES
+            if stop.reason == lib.STOP_PIN and stop.value:
+                self._call_planned()
+                args.flags = 0
+            self._library.f2mc8_idle(self._handle, args, stop)
+            self._take_in(stop)
+        return stop.reason != lib.STOP_TIME
 
     def _take_in(self, stop):
         """What the C library has done, up to this stop: the log, a reset, news for devices."""

@@ -668,6 +668,8 @@ uint64_t f2mc8_board_due(const f2mc8 *m);
 void f2mc8_change_board(f2mc8 *m);
 /* What pins.trouble or pins.moved_first is about, for the end of a run. */
 uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w);
+/* The pin that it would name. */
+uint32_t f2mc8_pin_in_trouble(const f2mc8 *m);
 uint32_t f2mc8_tell_moved(f2mc8 *m, struct work *w);
 
 /* ---- The rest ---- */

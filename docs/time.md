@@ -77,7 +77,8 @@ m.run_for(ms=10)
 its time, or while the program sleeps. Functions that are due together are called in the
 order of their times, and at the same time in the order in which they were given.
 
-- A run that ends at that very point leaves the function to the next run.
+- A run that ends at that very point leaves the function to the next run. Only trouble with a
+  pin waits for it, as it may be the function that ends a conflict.
 - The function may read and change the machine, and give more functions to `at` for later. It
   can't run or reset the machine: that raises `RuntimeError`.
 - An error in the function comes out of `run`, `run_for` or `call`, with a note that has the
@@ -89,9 +90,10 @@ order of their times, and at the same time in the order in which they were given
 
 Between two instructions, in this order:
 
-1. The run ends if it has to: a reset that the program or a block of the chip has caused, trouble
-   with a pin, a limit of cycles, instructions or time, or, after the address of step 2, a full
-   log. [Devices](board.md#devices) have been told by then what the chip has done to their pins.
+1. [Devices](board.md#devices) are told what the chip has done to their pins. Then the run ends
+   if it has to: a reset that the program or a block of the chip has caused, trouble with a pin
+   that is still there, a limit of cycles, instructions or time, or, after the address of step 2,
+   a full log.
 2. One step: an interrupt entry if a request is due, otherwise the end of the run if PC is at
    its address, otherwise one instruction.
 3. Every event of a block that was due before the end of that step, and every change that the
