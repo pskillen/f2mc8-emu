@@ -753,26 +753,31 @@ class Broken(Exception):
     """The fault or a check didn't work as it should."""
 
 
-def build(folder, fault=None, c_tests=()):
+def build(folder, fault=None, c_tests=(), sound=None):
     """Copy the sources into `folder`, plant the fault and return the library's path.
 
     c_tests: build these as well.
+    sound: a folder that build has made without a fault. The copy is made from it, so that
+    only what the fault changes is compiled.
     """
-    for name in ("src", "include", "isa", "tools", "tests"):
-        shutil.copytree(ROOT / name, folder / name)
-    shutil.copy(ROOT / "Makefile", folder)
+    if sound:
+        shutil.copytree(sound, folder)  # with the times of the files, which make goes by
+    else:
+        for name in ("src", "include", "isa", "tools", "tests"):
+            shutil.copytree(ROOT / name, folder / name)
+        shutil.copy(ROOT / "Makefile", folder)
     if fault:
         path = folder / fault.file
         text = path.read_text(encoding="utf-8")
         if text.count(fault.old) != 1:
             raise Broken(f"{text.count(fault.old)} places in {fault.file} for: {fault.old}")
         path.write_text(text.replace(fault.old, fault.new), encoding="utf-8")
-    command = ["make", "-s", "CFLAGS=-O1", f"PYTHON={sys.executable}", "build/libf2mc8.so"]
-    command += [f"build/{name}" for name in c_tests]
+    command = ["make", "-s", "CFLAGS=-O1", f"PYTHON={sys.executable}", "build/planted/libf2mc8.so"]
+    command += [f"build/planted/{name}" for name in c_tests]
     result = subprocess.run(command, cwd=folder, capture_output=True, text=True)
     if result.returncode:
         raise Broken(f"it doesn't build:\n{result.stderr}")
-    return folder / "build/libf2mc8.so"
+    return folder / "build/planted/libf2mc8.so"
 
 
 def fails_an_assertion(result):
@@ -846,32 +851,43 @@ def main():
         chosen = [options.only]
 
     with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-        library = build(Path(folder) / "none", c_tests=C_TESTS["C tests"])
-        for method in (*METHODS, *C_TESTS):
-            objection = catches(method, library)
-            if objection:
-                sys.exit(f"{method} fails without a fault:\n{objection}")
+        try_all(chosen, Path(folder), options.only is not None)
+
+
+def try_all(chosen, folder, in_full):
+    """Try the faults with these numbers, in folders inside `folder`, and print the results.
+
+    in_full: also print what each method says.
+    """
+    sound = folder / "none"
+    library = build(sound, c_tests=C_TESTS["C tests"])
+    for method in (*METHODS, *C_TESTS):
+        objection = catches(method, library)
+        if objection:
+            sys.exit(f"{method} fails without a fault:\n{objection}")
 
     survived, broken = [], []
     caught_by = dict.fromkeys((*METHODS, *C_TESTS), 0)
     for number in chosen:
         fault, methods = FAULTS[number - 1]
-        with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-            try:
-                c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
-                library = build(Path(folder) / "copy", fault, c_tests)
-                answers = {method: catches(method, library, fault.file) for method in methods}
-            except Broken as error:
-                broken.append(number)
-                print(f"{number:3} {fault.what}: NO RESULT, {error}", flush=True)
-                continue
+        copy = folder / "copy"
+        try:
+            c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
+            library = build(copy, fault, c_tests, sound)
+            answers = {method: catches(method, library, fault.file) for method in methods}
+        except Broken as error:
+            broken.append(number)
+            print(f"{number:3} {fault.what}: NO RESULT, {error}", flush=True)
+            continue
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
         caught = [method for method in methods if answers[method]]
         for method in caught:
             caught_by[method] += 1
         if not caught:
             survived.append(number)
         print(f"{number:3} {fault.what}: {' and '.join(caught) or 'SURVIVED'}", flush=True)
-        if options.only is not None:
+        if in_full:
             for method in caught:
                 print(f"--- {method}\n{answers[method]}")
 

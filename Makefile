@@ -61,6 +61,26 @@ $(SANITIZED_C_TESTS): build/sanitize/%: tests/%.c $(INPUTS)
 	@mkdir -p $(@D)
 	$(CC) $(REQUIRED) $(SANITIZE) -o $@ $< $(SOURCES) $(LDFLAGS)
 
+# The same once more from one object for each source, for tests/faults.py: a fault in a
+# source then compiles that source alone. A header or the table compiles everything.
+PLANTED = build/planted
+PLANTED_OBJECTS = $(SOURCES:%.c=$(PLANTED)/%.o)
+PLANTED_C_TESTS = $(C_TESTS:build/%=$(PLANTED)/%)
+
+$(PLANTED_OBJECTS): $(PLANTED)/%.o: %.c $(HEADERS) $(DECODER) Makefile $(SETTINGS)
+	@mkdir -p $(@D)
+	$(CC) $(REQUIRED) $(CFLAGS) -c -o $@ $<
+
+$(PLANTED_C_TESTS:=.o): $(PLANTED)/%.o: tests/%.c $(INPUTS)
+	@mkdir -p $(@D)
+	$(CC) $(REQUIRED) $(CFLAGS) -c -o $@ $<
+
+$(PLANTED)/libf2mc8.so: $(PLANTED_OBJECTS)
+	$(CC) $(REQUIRED) $(CFLAGS) -shared -o $@ $^ $(LDFLAGS)
+
+$(PLANTED_C_TESTS): %: %.o $(PLANTED_OBJECTS)
+	$(CC) $(REQUIRED) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
 check: $(LIBRARY) $(C_TESTS)
 	build/test_interface
 	build/test_blocks
