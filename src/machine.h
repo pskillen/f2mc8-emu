@@ -84,7 +84,12 @@ enum assumption {
     ASSUME_BIT_WITHOUT_PIN = 27,
     ASSUME_RESET_PIN_LOW = 28,
     ASSUME_RESET_PIN_NOT_READY = 29,
-    ASSUMPTIONS = 30
+    ASSUME_SAMPLES = 35,           /* 35 to 39: src/blocks/linuart.c */
+    ASSUME_AFTER_THE_STOP_BIT = 36,
+    ASSUME_START_OF_SENDING = 37,
+    ASSUME_DISTURBED = 38,
+    ASSUME_DATA_AFTER_ERROR = 39,
+    ASSUMPTIONS = 40
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };

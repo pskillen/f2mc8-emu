@@ -49,6 +49,7 @@ Always true of this emulator:
   assumption 20  The time-base counter when its clock changes (not relied on)
   assumption 21  Several oscillators to wait for (not relied on)
   assumption 24  How soon a sleep begins and ends (not relied on)
+  assumption 37  When the LIN-UART begins a byte, and raises TDRE (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -126,7 +127,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
+the moment of an event or an interrupt (3, 12, 16 to 21, 24, and 37).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -159,6 +160,11 @@ the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 | 27 Port register bits without a pin | second | the program sees bits that may not be there |
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
 | 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
+| 35 Where the LIN-UART samples a bit | second | a bit could be read the other way: the two rates are too far apart, or the line is noisy |
+| 36 The LIN-UART after the first stop bit | second | an error could be missing, or bytes be cut out of the line at other places |
+| 37 When the LIN-UART begins a byte, and raises TDRE | first | each byte sent rests on it, and only its time does |
+| 38 The LIN-UART disturbed in the middle of a byte | second | a byte could be lost or garbled, and the manual warns of it |
+| 39 The LIN-UART's received data after an error | second | the byte could be another one |
 
 Some of these were close:
 

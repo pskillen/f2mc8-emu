@@ -398,6 +398,78 @@ and titles below, and says which of them a test should worry about.
 - **Chip test:** clear bit 0 of SYSC right after a reset, and read PDRF and SYSC then. Do the
   same with the direction bit at 1, which drives the pin low.
 
+## LIN-UART
+
+Its page is [`lin-uart.md`](lin-uart.md). v is the reload value, so a bit takes v + 1 cycles.
+
+### 35. Where the LIN-UART samples a bit
+
+- **Open:** when the receiver takes its five samples of a bit (MN702-00009 p. 202), and how long
+  it needs to notice a start bit. Page 215 has only that v must be at least 4 for them, and the
+  drawing on p. 209 shows the flags going up in the middle of the stop bit.
+- **Choice:** the first cycle of the machine clock that begins at or after the falling edge
+  begins the start bit. The samples are one cycle apart, and the third comes (v + 1) / 2 cycles,
+  rounded down, after the beginning of the bit. The bit is known with the fifth. Only then does
+  the receiver look for the next falling edge. With v below 4 it takes the middle sample alone.
+- **Why:** with v = 4 five samples a cycle apart just fill the bit, which explains that limit.
+- **Marked when:** the samples of a bit aren't all the same, or v is below 4. The time at which a
+  flag goes up rests on it too, by some cycles, and isn't marked.
+- **Chip test:** feed a byte whose bit time is wrong by 4 to 7 percent, both ways, and find where
+  reception fails. Do it at two rates, to tell a delay in cycles from one in parts of a bit.
+
+### 36. The LIN-UART after the first stop bit
+
+- **Open:** two things. Whether a low second stop bit is a framing error: MN702-00009 p. 226 has
+  both detected, and the sentence on p. 244 is unclear. And when the next byte begins if the line
+  stays low after a framing error: by the text on p. 260 right after the stop bit, but in the
+  drawing on p. 261 the next error comes 11 bits after the first and not 10.
+- **Choice:** with two stop bits both are checked, and RDRF goes up at the first. The bit after a
+  low last stop bit is taken as a start bit if it is low, without a falling edge. A falling edge
+  before its middle counts as well, and begins the bit anew.
+- **Why:** that is what the sentences say.
+- **Marked when:** the second stop bit is low, or a start bit is taken without a falling edge.
+- **Chip test:** hold the line low, clear the error each time, and measure from interrupt to
+  interrupt. Send with one stop bit to a receiver set to two.
+
+### 37. When the LIN-UART begins a byte, and raises TDRE
+
+- **Open:** how long after a write to TDR the start bit comes: MN702-00009 p. 225 says in the next
+  cycle of the serial clock. And when TDRE goes up: as sending starts, by p. 211, 225 and 249, but
+  in the drawing on p. 211 only when the start bit is over.
+- **Choice:** the start bit comes when the transmit counter is loaded next, so up to a bit after
+  the write. If that is just at the end of the instruction, it comes at once. TDRE goes up with
+  the start bit.
+- **Why:** the counter runs all the time (p. 219), and the pages with the text agree with each
+  other.
+- **Marked when:** a byte begins to be sent.
+- **Chip test:** set a pin with each write to TDR, and another one in the transmit interrupt, and
+  compare both with SOT.
+
+### 38. The LIN-UART disturbed in the middle of a byte
+
+- **Open:** what happens to a byte that is being sent or received, or waits in TDR, when the
+  program changes the format or the rate, restarts the counters, resets the LIN-UART, disables
+  that direction, or writes TDR again. MN702-00009 p. 222, 245, 250 and 257 to 259 tell a program
+  to wait until the byte is over.
+- **Choice:** a byte keeps the format that it began with. Its next bit has the new rate, as p. 208
+  has it for the next start bit. After a restart by REST the level that is out lasts a whole bit
+  from there, and the receiver's next sample comes half a bit from there. A byte that is cut off
+  by TXE, RXE or UPCL is lost without a flag, and SOT goes high at once. A byte that waits in TDR
+  stays there while TXE is 0, a second one replaces it, and UPCL drops it.
+- **Why:** p. 245 has both directions halt immediately. For the rest it is the simplest rule.
+- **Marked when:** a program does one of these. A change of BDS or of the length also counts while
+  a received byte hasn't been read, as p. 249 calls that byte invalid.
+- **Chip test:** do each of them in the fourth bit of a byte, with SOT on an oscilloscope.
+
+### 39. The LIN-UART's received data after an error
+
+- **Open:** what RDR holds then. MN702-00009 p. 209, 225 and 250 call it invalid. After an overrun
+  it could be the old byte or the new one.
+- **Choice:** the bits that came last, also after an overrun: the old byte is gone.
+- **Why:** p. 209 has the next data transferred before the old one is read.
+- **Marked when:** a program reads RDR while PE, ORE or FRE is 1.
+- **Chip test:** send two different bytes, then read once.
+
 ## Slips in the documents
 
 These differ from other pages in a way that leaves no real doubt. They aren't

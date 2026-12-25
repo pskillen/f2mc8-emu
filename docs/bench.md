@@ -295,7 +295,7 @@ self.assertEqual((stop.reason, stop.register), ("unbuilt", "WPCR"))
 
 A register that isn't modelled can still be read as long as nothing has written it: it gives its
 reset value. Those with bits that no document gives a reset value for can't, and stop with
-`unbuilt`: ECCR, FSR, FSR3, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
+`unbuilt`: FSR, FSR3, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
 dictionary `bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset
 value passes even without a peripheral behind it. To exclude that, assert
 `bench.machine.notes == {}`.

@@ -40,6 +40,11 @@ ASSUMPTIONS = {
     27: Assumption("Port register bits without a pin", False),
     28: Assumption("Data 0 for the reset pin while it can't output a reset", False),
     29: Assumption("The reset pin changes its function while its data bit is 0", False),
+    35: Assumption("Where the LIN-UART samples a bit", False),
+    36: Assumption("The LIN-UART after the first stop bit", False),
+    37: Assumption("When the LIN-UART begins a byte, and raises TDRE", True),
+    38: Assumption("The LIN-UART disturbed in the middle of a byte", False),
+    39: Assumption("The LIN-UART's received data after an error", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it

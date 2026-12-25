@@ -518,6 +518,99 @@ static void try_serial_inputs(void)
     }
 }
 
+/* ---- The LIN-UART ---- */
+
+static void put_in(f2mc8 *m, uint16_t addr, uint8_t value)
+{
+    struct work w;
+
+    memset(&w, 0, sizeof w);
+    if (!f2mc8_admit_write(m, &w, addr, value))
+        exit(1);
+    f2mc8_write_special(m, &w, addr, value);
+}
+
+static void pass_time(f2mc8 *m, uint64_t cycles)
+{
+    const uint64_t last = m->ticks + cycles;
+    struct work w;
+
+    memset(&w, 0, sizeof w);
+    while (m->ticks < last)
+        f2mc8_doze(m, &w, NEVER, last - m->ticks);
+}
+
+/*
+ * All values of all its registers in every state that it can be in, alone, in pairs and with an
+ * event in between: from a chip at rest none of this has anything to disturb.
+ */
+static void try_linuart_states(void)
+{
+    enum { SCR = 0x50, SMR = 0x51, SSR = 0x52, DATA = 0x53, BGR1 = 0xFBC, BGR0 = 0xFBD };
+    enum { SIN = 4, BIT_TIME = 32 };
+    static const struct {
+        const char *what;
+        uint8_t scr;
+        uint8_t bytes;                 /* written to be sent, right after each other's start */
+        uint8_t low;                   /* SIN goes low now, */
+        uint16_t cycles;               /* so long ago */
+        uint8_t ssr;                   /* what comes of it, of the flags */
+    } states[] = {
+        {"disabled", 0x10, 0, 0, 5, 0x08},
+        {"waiting", 0x13, 0, 0, 5, 0x08},
+        {"held back", 0x10, 1, 0, 5, 0x00},
+        {"to be sent", 0x13, 1, 0, 5, 0x00},
+        {"sending", 0x13, 1, 0, 3 * BIT_TIME, 0x08},
+        {"sending two", 0xF3, 2, 0, 3 * BIT_TIME, 0x00},
+        {"start bit", 0x12, 0, 1, BIT_TIME / 2, 0x08},
+        {"receiving", 0x93, 1, 1, 5 * BIT_TIME, 0x08},
+        {"framing error", 0x12, 0, 1, 9 * BIT_TIME + 25, 0x38},
+        {"two of them", 0x32, 0, 1, 25 * BIT_TIME, 0x78},
+    };
+    const char *chip = "mb95f636k";
+    f2mc8 *m = made(chip);
+    static f2mc8 start, after;
+    uint32_t i, n;
+
+    for (i = 0; i < sizeof states / sizeof states[0]; i++) {
+        struct work w;
+
+        copy(&start, m);
+        f2mc8_pin_drive(&start, SIN, F2MC8_HIGH, 0);
+        put_in(&start, 0x0FC3, 1u << SIN);                 /* AIDRL */
+        put_in(&start, BGR0, BIT_TIME - 1);
+        put_in(&start, SMR, 0x01);
+        put_in(&start, SCR, states[i].scr);
+        put_in(&start, SSR, 0x03);
+        if (states[i].low)
+            f2mc8_pin_drive(&start, SIN, F2MC8_LOW, 0);
+        for (n = 0; n < states[i].bytes; n++) {
+            put_in(&start, DATA, 0x55);
+            if (n + 1u < states[i].bytes)
+                pass_time(&start, BIT_TIME);
+        }
+        pass_time(&start, states[i].cycles);
+        CHECK((f2mc8_peek_special(&start, SSR, false) & 0xF8) == states[i].ssr, states[i].what,
+              f2mc8_peek_special(&start, SSR, false));
+        for (n = SCR; n <= SCR + 5; n++)
+            try_register(chip, &start, (uint16_t)n);
+        try_register(chip, &start, BGR1);
+        try_register(chip, &start, BGR0);
+        for (n = SCR; n < SCR + 5; n++) {
+            try_pair(chip, &start, (uint16_t)n, (uint16_t)(n + 1));
+            try_pair(chip, &start, (uint16_t)(n + 1), (uint16_t)n);
+        }
+        try_pair(chip, &start, BGR1, BGR0);
+        try_pair(chip, &start, BGR0, BGR1);
+        for (n = 0, copy(&after, &start); n < 30 && after.next_due != NEVER; n++) {
+            memset(&w, 0, sizeof w);
+            f2mc8_doze(&after, &w, NEVER, UINT64_MAX);
+            still_allows(chip, &start, &after);
+        }
+    }
+    f2mc8_destroy(m);
+}
+
 /* ---- Snapshots ---- */
 
 static uint32_t next(uint32_t *random, uint32_t limit)
@@ -748,6 +841,7 @@ int main(void)
 {
     try_pin_table();
     try_serial_inputs();
+    try_linuart_states();
     try_snapshots();
     try_bad_snapshots();
     try_chip("mb95f636k");
