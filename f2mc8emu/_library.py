@@ -1,9 +1,212 @@
-"""Finds and loads the C library."""
+"""Finds and loads the C library, and declares its functions and structs."""
 
 import ctypes
 import functools
 import os
+from ctypes import POINTER, c_char_p, c_int, c_int64, c_size_t, c_uint8, c_uint16, c_uint32, c_uint64
 from pathlib import Path
+
+API = 1
+
+OK = 0
+E_ARG = -1
+E_MEMORY = -2
+E_UNSUPPORTED = -3
+E_NOMEM = -4
+
+NO_REQUEST = 0xFFFFFFFF
+
+STOP_NONE = 0
+STOP_CYCLES = 1
+STOP_INSTRUCTIONS = 2
+STOP_PC = 3
+STOP_NOT_STARTED = 5
+STOP_UNDEFINED_OPCODE = 32
+STOP_DIVIDE_BY_ZERO = 33
+STOP_FETCH_FORBIDDEN = 35
+STOP_STACK_FLOOR = 42
+
+POLICY_STOP = 0
+POLICY_NOTE = 1
+
+OPT_STACK_FLOOR = 1
+
+RESET_POWER_ON = 0
+RESET_PIN = 1
+
+RUN_STOP_PC = 1
+RUN_STOP_SP = 2
+
+READ = 1
+WRITE = 2
+
+STEP_STOPPED = 0
+STEP_INSTRUCTION = 1
+STEP_INTERRUPT = 2
+STEP_RESET = 3
+
+DO_NEXT = 0
+DO_INSTRUCTION = 1
+DO_INTERRUPT = 2
+
+
+class LibraryError(Exception):
+    """The C library refused a call, or doesn't fit this package."""
+
+
+class _Sized(ctypes.Structure):
+    """A struct that starts with its own size."""
+
+    def __init__(self, **values):
+        super().__init__(size=ctypes.sizeof(type(self)), **values)
+
+
+class Regs(_Sized):
+    _fields_ = [
+        ("size", c_uint32),
+        *((name, c_uint16) for name in ("a", "t", "ix", "ep", "sp", "pc")),
+        *((name, c_uint8) for name in ("rp", "dp", "h", "i", "il", "n", "z", "v", "c")),
+        ("reserved", c_uint8 * 3),
+    ]
+
+
+class Counts(_Sized):
+    _fields_ = [
+        ("size", c_uint32),
+        ("lowest_sp", c_uint32),
+        ("cycles", c_uint64),
+        ("cycles_with_extras", c_uint64),
+        ("instructions", c_uint64),
+        ("interrupts", c_uint64),
+        ("resets", c_uint64),
+        ("time_ps", c_uint64),
+    ]
+
+
+class RunArgs(_Sized):
+    _fields_ = [
+        ("size", c_uint32),
+        ("flags", c_uint32),
+        ("max_cycles", c_uint64),
+        ("max_instructions", c_uint64),
+        ("stop_pc", c_uint16),
+        ("stop_sp", c_uint16),
+        ("reserved", c_uint32),
+    ]
+
+
+class Stop(_Sized):
+    _fields_ = [
+        ("size", c_uint32),
+        ("reason", c_uint32),
+        ("detail", c_uint32),
+        ("pc", c_uint16),
+        ("addr", c_uint16),
+        ("opcode", c_uint8),
+        ("access", c_uint8),
+        ("value", c_uint8),
+        ("reserved", c_uint8 * 5),
+        ("cycles", c_uint64),
+        ("cycles_with_extras", c_uint64),
+        ("time_ps", c_uint64),
+    ]
+
+
+class Access(ctypes.Structure):
+    _fields_ = [
+        ("addr", c_uint16),
+        ("value", c_uint8),
+        ("kind", c_uint8),
+        ("rmw", c_uint8),
+        ("reserved", c_uint8 * 3),
+    ]
+
+
+class StepInfo(_Sized):
+    _fields_ = [
+        ("size", c_uint32),
+        ("kind", c_uint32),
+        ("request", c_uint32),
+        ("cycles", c_uint32),
+        ("extras", c_uint32),
+        ("opcode", c_uint8),
+        ("length", c_uint8),
+        ("bus_count", c_uint8),
+        ("reserved", c_uint8),
+        ("bus", Access * 8),
+        ("assumed", c_uint64 * 2),
+    ]
+
+
+class LogEntry(ctypes.Structure):
+    _fields_ = [
+        ("kind", c_uint32),
+        ("id", c_uint32),
+        ("cycles", c_uint64),
+        ("cycles_with_extras", c_uint64),
+        ("time_ps", c_uint64),
+        ("pc", c_uint16),
+        ("addr", c_uint16),
+        ("value", c_uint32),
+    ]
+
+
+# The numbers that f2mc8_sizeof knows these structs by.
+_STRUCTS = {1: Regs, 2: Counts, 3: RunArgs, 4: Stop, 5: Access, 6: StepInfo, 7: LogEntry}
+
+_Machine = ctypes.c_void_p
+
+
+def _check(result, function, _arguments):
+    if result != OK:
+        reason = {
+            E_ARG: "bad argument",
+            E_MEMORY: "no such memory",
+            E_UNSUPPORTED: "not supported",
+            E_NOMEM: "out of memory",
+        }.get(result, f"error {result}")
+        raise LibraryError(f"{function.__name__}: {reason}")
+    return result
+
+
+_CHECKED = {
+    "f2mc8_create": (c_char_p, c_uint64, POINTER(_Machine)),
+    "f2mc8_set_option": (_Machine, c_uint32, c_int64),
+    "f2mc8_get_option": (_Machine, c_uint32, POINTER(c_int64)),
+    "f2mc8_get_regs": (_Machine, POINTER(Regs)),
+    "f2mc8_set_regs": (_Machine, POINTER(Regs)),
+    "f2mc8_forget": (_Machine,),
+    "f2mc8_get_counts": (_Machine, POINTER(Counts)),
+    "f2mc8_restart_lowest_sp": (_Machine,),
+    "f2mc8_load": (_Machine, c_uint32, c_char_p, c_size_t),
+    "f2mc8_peek": (_Machine, c_uint32, ctypes.c_void_p, c_size_t),
+    "f2mc8_poke": (_Machine, c_uint32, c_char_p, c_size_t),
+    "f2mc8_mem_info": (_Machine, c_uint32, ctypes.c_void_p, c_size_t),
+    "f2mc8_set_policy": (_Machine, c_uint32, c_uint32),
+    "f2mc8_note_count": (_Machine, c_uint32, POINTER(c_uint64)),
+    "f2mc8_assumed_count": (_Machine, c_uint32, POINTER(c_uint64)),
+    "f2mc8_run": (_Machine, POINTER(RunArgs), POINTER(Stop)),
+    "f2mc8_step": (_Machine, c_uint32, c_uint32, POINTER(StepInfo), POINTER(Stop)),
+    "f2mc8_reset": (_Machine, c_uint32, POINTER(StepInfo), POINTER(Stop)),
+    "f2mc8_irq_due": (_Machine, POINTER(c_uint32)),
+    "f2mc8_set_irq": (_Machine, c_uint32, c_uint8 * 24),
+    "f2mc8_log_register": (_Machine, c_uint32, ctypes.c_int32),
+    "f2mc8_unlog_register": (_Machine, c_uint32),
+    "f2mc8_log_take": (_Machine, POINTER(LogEntry), c_size_t, c_size_t, POINTER(c_size_t)),
+    "f2mc8_pin_find": (_Machine, c_char_p, POINTER(c_uint32)),
+    "f2mc8_pin_output": (_Machine, c_uint32, POINTER(c_uint32)),
+    "f2mc8_pin_record": (_Machine, c_uint32, c_uint32),
+}
+_PLAIN = {
+    "f2mc8_version": (c_char_p,),
+    "f2mc8_api": (c_uint32,),
+    "f2mc8_fault": (c_uint32,),
+    "f2mc8_sizeof": (c_size_t, c_uint32),
+    "f2mc8_destroy": (None, _Machine),
+    "f2mc8_memory": (ctypes.c_void_p, _Machine),
+    "f2mc8_reason_name": (c_char_p, c_uint32),
+    "f2mc8_register_name": (c_char_p, _Machine, c_uint32),
+}
 
 
 def library_path() -> Path:
@@ -14,17 +217,43 @@ def library_path() -> Path:
     return Path(__file__).resolve().parent.parent / "build" / "libf2mc8.so"
 
 
+def check_layout(library) -> None:
+    """Raise LibraryError unless the library was built for this binding."""
+    if library.f2mc8_api() != API:
+        raise LibraryError(
+            f"the library has interface {library.f2mc8_api()}, this package needs {API}"
+        )
+    for number, struct in _STRUCTS.items():
+        theirs = library.f2mc8_sizeof(number)
+        if theirs != ctypes.sizeof(struct):
+            raise LibraryError(
+                f"{struct.__name__} has {theirs} bytes in the library, "
+                f"{ctypes.sizeof(struct)} in this package"
+            )
+
+
 @functools.cache
 def load() -> ctypes.CDLL:
-    """Load the library once and declare its functions."""
+    """Load the library once, declare its functions and check that it fits."""
     path = library_path()
     if not path.is_file():
         raise FileNotFoundError(
             f"{path} not found: run make, or set F2MC8_LIBRARY to the library's path"
         )
     library = ctypes.CDLL(str(path))
-    library.f2mc8_version.argtypes = []
-    library.f2mc8_version.restype = ctypes.c_char_p
+    try:
+        for name, arguments in _CHECKED.items():
+            function = getattr(library, name)
+            function.argtypes = arguments
+            function.restype = c_int
+            function.errcheck = _check
+        for name, (result, *arguments) in _PLAIN.items():
+            function = getattr(library, name)
+            function.argtypes = arguments
+            function.restype = result
+    except AttributeError as error:
+        raise LibraryError(f"{path} is another version of the library: {error}") from error
+    check_layout(library)
     return library
 
 
