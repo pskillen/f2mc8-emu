@@ -117,9 +117,14 @@ class ComparisonTest(unittest.TestCase):
         for old, new, problem in (
             (".byte 0x44", "nop", "undefined here, there nop"),
             ("clrc", ".byte 0x81", "didn't get there"),
+            (".byte 0x44", ".word 0x4420", "1 byte of data here"),
         ):
             self.assertEqual(output.count(old), 1)
-            _, problems = comparison.compare(image, tests, output.replace(old, new))
+            changed = output.replace(old, new)
+            if ".word" in new:  # it takes the RET behind it as well
+                changed, count = re.subn(r"(;\w{4}  44)\n.*;\w{4}  20\n", r"\1 20\n", changed)
+                self.assertEqual(count, 1)
+            _, problems = comparison.compare(image, tests, changed)
             self.assertIn(problem, *problems)
 
     def test_all_opcodes_are_compared(self):
@@ -193,6 +198,28 @@ class ComparisonTest(unittest.TestCase):
         output, failure = comparison.run([sys.executable, "-c", code], b"")
         self.assertEqual(output, "some output\n")
         self.assertTrue(failure.endswith("ended with 1: the error"), failure)
+
+    def test_a_lost_sign_on_our_side(self):
+        written = asm._written
+
+        def without_sign(field, value, *rest):
+            return f"@IX+{value:#04x}" if field == "@IX+off" else written(field, value, *rest)
+
+        with mock.patch.object(asm, "_written", without_sign):
+            problems = self.problems(self.output)
+        indexed = {code for code, name in enumerate(NAMES) if "@IX+off" in (name or "")}
+        self.assertEqual(opcodes(problems), indexed)
+
+    def test_an_empty_operand(self):
+        for old, new in (
+            ("swap ", "swap , "),
+            ("mov a, r0", "mov a,, r0"),
+            ("inc r0", "inc r0,"),
+        ):
+            with self.subTest(new):
+                self.assertEqual(self.output.count(old), 1)
+                problems = self.problems(self.output.replace(old, new))
+                self.assertIn("an operand is missing", *problems)
 
     def test_a_symbol_or_a_label_with_a_wrong_address(self):
         problems = self.problems(self.output.replace("mem_65 = 0x65", "mem_65 = 0x66"))

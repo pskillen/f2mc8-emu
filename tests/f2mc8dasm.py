@@ -43,8 +43,9 @@ VALUES = (
     {"dir": b"\x9b", "#d8": b"\xa9", "#d16": b"\x52\x8c", "ext": b"\x73\x9e", "@IX+off": b"\xc4"},
 )
 
-# The same thing, written in two ways: pattern, replacement, reason. Applied to both sides,
-# in lower case and without spaces around operands, which mean nothing in either.
+# The same thing, written in two ways: pattern, replacement, reason. Applied to what
+# f2mc8dasm prints and never to our side, so a mistake there can't pass for a spelling. Upper
+# and lower case and the spaces around operands mean nothing in either.
 SPELLINGS = (
     (r"^beq\b", "bz", "one opcode with two names, 002-07004 p. 234"),
     (r"^bne\b", "bnz", "one opcode with two names, 002-07004 p. 234"),
@@ -209,17 +210,19 @@ def _number(text):
     raise Unreadable(f"{text} isn't a number")
 
 
-def meaning(text, names=None):
+def meaning(text, names=None, spellings=()):
     """What an instruction says, in a form in which two of them can be compared."""
     mnemonic, _, rest = text.lower().strip().partition(" ")
     text = f"{mnemonic} {''.join(rest.split())}"
-    for pattern, replacement, _ in SPELLINGS:
+    for pattern, replacement, _ in spellings:
         text = re.sub(pattern, replacement, text)
     mnemonic, _, rest = text.partition(" ")
-    return mnemonic, *(_operand(part, names or {}) for part in rest.split(",") if part)
+    return mnemonic, *(_operand(part, names or {}) for part in rest.split(",") if rest)
 
 
 def _operand(text, names):
+    if not text:
+        raise Unreadable("an operand is missing")
     if re.fullmatch(r"@?(a|t|ix|ep|sp|pc|ps)|r[0-7]", text):
         return text
     if indexed := re.fullmatch(r"@ix([+-])(.+)", text):
@@ -265,7 +268,11 @@ def _difference(ours, theirs, lines, names):
         before = lines.get(ours.addr - 1)
         if before is None or before.is_data:
             return "the tool didn't get there"
-        return None if theirs.is_data else f"undefined here, there {theirs.text}"
+        if not theirs.is_data:
+            return f"undefined here, there {theirs.text}"
+        if len(theirs.data) != len(ours.data):
+            return f"{len(ours.data)} byte of data here, there {theirs.text}"
+        return None
     if theirs.is_data:
         return f"{ours.text} here, there data: {theirs.text}"
     if len(ours.data) != len(theirs.data):
@@ -274,7 +281,7 @@ def _difference(ours, theirs, lines, names):
             f"{theirs.text} has {len(theirs.data)} there"
         )
     try:
-        same = meaning(ours.text) == meaning(theirs.text, names)
+        same = meaning(ours.text) == meaning(theirs.text, names, SPELLINGS)
     except Unreadable as error:
         return f"{ours.text} here, there {theirs.text}: {error}"
     return None if same else f"{ours.text} here, there {theirs.text}"
@@ -319,7 +326,7 @@ def main():
         output, failure = run(tool, image)
         agree, problems = (set(), [failure]) if failure else compare(image, tests, output)
         compared |= agree
-        places += len(tests)
+        places += sum(NAMES[test.opcode] is not None for test in tests)
         wrong += len(problems)
         if problems:
             print(shortened(output))
