@@ -369,6 +369,7 @@ static void settle(f2mc8 *m, struct work *w)
 {
     if (m->next_due <= m->time_ps)
         f2mc8_deliver(m, w, m->time_ps);
+    f2mc8_take_marks(m, w);
     if (w->info.assumed[0] != 0)
         add_marks(m->assumed, w->info.assumed[0], 0);
     if (w->noted != 0)
@@ -1260,7 +1261,7 @@ static bool is_held_up(f2mc8 *m, struct work *w, bool by_trouble)
 /* Up to the next event, or as soon as something wakes it. */
 static void sleep_on(f2mc8 *m, struct work *w)
 {
-    const uint64_t due = m->next_due;
+    const uint64_t due = m->next_due < m->wake_ps ? m->next_due : m->wake_ps;
 
     if (due == NEVER) {
         w->reason = F2MC8_STOP_ASLEEP;
@@ -1285,8 +1286,10 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
     memset(&w, 0, sizeof w);
     catch_up(m, &w);
     begin(&w);
-    if (what != F2MC8_DO_NEXT || f2mc8_wakers(m) != 0)
-        m->asleep = false;
+    if (what != F2MC8_DO_NEXT)
+        f2mc8_wake(m);
+    else if (m->asleep)
+        f2mc8_look_for_wakers(m);
     if (m->state != STARTED) {
         w.reason = F2MC8_STOP_NOT_STARTED;
     } else if (is_held_up(m, &w, true)) {
@@ -1386,10 +1389,10 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
             reason = f2mc8_tell_moved(m, &w);
             break;
         }
-        if (m->asleep && f2mc8_wakers(m) != 0)
-            m->asleep = false;
+        if (m->asleep)
+            f2mc8_look_for_wakers(m);
         if (m->asleep) {
-            if ((m->next_due == NEVER && limits.until_ps == NEVER) ||
+            if ((m->next_due == NEVER && m->wake_ps == NEVER && limits.until_ps == NEVER) ||
                 (gives_up && m->time_ps - m->asleep_since >= LONGEST_SLEEP)) {
                 reason = F2MC8_STOP_ASLEEP;
                 break;
@@ -1433,7 +1436,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
 int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop *stop)
 {
     struct work w;
-    bool is_read, may;
+    bool is_read, may, was_asleep;
 
     if (m == NULL || access == NULL || !f2mc8_can_give(stop) || cycles > LONGEST_ACCESS)
         return F2MC8_E_ARG;
@@ -1445,6 +1448,7 @@ int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop
         return F2MC8_E_UNSUPPORTED;
 
     m->paused = false;
+    was_asleep = m->asleep;
     memset(&w, 0, sizeof w);
     catch_up(m, &w);
     begin(&w);
@@ -1458,9 +1462,13 @@ int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop
             write_byte(m, &w, access->addr, access->value);
         if (may) {
             m->step_pc = m->pc;
+            m->instant = cycles == 0;
             finish(m, &w, F2MC8_STEP_INSTRUCTION, cycles);
+            m->instant = false;
         }
     }
+    if (!was_asleep)
+        f2mc8_wake(m);                 /* there is nobody to sleep */
     reset_if_asked(m);
     tell_stop(m, &w, w.reason, stop);
     return F2MC8_OK;

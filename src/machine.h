@@ -71,8 +71,15 @@ enum assumption {
     ASSUME_EXTRA_CYCLES = 14,      /* behind every cycles_with_extras, so never marked */
     ASSUME_BANK_AFTER_CHANGE = 15,
     ASSUME_EVENT_INSIDE = 16,
-    ASSUME_CLOCK_CHANGE = 17,      /* nothing changes a clock yet, so never marked */
-    ASSUMPTIONS = 18
+    ASSUME_CLOCK_CHANGE = 17,
+    ASSUME_RESET_WAIT = 18,
+    ASSUME_COUNTERS_START = 19,
+    ASSUME_TIMEBASE_KEPT = 20,
+    ASSUME_WAITS_IN_TURN = 21,
+    ASSUME_TRIM_STEP = 22,
+    ASSUME_SUB_CR_OFF = 23,
+    ASSUME_SLEEP_ENDS = 24,
+    ASSUMPTIONS = 25
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
@@ -146,11 +153,12 @@ struct block {
      */
     void (*pin)(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, uint64_t time_ps);
     /*
-     * It isn't called yet: no clock changes. Whoever calls it for an event of another block
-     * has to add this use to m->reached, as src/pins.c does: assumption 16, and the value
-     * that a bit instruction writes, depend on it.
+     * A clock has changed, or the processor's sleep began or ended: `what` has bits of enum
+     * clock_change. Whatever is booked by the number of an edge has to be booked again, for the
+     * same number: an edge has another time now. It comes when all events before the change
+     * have been handed out, but for CLOCK_SUB_CR, which an event can cause at its own time.
      */
-    void (*clock)(f2mc8 *m, const struct use *u);
+    void (*clock)(f2mc8 *m, const struct use *u, uint32_t what);
 };
 
 /* ---- What a chip is ---- */
@@ -246,6 +254,23 @@ struct pins {
     char names[PINS][4];           /* empty: there is no such pin */
 };
 
+/* ---- The clocks of a machine, src/clock.c ---- */
+
+enum source { SOURCE_MAIN_CR, SOURCE_PLL, SOURCE_MAIN, SOURCE_SUB_CR };
+
+/* What decides the machine clock, MN702-00009 p. 17. */
+struct clocks {
+    int8_t coarse, fine;           /* steps by which the main CR clock is faster than untrimmed */
+    uint8_t source;                /* enum source */
+    uint8_t halves;                /* the PLL's rate, in halves of the main CR clock */
+    uint8_t divider;
+};
+
+/* The slowest that the main CR clock can be trimmed to here: src/blocks/nvr.c. */
+#define LOWEST_MAIN_CR 100000
+
+#define TAPS 25u                   /* outputs of the time-base counter: one more than its bits */
+
 /* ---- A machine ---- */
 
 #define USES 16u
@@ -286,7 +311,22 @@ struct f2mc8 {
     uint32_t next_slot;            /* and its lowest number, or BOARD */
     uint32_t reached;              /* bit n: use n was reached by the events now delivered */
     bool overtaken;                /* the present step took an event back that was due in it */
-    uint32_t main_cr_hz, sub_cr_hz;
+    uint32_t main_cr_hz, sub_cr_hz, crystal_hz;        /* crystal_hz 0: there is none */
+    uint32_t coarse_step_hz, fine_step_hz;             /* of the main CR clock's trim */
+
+    struct clocks clocks;          /* as they are, */
+    struct clocks wanted;          /* and as they are to be once this step's events are out */
+    /* A cycle of the source clock, as whole, part and parts have one of the machine clock. */
+    uint64_t source_whole, source_part;
+    /* The time-base counter: how far it had come at that tick, and earlier edges by tap. */
+    uint64_t counted, counted_at;
+    uint64_t taps[TAPS];
+    uint64_t sub_cr_from;          /* when the sub-CR clock began to run steadily */
+    bool sub_cr_on;
+    bool instant;                  /* the access being made takes no time: see f2mc8_next_edge */
+    bool deep_standby;             /* flash sleeps with the processor */
+    uint64_t wake_ps;              /* when it will be awake, or NEVER: nothing has woken it */
+    uint64_t assuming;             /* marks for the present step from f2mc8_assume */
 
     uint16_t a, t, ix, ep, sp, pc;
     uint16_t step_pc;              /* PC before the present step, for the log */
@@ -394,6 +434,27 @@ static inline void f2mc8_pass(f2mc8 *m, uint64_t cycles)
 void f2mc8_wait_for_clocks(f2mc8 *m, uint32_t cause);
 /* The clocks as a reset leaves them. */
 void f2mc8_start_clocks(f2mc8 *m);
+/* An option has set a frequency or a step, before any time has passed. */
+void f2mc8_use_options(f2mc8 *m);
+/* Makes the change that events have asked for, once all of the step's events are out. */
+void f2mc8_change_clocks(f2mc8 *m);
+
+/*
+ * To be called between two steps while the processor sleeps. If something wakes it, it is
+ * awake as soon as the flash is.
+ */
+void f2mc8_look_for_wakers(f2mc8 *m);
+void f2mc8_wake(f2mc8 *m);
+
+/* What blocks have assumed, for the marks of a step. */
+static inline void f2mc8_take_marks(f2mc8 *m, struct work *w)
+{
+    if (m->assuming != 0) {
+        w->info.assumed[0] |= m->assuming;
+        m->assuming = 0;
+    }
+}
+
 /* Hands out everything that is due by then, the earliest first. */
 void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps);
 /* To be called when an event, or a change of the board's side, was added or taken away. */
@@ -440,17 +501,68 @@ static inline uint64_t f2mc8_now(const f2mc8 *m)
     return m->event_ps != NEVER ? m->event_ps : m->time_ps;
 }
 
-/* Clocks to count: the machine clock, and the prescaler's outputs, MN702-00009 p. 55-59. */
-enum clock { MCLK, MCLK_2, MCLK_4, MCLK_8, MCLK_16, MCLK_32 };
+/*
+ * Clocks to count: the machine clock, and the prescaler's outputs, MN702-00009 p. 55-59.
+ * TIMEBASE(n), 24 at most, has an edge whenever the time-base counter has counted 2^n
+ * cycles of the source clock, p. 88-90; SUB_CR(n) after 2^n cycles of the sub-CR clock, 16
+ * at most.
+ */
+enum clock { MCLK, MCLK_2, MCLK_4, MCLK_8, MCLK_16, MCLK_32, FIRST_TIMEBASE = 16, FIRST_SUB_CR = 48 };
+#define TIMEBASE(n) ((enum clock)(FIRST_TIMEBASE + (n)))
+#define SUB_CR(n) ((enum clock)(FIRST_SUB_CR + (n)))
 
 /*
  * The edges at which these clocks count are numbered from the end of the last reset,
  * where all of them had number 0. f2mc8_edges gives the last one at or before a time,
- * which can't be later than f2mc8_now. The next edge but k is then at
- * f2mc8_edge_time(m, clock, f2mc8_edges(m, clock, time) + 1 + k).
+ * which can't be later than f2mc8_now, nor before the present step. The next edge but k is
+ * then at f2mc8_edge_time(m, clock, f2mc8_edges(m, clock, time) + 1 + k).
+ *
+ * A change of rate leaves the numbers alone. If the time-base counter is cleared, a tap's
+ * next edge comes a whole period later, and has the next number. The sub-CR clock's edges
+ * start again from 0 when it is switched on again. The time of an edge of a clock that has
+ * stopped is NEVER, which f2mc8_book takes.
  */
 uint64_t f2mc8_edges(const f2mc8 *m, enum clock clock, uint64_t time_ps);
 uint64_t f2mc8_edge_time(const f2mc8 *m, enum clock clock, uint64_t edge);
+/*
+ * The first edge that the caller can still count. That is one after f2mc8_now, but for a
+ * write: it acts before what is due at the very end of its instruction, so that comes next.
+ */
+uint64_t f2mc8_next_edge(const f2mc8 *m, enum clock clock);
+
+/* What has happened when a block's clock is called. */
+enum clock_change {
+    CLOCK_RATE = 1,                /* the machine clock or the source clock is another one now */
+    CLOCK_TIMEBASE_CLEARED = 2,
+    CLOCK_SUB_CR = 4,              /* it was switched on or off */
+    CLOCK_MAIN_CR = 8,             /* it was trimmed, whether or not it is the source */
+    CLOCK_SLEEP = 16,
+    CLOCK_AWAKE = 32
+};
+
+/*
+ * For the blocks that control the clocks. In write a change is made at once, in event when
+ * the instruction ends whose time has been worked out already. halves is only for the PLL.
+ */
+void f2mc8_set_source(f2mc8 *m, enum source source, uint32_t halves, uint32_t divider);
+void f2mc8_trim_main_cr(f2mc8 *m, int32_t coarse, int32_t fine);       /* so many steps faster */
+void f2mc8_run_sub_cr(f2mc8 *m, bool on);
+void f2mc8_clear_timebase(f2mc8 *m);
+/* What trimming would make of the main CR clock, in Hz. It can be out of all reason. */
+int64_t f2mc8_trimmed(const f2mc8 *m, int32_t coarse, int32_t fine);
+/* The frequency of a source clock as it is trimmed now, doubled, as some come out halved. */
+uint64_t f2mc8_twice_hz(const f2mc8 *m, enum source source, uint32_t halves);
+/* Whether flash is switched off while the processor sleeps: MN702-00009 p. 36. */
+void f2mc8_set_deep_standby(f2mc8 *m, bool on);
+
+/* The step rests on that point of docs/assumptions.md. */
+void f2mc8_assume(f2mc8 *m, enum assumption point);
+
+/* Bits that the documents leave open: from the seed. */
+uint8_t f2mc8_undefined(f2mc8 *m);
+
+/* A byte of flash as a reset copies it to a register, and whether an image had it. */
+bool f2mc8_stored(const f2mc8 *m, uint16_t addr, uint8_t *byte);
 
 /*
  * Has event called at that time, instead of what was booked in the slot. In event it
@@ -469,7 +581,10 @@ void f2mc8_set_level(f2mc8 *m, uint32_t request, uint8_t level);
 
 /* The chip is reset at the end of the step, and the run ends. */
 void f2mc8_ask_reset(f2mc8 *m, uint32_t cause);
-/* The processor sleeps from the end of the step until f2mc8_wakers. */
+/*
+ * The processor sleeps from the end of the step until f2mc8_wakers. If there are some already,
+ * it doesn't: MN702-00009 p. 42.
+ */
 void f2mc8_sleep(f2mc8 *m);
 
 /*

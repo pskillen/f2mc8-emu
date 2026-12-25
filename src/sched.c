@@ -110,14 +110,6 @@ void f2mc8_ask_reset(f2mc8 *m, uint32_t cause)
     m->reset_ps = f2mc8_now(m);
 }
 
-void f2mc8_sleep(f2mc8 *m)
-{
-    if (m->rehearsal)
-        return;
-    m->asleep = true;
-    m->asleep_since = f2mc8_now(m);
-}
-
 /* ---- Handing out ---- */
 
 static void hand_out(f2mc8 *m, uint32_t n)
@@ -148,11 +140,13 @@ void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps)
         else
             hand_out(m, m->next_slot);
     }
+    m->event_ps = NEVER;
+    if (m->next_due > until_ps && m->reset_asked == NO_RESET)
+        f2mc8_change_clocks(m);
     if ((m->reached & w->touched) != 0 || (m->pins.moved & w->sampled) != 0)
         w->info.assumed[0] |= (uint64_t)1 << ASSUME_EVENT_INSIDE;
     m->reached = 0;
     m->pins.moved = 0;
-    m->event_ps = NEVER;
     m->step_pc = step_pc;
 }
 
@@ -161,8 +155,11 @@ void f2mc8_doze(f2mc8 *m, struct work *w, uint64_t until_ps, uint64_t most_cycle
     const uint64_t cycle = m->whole * m->parts + m->part;
     const uint64_t longest = ((uint64_t)1 << 63) / m->parts;   /* keeps the product in range */
     uint64_t target = m->next_due < until_ps ? m->next_due : until_ps;
-    uint64_t left = target > m->time_ps ? target - m->time_ps : 0;
-    uint64_t cycles = 0;
+    uint64_t left, cycles = 0;
+
+    if (m->asleep && m->wake_ps < target)
+        target = m->wake_ps;
+    left = target > m->time_ps ? target - m->time_ps : 0;
 
     if (left > longest)
         left = longest;

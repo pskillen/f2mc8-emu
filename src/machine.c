@@ -124,6 +124,8 @@ static void build_chip(f2mc8 *m)
     f2mc8_scramble_ram(m);
     m->main_cr_hz = 4000000;       /* 002-04627 p. 67 */
     m->sub_cr_hz = 100000;         /* p. 67 */
+    m->coarse_step_hz = 260000;    /* the middle of what MN702-00009 p. 589 gives */
+    m->fine_step_hz = 17000;
     for (i = 0; i < chip->use_count; i++) {
         m->state_at[i] = (uint16_t)used;
         used += (chip->uses[i].block->state_size + 7u) & ~7u;
@@ -191,6 +193,9 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
         [F2MC8_OPT_TIME_FROM] = {F2MC8_TIME_TABLE, F2MC8_TIME_EXTRAS},
         [F2MC8_OPT_MAIN_CR_HZ] = {1000000, 100000000},
         [F2MC8_OPT_SUB_CR_HZ] = {10000, 1000000},
+        [F2MC8_OPT_CRYSTAL_HZ] = {1000000, 100000000},
+        [F2MC8_OPT_COARSE_STEP_HZ] = {0, 1000000},
+        [F2MC8_OPT_FINE_STEP_HZ] = {0, 1000000},
     };
 
     if (m == NULL || option == 0 || option >= sizeof ranges / sizeof ranges[0] ||
@@ -207,12 +212,22 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
         break;
     case F2MC8_OPT_MAIN_CR_HZ:
         m->main_cr_hz = (uint32_t)value;
-        f2mc8_start_clocks(m);
         break;
     case F2MC8_OPT_SUB_CR_HZ:
         m->sub_cr_hz = (uint32_t)value;
         break;
+    case F2MC8_OPT_CRYSTAL_HZ:
+        m->crystal_hz = (uint32_t)value;
+        break;
+    case F2MC8_OPT_COARSE_STEP_HZ:
+        m->coarse_step_hz = (uint32_t)value;
+        break;
+    case F2MC8_OPT_FINE_STEP_HZ:
+        m->fine_step_hz = (uint32_t)value;
+        break;
     }
+    if (option >= F2MC8_OPT_MAIN_CR_HZ)
+        f2mc8_use_options(m);
     return F2MC8_OK;
 }
 
@@ -224,13 +239,16 @@ int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value)
         *value = m->stack_floor;
         return F2MC8_OK;
     }
-    if (option < F2MC8_OPT_TIME_FROM || option > F2MC8_OPT_SUB_CR_HZ)
+    if (option < F2MC8_OPT_TIME_FROM || option > F2MC8_OPT_FINE_STEP_HZ)
         return F2MC8_E_ARG;
     if (m->chip == NULL)
         return F2MC8_E_UNSUPPORTED;
-    *value = option == F2MC8_OPT_TIME_FROM    ? m->time_with_extras
-             : option == F2MC8_OPT_MAIN_CR_HZ ? m->main_cr_hz
-                                              : m->sub_cr_hz;
+    *value = option == F2MC8_OPT_TIME_FROM        ? m->time_with_extras
+             : option == F2MC8_OPT_MAIN_CR_HZ     ? m->main_cr_hz
+             : option == F2MC8_OPT_SUB_CR_HZ      ? m->sub_cr_hz
+             : option == F2MC8_OPT_CRYSTAL_HZ     ? m->crystal_hz
+             : option == F2MC8_OPT_COARSE_STEP_HZ ? m->coarse_step_hz
+                                                  : m->fine_step_hz;
     return F2MC8_OK;
 }
 
@@ -291,7 +309,7 @@ int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs)
     m->ccr = ccr;
     m->h_doubt = 0;
     m->paused = false;
-    m->asleep = false;
+    f2mc8_wake(m);
     m->state = STARTED;
     return F2MC8_OK;
 }
@@ -313,7 +331,7 @@ int f2mc8_set_asleep(f2mc8 *m, uint32_t asleep)
     if (asleep)
         f2mc8_sleep(m);
     else
-        m->asleep = false;
+        f2mc8_wake(m);
     m->paused = false;
     return F2MC8_OK;
 }

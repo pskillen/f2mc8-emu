@@ -64,6 +64,11 @@ void f2mc8_destroy(f2mc8 *m);              /* null is allowed */
 #define F2MC8_TIME_EXTRAS     1            /* cycles_with_extras */
 #define F2MC8_OPT_MAIN_CR_HZ  3u           /* 1,000,000 to 100,000,000; 4,000,000 by default */
 #define F2MC8_OPT_SUB_CR_HZ   4u           /* 10,000 to 1,000,000; 100,000 by default */
+#define F2MC8_OPT_CRYSTAL_HZ  5u           /* 1,000,000 to 100,000,000, on the main clock's pins; 0, the default, can only
+                                              be read: there is none */
+/* What one step of CRTH and of CRTL takes off the main CR clock: 0 to 1,000,000. */
+#define F2MC8_OPT_COARSE_STEP_HZ  6u       /* 260,000 by default */
+#define F2MC8_OPT_FINE_STEP_HZ    7u       /* 17,000 by default */
 int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value);
 int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value);
 
