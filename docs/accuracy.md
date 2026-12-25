@@ -100,8 +100,12 @@ the clocks and the watchdog, which have 45. The other tests must catch these.
 Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
+The tests most likely to catch a fault run first, so most faults are caught in a second or
+two. A fault counts as missed only after all the tests for its kind have passed.
+
 ```sh
 make -j2 faults                             # all, in two halves
+make -j4 FAULT_PARTS=4 faults               # in as many parts as there are processors to use
 python3 -m tests.faults --only 7            # one, with what it was caught by
 ```
 

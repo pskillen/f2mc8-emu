@@ -24,8 +24,10 @@ TEST = $(PYTHON) -m unittest discover -s tests -t .
 COMPARE_STEPS = 10000000
 COMPARE_PARTS = 1 2 3 4 5 6 7 8
 COMPARE = $(COMPARE_PARTS:%=compare-%)
-FAULT_PARTS = 1 2
-FAULTS = $(FAULT_PARTS:%=faults-%)
+# In how many parts the planted faults go: make -j4 FAULT_PARTS=4 faults. Each part uses one
+# processor and first runs all its tests without a fault, so more parts than that gain nothing.
+FAULT_PARTS = 2
+FAULTS := $(addprefix faults-,$(shell seq "$(FAULT_PARTS)" 2>/dev/null))
 
 # The command that runs f2mc8dasm, which isn't part of this project.
 F2MC8DASM = f2mc8dasm
@@ -95,9 +97,10 @@ $(COMPARE): compare-%: $(LIBRARY)
 # Plants faults in copies of the library, which it builds itself. The package it
 # uses needs the library as well.
 faults: $(FAULTS)
+	@test -n "$(FAULTS)" || { echo "FAULT_PARTS must be a number, such as 4" >&2; exit 1; }
 
 $(FAULTS): faults-%: $(LIBRARY)
-	$(PYTHON) -m tests.faults --part $*/$(words $(FAULT_PARTS))
+	$(PYTHON) -m tests.faults --part $*/$(words $(FAULTS))
 
 # Emulated seconds per second at 16 MHz. The limit is low because CI's computers vary.
 speed: $(LIBRARY)

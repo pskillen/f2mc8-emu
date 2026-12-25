@@ -47,14 +47,22 @@ PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
 INSIDE = ("C tests",)
 
-# The tests most likely to catch a fault in a file, which run first. It only saves time:
-# all others of the method follow, and a file or a test that isn't here loses nothing.
+# The tests most likely to catch a fault in a file, or the quickest of them, run first. This
+# only saves time: all others of the method follow, and a file or a test that isn't here
+# loses nothing.
 FIRST = {
-    CPU: ("tests.test_running", "tests.test_time"),
+    CPU: ("tests.test_running", "tests.test_time", "tests.test_pins", "tests.test_bench",
+          "tests.test_devices"),
+    MACHINE: ("tests.test_running", "tests.test_time"),
+    HEADER: ("tests.test_time",),
+    ACCESS: ("tests.test_time",),
     CLOCK: ("tests.test_time", "tests.test_clock_from_the_manual", "tests.test_clock"),
-    SCHED: ("tests.test_time",),
+    SCHED: ("tests.test_time", "tests.test_pins"),
+    LEVELS: ("tests.test_time",),
+    TEST_BLOCK: ("tests.test_pins",),
+    CHIP: ("tests.test_machine", "tests.test_ports"),
     PORT: ("tests.test_ports",),
-    PINS: ("tests.test_pins", "tests.test_devices", "tests.test_ports"),
+    PINS: ("tests.test_pins", "tests.test_ports"),
     SNAPSHOT: ("tests.test_snapshots",),
     CLOCKS: ("tests.test_clock_from_the_manual", "tests.test_clock"),
     RESETS: ("tests.test_clock_from_the_manual", "tests.test_clock"),
