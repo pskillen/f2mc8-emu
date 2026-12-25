@@ -30,7 +30,9 @@ from f2mc8emu._opcodes import NAMES
 from f2mc8emu.asm import decode
 
 BASE = 0x8000  # the image goes from here to the top of memory
-START = 0x9000  # the calls, then the tests. All else is filled with RET, which ends any trace
+# The calls, then the tests. All else is RET, which ends any trace: f2mc8dasm also follows the
+# code at EDBA, whatever the vectors say, and stops with an error if the image doesn't have it.
+START = 0x9000
 UNDEFINED = 0x44
 VECTORS = 0xFFC0
 CALL, RET, CLRC = 0x31, 0x20, 0x81
@@ -48,7 +50,6 @@ SPELLINGS = (
     (r"^bne\b", "bnz", "one opcode with two names, 002-07004 p. 234"),
     (r"^blo\b", "bc", "one opcode with two names, 002-07004 p. 234"),
     (r"^bhs\b", "bnc", "one opcode with two names, 002-07004 p. 234"),
-    (r"@ix\+-", "@ix-", "a negative offset with a plus before its sign"),
     (
         r"@ix\+0x([89a-f][0-9a-f])\b",
         lambda found: f"@ix-{0x100 - int(found[1], 16):#04x}",
@@ -57,10 +58,10 @@ SPELLINGS = (
 )
 
 _NAME = r"[a-z_.$][\w.$]*"
-_LABEL = re.compile(rf"({_NAME})::?\s*")
-_SYMBOL = re.compile(rf"({_NAME})\s*==?\s*(\w+)")
-_ADDRESS = re.compile(r"\s*([0-9a-f]{4}):?\s+((?:[0-9a-f]{2}(?:\s+|$))+)")
-_DATA = re.compile(r"\.(byte|db|word|dw)\b")
+_LABEL = re.compile(rf"({_NAME}):\s*")
+_SYMBOL = re.compile(rf"({_NAME})\s*=\s*(\w+)")
+_ADDRESS = re.compile(r"\s*([0-9a-f]{4})\s+((?:[0-9a-f]{2}(?:\s+|$))+)")
+_DATA = re.compile(r"\.(byte|word)\b")
 _NOTHING = re.compile(r"\.(area|org|f2mc8\w*)\b")  # directives that put no bytes
 
 
