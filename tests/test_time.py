@@ -582,6 +582,14 @@ class SleepTest(unittest.TestCase):
             self.assertEqual(m.cycles_asleep, 126 - 30)
             self.assertEqual(m.time_ps, at(m.cycles + m.cycles_asleep))
 
+    def test_a_stop_address_where_it_wakes(self):
+        # The sleep is part of the run, so the address isn't where the run starts.
+        m = self.sleeper(i=0)
+        m.run(max_instructions=7)
+        stop = m.run_until(pc=0x9013)
+        self.assertEqual((stop.cycles, m.cycles_asleep), (30, 96))
+        self.assertEqual(m.run_for(cycles=1).pc, 0x9014)
+
     def test_level_3_doesnt_wake_it(self):
         m = self.sleeper(level=3)
         stop = m.run(max_cycles=10_000)

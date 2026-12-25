@@ -1347,6 +1347,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
             }
             f2mc8_doze(m, &w, limits.until_ps, last_cycle - m->cycles - m->slept);
             settle(m, &w);
+            moved = true;
             reset_if_asked(m);
             continue;
         }
