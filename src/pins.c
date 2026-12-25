@@ -226,9 +226,11 @@ static void look(f2mc8 *m, uint32_t pin)
             if (m->event_ps != NEVER)
                 p->moved |= MARK(at);
             follow_conflict(m, at, before, level);
-            if (heard(level, closed) != heard(before, closed))
-                tell_blocks(m, at, heard(level, closed));
-            note_closed(m, at);
+            if (p->listeners[at] != 0) {
+                if (heard(level, closed) != heard(before, closed))
+                    tell_blocks(m, at, heard(level, closed));
+                note_closed(m, at);
+            }
         }
         at = p->wired[at];
     } while (at != pin);
@@ -252,9 +254,8 @@ __attribute__((noinline)) static void follow(f2mc8 *m, uint32_t n, uint32_t move
     uint32_t pin;
 
     assert(!p->telling);
-    for (pin = 8 * n; moved != 0; pin++, moved >>= 1) {
-        if (!(moved & 1))
-            continue;
+    for (; moved != 0; moved &= moved - 1) {
+        pin = 8 * n + (uint32_t)__builtin_ctz(moved);
         if (is_set(p->recorded, pin) || is_set(p->watched, pin))
             f2mc8_log(m, F2MC8_LOG_PIN, pin, 0, output_of(m, pin));
         if (is_set(p->watched, pin) && p->moved_first == NO_PIN)

@@ -488,7 +488,11 @@ static inline uint32_t f2mc8_wakers(const f2mc8 *m)
 /* ---- The log ---- */
 
 void f2mc8_log(f2mc8 *m, uint32_t kind, uint32_t id, uint16_t addr, uint32_t value);
-bool f2mc8_log_is_full(const f2mc8 *m);
+
+static inline bool f2mc8_log_is_full(const f2mc8 *m)
+{
+    return LOG_ROOM - LOG_MARGIN < m->log_count;
+}
 
 /*
  * ---- What blocks may use ----

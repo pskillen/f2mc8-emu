@@ -443,13 +443,16 @@ AROUND_IT = [
     Fault("a sample in a conflict counts as one of a floating pin", PINS,
           "} else if (level_of(m, pin) == F2MC8_FLOATING) {",
           "} else if (heard(level_of(m, pin), false) == F2MC8_FLOATING) {"),
-    Fault("a limit hides a conflict", CPU, "        if (is_held_up(m, &w, trouble)) {",
+    Fault("a limit hides a conflict", CPU,
+          "        if (has_news(m) && is_held_up(m, &w, trouble)) {",
           "        if ((m->cycles + m->slept < last_cycle || !m->pins.trouble) &&\n"
           "            is_held_up(m, &w, trouble)) {"),
-    Fault("a limit hides a reset", CPU, "        if (is_held_up(m, &w, trouble)) {",
+    Fault("a limit hides a reset", CPU,
+          "        if (has_news(m) && is_held_up(m, &w, trouble)) {",
           "        if ((m->cycles + m->slept < last_cycle || m->reset_untold == NO_RESET) &&\n"
           "            is_held_up(m, &w, trouble)) {"),
-    Fault("time that has come hides a reset", CPU, "        if (is_held_up(m, &w, trouble)) {",
+    Fault("time that has come hides a reset", CPU,
+          "        if (has_news(m) && is_held_up(m, &w, trouble)) {",
           "        if ((m->time_ps < limits.until_ps || m->reset_untold == NO_RESET) &&\n"
           "            is_held_up(m, &w, trouble)) {"),
     Fault("a run doesn't announce trouble with a pin", CPU,

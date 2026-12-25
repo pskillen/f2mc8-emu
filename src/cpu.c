@@ -1270,6 +1270,13 @@ static bool is_held_up(f2mc8 *m, struct work *w, enum about_trouble trouble)
     return w->reason != F2MC8_STOP_NONE;
 }
 
+/* Whether that has anything to tell: a run asks before each step, so it has to be fast. */
+static inline bool has_news(const f2mc8 *m)
+{
+    return m->reset_untold != NO_RESET || f2mc8_log_is_full(m) ||
+           m->pins.moved_first != NO_PIN || m->pins.trouble;
+}
+
 /* Up to the next event, or as soon as something wakes it. */
 static void sleep_on(f2mc8 *m, struct work *w)
 {
@@ -1376,7 +1383,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
             reason = F2MC8_STOP_NOT_STARTED;
             break;
         }
-        if (is_held_up(m, &w, trouble)) {
+        if (has_news(m) && is_held_up(m, &w, trouble)) {
             reason = w.reason;
             break;
         }

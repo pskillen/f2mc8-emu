@@ -143,14 +143,18 @@ __attribute__((noinline)) static bool admit_read(const f2mc8 *m, const struct us
 {
     const struct ports *s = f2mc8_state(m, u);
     const uint32_t n = reg / 2;
+    uint8_t written;
 
     if (reg < PORT_PULL_UP && reg % 2 == PORT_DATA) {
+        written = s->data[n];
         if (!f2mc8_admit_pins(m, w, n, shown(m, s, n)))
             return false;
         if (hides_an_output(m, s, n))
             f2mc8_rests_on(w, ASSUME_LATCH_OR_PIN);
+    } else {
+        written = peek(m, u, reg, false);
     }
-    if (peek(m, u, reg, false) & (uint8_t)~bits_of(m, reg))
+    if (written & (uint8_t)~bits_of(m, reg))
         f2mc8_rests_on(w, ASSUME_BIT_WITHOUT_PIN);
     return true;
 }
