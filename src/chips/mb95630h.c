@@ -185,7 +185,7 @@ static const struct chip chips[] = {
     MEMBER("mb95f633k", 0x028F, 0xE000, own_pins),
     MEMBER("mb95f634k", 0x048F, 0xC000, own_pins),
     MEMBER("mb95f636k", 0x048F, 0x8000, own_pins),
-    MEMBER("xt95f636k", 0x048F, 0x8000, own_pins),     /* sold as the same chip */
+    MEMBER("xt95f636k", 0x048F, 0x8000, own_pins),     /* of a similar series */
 };
 
 const struct chip *f2mc8_find_chip(const char *name)
