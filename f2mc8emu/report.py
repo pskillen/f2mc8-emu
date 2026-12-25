@@ -45,6 +45,10 @@ ASSUMPTIONS = {
     32: Assumption("Settings of a composite timer that runs or is just being started", False),
     33: Assumption("The upper composite timer in 16-bit operation", False),
     34: Assumption("What the data registers of a composite timer take and give", False),
+    40: Assumption("When the UART/SIO begins to send", True),
+    41: Assumption("Where the UART/SIO samples a bit", False),
+    42: Assumption("Settings of the UART/SIO that change in the middle of a byte", False),
+    44: Assumption("The first pulses of the UART/SIO's baud rate generator", True),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it

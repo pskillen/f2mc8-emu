@@ -89,7 +89,11 @@ enum assumption {
     ASSUME_WRITE_WHILE_RUNNING = 32,
     ASSUME_UPPER_TIMER = 33,
     ASSUME_DATA_REGISTERS = 34,
-    ASSUMPTIONS = 35
+    ASSUME_SEND_START = 40,        /* 40 to 44: src/blocks/uartsio.c */
+    ASSUME_SAMPLES = 41,
+    ASSUME_CHANGE_IN_BYTE = 42,
+    ASSUME_BAUD_COUNTER = 44,
+    ASSUMPTIONS = 45
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
