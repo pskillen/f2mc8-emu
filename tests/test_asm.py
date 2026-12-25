@@ -1,7 +1,10 @@
 """The assembler and the disassembler: against the table, against the manual, and each other."""
 
 import copy
+import json
+import re
 import unittest
+from pathlib import Path
 
 from f2mc8emu import Machine
 from f2mc8emu.asm import AssemblyError, assemble, decode, disassemble
@@ -96,6 +99,23 @@ class TableTest(unittest.TestCase):
                     # The text has the name in the table, so it isn't just any way back.
                     self.assertEqual(back.text.split()[0], row["name"].split()[0])
                     seen.add(data[0])
+        self.assertEqual(seen, set(range(256)) - {0x44})
+
+    def test_the_names_that_the_cases_use(self):
+        """The authors of tests/cases read the documents and never saw this table."""
+        seen = set()
+        for path in sorted((Path(__file__).parent / "cases").glob("op-?.json")):
+            for case in json.loads(path.read_text(encoding="utf-8"))["cases"]:
+                code, title = bytes.fromhex(case["start"]["code"]), case["title"]
+                found = decode(code, int(case["start"]["regs"]["pc"], 16))
+                if found.is_data:
+                    self.assertEqual(code[0], 0x44)
+                    continue
+                self.assertEqual(found.text.split()[0], re.match(r"\w+", title)[0], title)
+                if number := re.search(r"(?:\bR|\bbit |CALLV #)(\d)", title):
+                    shown = re.findall(r"(?:\bR|:|CALLV #)(\d)", found.text)
+                    self.assertIn(number[1], shown, title)
+                seen.add(code[0])
         self.assertEqual(seen, set(range(256)) - {0x44})
 
     def test_every_operand_byte_there_and_back(self):
