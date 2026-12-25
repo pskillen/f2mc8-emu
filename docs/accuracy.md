@@ -168,6 +168,11 @@ pages. A small model in Python that counts one by one runs beside them through 6
 of settings, starts, stops and changes of the clock, and through all 256 values of each register in
 nine states of the timers.
 
+`tests/test_ctimer_from_the_manual.py` has 24 more, written in the same way as those for the clocks.
+They found no mistake in the count or the times. Three were changed to run here: two read the count
+in a way that no program can, and one had the noise filter stop, which p. 168 and 169 of the manual
+don't ask for.
+
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
 
