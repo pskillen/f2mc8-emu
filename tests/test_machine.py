@@ -522,6 +522,35 @@ class CallTest(unittest.TestCase):
         m.stack_floor = 0x3FE
         m.call(self.ROUTINE, sp=0x400)
 
+    def test_other_ways_to_0000(self):
+        null_vector = {0xFFC0: bytes(2)}  # of CALLV #0
+        for name, addr, code, more, sp in (
+            ("CALL 0000", self.ROUTINE, b"\x31\x00\x00", {}, 0x3FC),
+            ("CALLV #0", self.ROUTINE, b"\xe8", null_vector, 0x3FC),
+            ("JMP 0000", self.ROUTINE, jump(0x0000), {}, 0x3FE),
+            ("JMP @A", self.ROUTINE, b"\xe0", {}, 0x3FE),
+            ("past the end", 0xFFFF, NOP, {}, 0x3FE),
+        ):
+            with self.subTest(name):
+                m = Machine(image={addr: code} | more)
+                with self.assertRaises(StopError) as caught:
+                    m.call(addr, a=0, sp=0x400)
+                self.assertEqual(
+                    str(caught.exception),
+                    f"fetch-forbidden at PC 0000: PC got there with SP {sp:04x} and not 0400; "
+                    "look for a jump or call to 0000, code that runs past ffff, or an unbalanced "
+                    f"stack (instead of returning from {addr:04x})",
+                )
+                # A limit met on arrival is a limit.
+                m = Machine(image={addr: code} | more)
+                with self.assertRaisesRegex(StopError, "^cycle-limit at PC 0000: the limit was"):
+                    m.call(addr, a=0, sp=0x400, max_cycles=1)
+        m = self.machine(RET)
+        before = everything(m)
+        with self.assertRaisesRegex(ValueError, "no routine at 0000"):
+            m.call(0x0000, sp=0x400)
+        self.assertEqual(everything(m), before)
+
     def test_a_routine_that_doesnt_return(self):
         m = self.machine(PUSHW_A, jump(self.ROUTINE + 1))
         with self.assertRaisesRegex(StopError, "cycle-limit.*instead of returning from a000"):
@@ -529,16 +558,12 @@ class CallTest(unittest.TestCase):
         self.assertEqual((m.reg.pc, m.reg.sp), (self.ROUTINE + 1, 0x3FC))
         # Returning with a stack that is off by a word isn't returning.
         m = self.machine(b"\xe4\x00\x00", PUSHW_A, RET)
-        with self.assertRaises(StopError) as caught:
+        with self.assertRaisesRegex(StopError, "with SP 03fe and not 0400"):
             m.call(self.ROUTINE, sp=0x400)
-        self.assertEqual(
-            str(caught.exception),
-            "fetch-forbidden at PC 0000: a000 returned, but SP is 03fe and not 0400",
-        )
         # One POP too many, and the word above the return address is 0 as well.
         m = self.machine(b"\x50", RET)
         m.ram[0x3F0:0x3F2] = bytes(2)
-        with self.assertRaisesRegex(StopError, "returned, but SP is 03f2 and not 03f0"):
+        with self.assertRaisesRegex(StopError, "with SP 03f2 and not 03f0"):
             m.call(self.ROUTINE, sp=0x3F0)
         # Going there from a call with the right SP is a return, not trouble.
         m = self.machine(b"\x50", b"\xe0")  # POPW A ; JMP @A

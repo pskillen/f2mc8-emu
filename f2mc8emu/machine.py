@@ -395,7 +395,8 @@ class Machine:
         Registers that aren't given keep their values. Afterwards PC is what it was.
         If the routine doesn't return, StopError is raised and the machine stays there.
         """
-        _address(addr)
+        if _address(addr) == 0x0000:
+            raise ValueError("there is no routine at 0000: it is the address that call returns to")
         if not _is_count(max_cycles):
             raise ValueError(f"max_cycles must be at least 1, not {max_cycles!r}")
         regs = self._get_regs()
@@ -422,10 +423,13 @@ class Machine:
         self._library.f2mc8_restart_lowest_sp(self._handle)
         before = self._counts()
         stop = self._run(max_cycles, None, 0x0000, caller_sp)
-        if stop.pc == 0x0000 and self.reg.sp != caller_sp:
-            what = f"{addr:04x} returned, but SP is {self.reg.sp:04x} and not {caller_sp:04x}"
-            raise StopError(stop, what=what)
-        self._expect(stop, ("pc",), f"returning from {addr:04x}")
+        what = ""
+        if stop.reason == "fetch-forbidden" and stop.pc == 0x0000:
+            what = (
+                f"PC got there with SP {self.reg.sp:04x} and not {caller_sp:04x}; look for a jump "
+                "or call to 0000, code that runs past ffff, or an unbalanced stack"
+            )
+        self._expect(stop, ("pc",), f"returning from {addr:04x}", what)
         after, regs = self._counts(), self._get_regs()
         result = CallResult(
             a=regs.a,
@@ -483,9 +487,9 @@ class Machine:
             self._reason(reason)
         return allow
 
-    def _expect(self, stop, reasons, wanted):
+    def _expect(self, stop, reasons, wanted, what=""):
         if stop.reason not in reasons:
-            raise StopError(stop, wanted)
+            raise StopError(stop, wanted, what)
         return stop
 
     def _stop(self, stop):
