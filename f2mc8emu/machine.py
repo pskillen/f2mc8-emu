@@ -444,6 +444,9 @@ class Machine:
             raise ValueError(f"no RAM below SP {caller_sp:04x} for the return address")
         if stack < (self.stack_floor or 0):
             raise ValueError(f"SP {caller_sp:04x} leaves no room above the stack floor")
+        self._take_log()
+        if self._log_is_at_its_limit():
+            self._expect(self._stop_here(_LOG_LIMIT, self.log_limit), (), f"calling {addr:04x}")
 
         self._library.f2mc8_poke(self._handle, stack, bytes(2), 2)
         regs.sp, regs.pc = stack, addr

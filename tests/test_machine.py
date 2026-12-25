@@ -851,6 +851,18 @@ class LogTest(unittest.TestCase):
         self.assertEqual((parts.reg.sp, parts.log), (0x400, whole.log))
         self.assertEqual((parts.cycles, parts.instructions), (whole.cycles, whole.instructions))
 
+    def test_a_call_with_the_log_at_its_limit_changes_nothing(self):
+        m = machine(store_dir(0x00, 1), RET, log_limit=1)
+        m.log_register(0x00)
+        m.call(CODE, a=1, sp=0x400)
+        before = everything(m)
+        for _ in range(2):
+            with self.assertRaisesRegex(StopError, r"^log-limit at PC 9000 .*calling 9000\)$"):
+                m.call(CODE, a=2, sp=0x300)
+            self.assertEqual(everything(m), before)
+        m.log.clear()
+        self.assertEqual(m.call(CODE, a=2).a, 2)
+
     def test_what_is_met_together_with_the_limit_of_the_log(self):
         def loop():
             m = self.pin_loop()
