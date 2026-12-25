@@ -40,7 +40,7 @@ METHODS = {
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
-                    "tests.test_clocks_and_pins"],
+                    "tests.test_clocks_and_pins", "tests.test_linuart"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -726,11 +726,183 @@ IN_THE_CLOCKS = [
           "    } else if (what == CLOCK_TIMEBASE_CLEARED) {"),
 ]
 
+LINUART = "src/blocks/linuart.c"
+IN_THE_LIN_UART = [
+    Fault("the rate is the clock divided by v", LINUART,
+          "const uint64_t period = reload + 1u;",
+          "const uint64_t period = reload + 0u + (reload == 0);"),
+    Fault("a counter shows a round of v cycles", LINUART,
+          "(passed - c->from - 1) % (reload + 1u)",
+          "(passed - c->from - 1) % (reload + (reload == 0))"),
+    Fault("with v = 0 the counters go on", LINUART,
+          "    if (c->from == 0 || (reload == 0 && edge > first))\n"
+          "        return NOTHING;",
+          "    if (c->from == 0)\n"
+          "        return NOTHING;"),
+    Fault("a new reload value restarts a running counter", LINUART,
+          "        c->loaded = last - (old - value_of(c, old, last));\n"
+          "        c->from = old;",
+          "        c->loaded = now;\n"
+          "        c->from = new;"),
+    Fault("the second byte of a MOVW comes too late for the first round", LINUART,
+          "if (c->loaded >= now) {",
+          "if (c->loaded > now) {"),
+    Fault("a byte is sent at the write, not at the next bit", LINUART,
+          "wanted ? next_load(&s->send, s->reload, from) : NOTHING",
+          "!wanted ? NOTHING : s->sending ? next_load(&s->send, s->reload, from) : from"),
+    Fault("TDRE goes up when the byte is over", LINUART,
+          "    s->sending = 1;\n"
+          "    s->ssr |= TDRE;",
+          "    s->sending = 1;"),
+    Fault("TDRE is 0 after a reset", LINUART,
+          ".ssr = TDRE, .escr = SIOP",
+          ".ssr = 0, .escr = SIOP"),
+    Fault("RDRF waits for the second stop bit", LINUART,
+          "if (place == stop)\n"
+          "            deliver",
+          "if (place == stop + (s->format & SBL ? 1 : 0))\n"
+          "            deliver"),
+    Fault("a falling edge doesn't restart the receive counter", LINUART,
+          "        load(&s->receive, s->reload, edge);            /* p. 219 */",
+          "        if (s->receive.from == 0)\n"
+          "            load(&s->receive, s->reload, edge);"),
+    Fault("reading RDR clears the errors too", LINUART,
+          "    s->ssr &= (uint8_t)~RDRF;\n"
+          "    tell",
+          "    s->ssr &= (uint8_t)~(RDRF | ERRORS);\n"
+          "    tell"),
+    Fault("reading RDR leaves RDRF", LINUART,
+          "    s->ssr &= (uint8_t)~RDRF;\n"
+          "    tell",
+          "    tell"),
+    Fault("TDR and RDR are one register", LINUART,
+          "        s->to_send = in_order(s, value);",
+          "        s->to_send = s->received = in_order(s, value);"),
+    Fault("CRE clears RDRF as well", LINUART,
+          "    if (value & CRE)\n"
+          "        s->ssr &= (uint8_t)~ERRORS;",
+          "    if (value & CRE)\n"
+          "        s->ssr &= (uint8_t)~(ERRORS | RDRF);"),
+    Fault("one sample decides", LINUART,
+          "const bool majority = 2 * s->highs > samples;",
+          "const bool majority = s->highs != 0;"),
+    Fault("the samples come a cycle late", LINUART,
+          "(s->receive.from + 1) / 2 + n - samples_of(s) / 2;",
+          "(s->receive.from + 2) / 2 + n - samples_of(s) / 2;"),
+    Fault("an edge inside a cycle counts from its beginning", LINUART,
+          "f2mc8_now(m) ? edge : edge + 1;",
+          "f2mc8_now(m) ? edge : edge;"),
+    Fault("a short low level is a start bit", LINUART,
+          "        if (high) {                    /* no start bit after all: p. 260 */",
+          "        if (high && s->chained) {"),
+    Fault("parity counts the data alone", LINUART,
+          "        s->ones += high;",
+          "        s->ones += high && place < 2 + length;"),
+    Fault("odd parity is even when sending", LINUART,
+          "uint32_t ones = s->scr & ODD ? 1 : 0, n;",
+          "uint32_t ones = 0, n;"),
+    Fault("odd parity is even when receiving", LINUART,
+          "(s->format & ODD ? 1 : 0)",
+          "0"),
+    Fault("two stop bits are sent as one", LINUART,
+          "    s->left += s->scr & SBL ? 2 : 1;",
+          "    s->left += 1;"),
+    Fault("bytes always have eight bits", LINUART,
+          "    return scr & CL ? 8 : 7;",
+          "    return scr & CL ? 8 : 8;"),
+    Fault("no overrun", LINUART,
+          "    if (s->ssr & RDRF)\n"
+          "        s->ssr |= ORE;",
+          "    if (s->ssr & RDRF)\n"
+          "        s->ssr |= 0;"),
+    Fault("the old byte survives an overrun", LINUART,
+          "    s->received = s->shifted;",
+          "    if (!(s->ssr & ORE))\n"
+          "        s->received = s->shifted;"),
+    Fault("a low stop bit is no error", LINUART,
+          "    if (!stop)\n"
+          "        s->ssr |= FRE;",
+          "    if (!stop)\n"
+          "        s->ssr |= 0;"),
+    Fault("a low second stop bit is no error", LINUART,
+          "        if (place > stop && !high) {\n"
+          "            s->ssr |= FRE;",
+          "        if (place > stop && !high) {"),
+    Fault("after a framing error an edge is needed", LINUART,
+          "                begin_reception(s, true);",
+          "                await_edge(s);"),
+    Fault("errors raise no request", LINUART,
+          "(s->ssr & (ERRORS | RDRF))",
+          "(s->ssr & RDRF)"),
+    Fault("the two requests are swapped", LINUART,
+          "f2mc8_request(m, u, LINUART_TRANSMISSION,",
+          "f2mc8_request(m, u, LINUART_RECEPTION,"),
+    Fault("BDS is ignored", LINUART,
+          "    if (!(s->ssr & BDS))\n"
+          "        return value;",
+          "    if (value <= 0xFF)\n"
+          "        return value;"),
+    Fault("bytes that follow each other have a gap", LINUART,
+          "    plan_sending(m, u, s, edge + 1);",
+          "    plan_sending(m, u, s, edge + 1 + (s->left == 1));"),
+    Fault("a byte that is cut off goes on", LINUART,
+          "    if (!(value & TXE))\n"
+          "        s->sending = 0;",
+          ""),
+    Fault("a byte in TDR is lost with TXE at 0", LINUART,
+          "    if (!(value & TXE))\n"
+          "        s->sending = 0;",
+          "    if (!(value & TXE)) {\n"
+          "        s->sending = 0;\n"
+          "        s->ssr |= TDRE;\n"
+          "    }"),
+    Fault("a software reset leaves the flags", LINUART,
+          "s->ssr & ~(ERRORS | RDRF)) | TDRE",
+          "s->ssr & ~RDRF) | TDRE"),
+    Fault("a restart leaves the receive counter", LINUART,
+          "        load(&s->receive, s->reload, edge_now(m));\n"
+          "        begin_bit(s);\n"
+          "    }\n"
+          "    if ((value",
+          "    }\n"
+          "    if ((value"),
+    Fault("SOT keeps the pin without SOE", LINUART,
+          "f2mc8_claim(m, u, LINUART_SOT, s->soe);",
+          "f2mc8_claim(m, u, LINUART_SOT, true);"),
+    Fault("RBI is 1 while a byte comes in", LINUART,
+          "(!receives && f2mc8_peek_pin",
+          "(f2mc8_peek_pin"),
+    Fault("TBI is always 1", LINUART,
+          "(s->sending ? 0 : TBI)",
+          "TBI"),
+    Fault("a new clock leaves the bit under way as it was", LINUART,
+          "        if (s->booked[slot] != NOTHING)\n"
+          "            f2mc8_book",
+          "        if (s->booked[slot] == 0)\n"
+          "            f2mc8_book"),
+    Fault("a byte takes the new format in the middle", LINUART,
+          "    const uint32_t length = length_of(s->format);\n"
+          "    const uint32_t stop",
+          "    s->format = s->scr & FORMAT;\n"
+          "    const uint32_t length = length_of(s->format);\n"
+          "    const uint32_t stop"),
+    Fault("mode 2 is taken for mode 0", LINUART,
+          "#define SMR_UNBUILT 0xF2u",
+          "#define SMR_UNBUILT 0x72u"),
+    Fault("a program can send a LIN break", LINUART,
+          "#define ECCR_ZERO 0xC4u",
+          "#define ECCR_ZERO 0x84u"),
+    Fault("a disturbed byte isn't marked", LINUART,
+          "    if ((value & (REST | UPCL)) && is_busy(s))",
+          "    if ((value & (REST | UPCL)) && is_busy(s) && m == NULL)"),
+]
+
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
+FAULTS += [(fault, AROUND) for fault in IN_THE_LIN_UART]
 
 
 class Broken(Exception):
