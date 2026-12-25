@@ -133,7 +133,12 @@ struct block {
     void (*write)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value);
     /* What it booked in this slot is due. due_ps can be before the present time. */
     void (*event)(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps);
-    /* The next two aren't called yet: no pin has a board's side, and no clock changes. */
+    /*
+     * The next two aren't called yet: no pin has a board's side, and no clock changes.
+     * Whoever calls them for an event of another block has to mark this use as reached
+     * by an event too, as f2mc8_deliver marks the use whose event it is: assumption 16,
+     * and the value that a bit instruction writes, depend on it.
+     */
     void (*pin)(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, uint64_t time_ps);
     void (*clock)(f2mc8 *m, const struct use *u);
 };
