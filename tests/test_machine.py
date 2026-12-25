@@ -168,7 +168,7 @@ class StopTest(unittest.TestCase):
 
     def test_unbuilt_read_can_be_made_to_stop(self):
         m = machine(load(0x0FEF))
-        m._library.f2mc8_set_policy(m._handle, lib.STOP_UNBUILT_READ, lib.POLICY_STOP)
+        m.stop_on("unbuilt-read")
         self.check(m, "unbuilt-read", "read of WICR (0fef), which isn't modelled; it still has",
                    pc=CODE, addr=0xFEF, register="WICR", access="read")
 
@@ -233,6 +233,24 @@ class NoteTest(unittest.TestCase):
         m.run(max_instructions=1)
         with self.assertRaises(UnwrittenError):
             m.ram[0x123]
+
+    def test_stop_on_ends_a_note(self):
+        m = machine(DIVU, DIVU, load(0x0FEF), load(0x0FEF), load(0x0FEF))
+        m.note("divide-by-zero")
+        m.run(max_instructions=1)
+        m.stop_on("divide-by-zero")
+        self.assertEqual(m.run(max_instructions=1).reason, "divide-by-zero")
+        m.reg.pc += 1
+        m.run(max_instructions=1)
+        m.stop_on("unbuilt-read")
+        self.assertEqual(m.run(max_instructions=1).reason, "unbuilt-read")
+        self.assertEqual(m.notes, {"divide-by-zero": 1, "unbuilt-read": 1})
+        m.note("unbuilt-read")
+        m.run(max_instructions=1)
+        self.assertEqual(m.notes["unbuilt-read"], 2)
+        for reason in ("cycle-limit", "pc", "not-started", "unbuild"):
+            with self.subTest(reason), self.assertRaises(ValueError):
+                m.stop_on(reason)
 
     def test_what_cant_be_passed_over(self):
         m = Machine()

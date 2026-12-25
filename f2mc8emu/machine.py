@@ -555,6 +555,13 @@ class Machine:
         except lib.LibraryError:
             raise ValueError(f"{reason} can't be passed over") from None
 
+    def stop_on(self, reason) -> None:
+        """Stop at this kind of trouble from now on. All but "unbuilt-read" do so already."""
+        number = self._reason(reason)
+        if number < lib.STOP_UNDEFINED_OPCODE:
+            raise ValueError(f"{reason} isn't trouble, so it can't be set")
+        self._library.f2mc8_set_policy(self._handle, number, lib.POLICY_STOP)
+
     @property
     def notes(self) -> dict[str, int]:
         """How often each kind of trouble was counted and passed over."""
