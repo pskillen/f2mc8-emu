@@ -52,7 +52,7 @@ A point without a rule fails, and so does a long run in which a rule was never u
 
 | Rule | Assumption |
 |---|---|
-| H after INCW A and DECW A. The second model sets it by the lowest four bits; the documents name no H there | 1 |
+| H after INCW A and DECW A. The second model reads the documents the other way, and sets H from the lowest four bits | 2 |
 | DAA outside its table | 5 |
 | An interrupt entry or a RETI with the stack over 0078 | 9 |
 

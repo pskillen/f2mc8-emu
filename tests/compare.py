@@ -48,7 +48,7 @@ _memcmp.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t)
 
 
 def keep_h(model, step, before):
-    """Entry 1: H stays."""
+    """Entry 1, and entry 2 for INCW A and DECW A: H stays."""
     model.h = before["h"]
     return step
 
@@ -114,7 +114,7 @@ RULES = {
     "P004 h": Rule(1, "H after AND, OR, XOR, ROLC, RORC", keep_h, marked=False),
     "P005 h": Rule(1, "H after INCW and DECW of SP, IX, EP", keep_h, marked=False),
     "P031 h": Rule(1, "H after DAA with H = 1", keep_h, marked=False),
-    "incw a": Rule(1, "H after INCW A and DECW A", keep_h, marked=False),
+    "incw a": Rule(2, "H after INCW A and DECW A", keep_h, marked=False),
     "P007 accept": Rule(3, "a request right after I or IL changed", as_the_model),
     "P003 a": Rule(5, "DAA outside its table", adjust_outside_the_table),
     "P002 a": Rule(6, "A and T after a division by zero", as_the_model),
