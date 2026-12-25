@@ -643,9 +643,11 @@ void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins);
  * A block names a pin by its role in struct use. One that it has claimed is released until
  * it drives it, to F2MC8_LOW, _HIGH or _RELEASED. A second claim of the same pin ends the
  * run after the step: no block has to look out for that. Until one of the two gives it up,
- * the pin has the level of whoever drove it last.
+ * the pin has the level of whoever drove it last. f2mc8_claim_at claims it with a level, so that
+ * it isn't released in between.
  */
 void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on);
+void f2mc8_claim_at(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
 /* Whether pin is called for each change. A reset ends that, and all claims. */
 void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);

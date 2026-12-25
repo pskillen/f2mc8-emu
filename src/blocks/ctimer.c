@@ -101,13 +101,18 @@ static bool output_of(const struct timer *t)
     return t->output && t->ran == (t->select & F);
 }
 
+static uint32_t level_of(const struct timer *t)
+{
+    return output_of(t) ? F2MC8_HIGH : F2MC8_LOW;
+}
+
 /* What the timer's output and its flag mean for the rest of the chip. */
 static void show(f2mc8 *m, const struct use *u, const struct state *s, uint32_t n)
 {
     const struct timer *t = &s->timers[n];
 
     if (t->control & OE)
-        f2mc8_drive_pin(m, u, n, output_of(t) ? F2MC8_HIGH : F2MC8_LOW);
+        f2mc8_drive_pin(m, u, n, level_of(t));
     f2mc8_request(m, u, n, t->flag && (t->control & IE) && (t->select & IFE));
 }
 
@@ -388,8 +393,10 @@ static void write_control(f2mc8 *m, const struct use *u, struct state *s, uint32
             go_on(m, u, s, leader);
     }
 
-    if (claimed != ((value & OE) != 0))
-        f2mc8_claim(m, u, n, value & OE);
+    if (!(value & OE))
+        f2mc8_claim(m, u, n, false);
+    else if (!claimed)
+        f2mc8_claim_at(m, u, n, level_of(t));
 }
 
 static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value)

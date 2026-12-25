@@ -148,8 +148,7 @@ class Model:
             level = self.out(timer) if timer.control & OE else None
             if level != self.shown[n]:
                 self.shown[n] = level
-                if level is not None:
-                    self.moves[n].append((self.time, level))
+                self.moves[n].append((self.time, level))
 
     # ---- Registers ----
 
@@ -739,6 +738,14 @@ loop:   MOVW A,0x0F94
         self.assertEqual(bench.read("TMCR0") & 0x1F, 0x0F)
 
 
+class Listener:
+    def __init__(self):
+        self.told = []
+
+    def on_pin(self, machine, change):
+        self.told.append(change.level)
+
+
 class PinTest(TimerCase):
     def test_the_port_gives_it_up_and_gets_it_back(self):
         """P. 142 and 166: OE decides, whatever the direction register says."""
@@ -761,6 +768,22 @@ class PinTest(TimerCase):
                 bench.write(f"DDR{port}", 0xFF)
                 bench.write(names["CR1"][n], 0)
                 self.assertEqual(pin.output, 1)
+
+    def test_a_pin_isnt_released_on_the_way(self):
+        """The port, the timer, and the port again: only changes of the level are told."""
+        for port in (0, 1):
+            for level in (0, 1):
+                bench, device = Bench(), Listener()
+                bench.machine.attach(device, "P05")
+                bench.write("PDR0", port << 5)
+                bench.write("DDR0", 0x20)
+                bench.write("T00DR", 9)
+                bench.write("T00CR1", STA | level << 1)
+                bench.write("T00CR1", STA | level << 1 | OE)
+                bench.write("T00CR1", STA | level << 1)
+                levels = [port] if port == level else [port, level, port]
+                self.assertEqual([c.level for c in bench.machine.log], levels)
+                self.assertEqual(device.told, levels)
 
     def test_start_match_stop_and_reset(self):
         for initial in (0, SO):
@@ -1164,8 +1187,7 @@ class RandomTest(TimerCase):
                 self.assertEqual(bench.requests, model.requests(), where)
                 self.assertEqual([bench.pin(pin).output for pin in pins], model.shown, where)
             for n, pin in enumerate(pins):
-                # The bench lets go of a pin for a moment when a timer takes it from the port.
-                got = edges(bench, pin)
+                got = [(c.time_ps, c.level) for c in bench.machine.log if c.pin == pin]
                 self.assertEqual(got, model.moves[n], (seed, pin))
                 matched[n] += len(got)
         self.assertGreater(min(matched), 500)

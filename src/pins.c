@@ -336,7 +336,7 @@ void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins)
     }
 }
 
-void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
+static void claim(f2mc8 *m, const struct use *u, uint32_t role, bool on, uint32_t level)
 {
     struct pins *p = &m->pins;
     const uint32_t pin = u->pins[role];
@@ -347,8 +347,8 @@ void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
         return;
     assert(role < u->block->roles && !p->telling && m->event_ps == NEVER);
     p->claimants[pin] = (uint16_t)(on ? others | bit : others);
-    p->lows[pin] &= (uint16_t)others;
-    p->highs[pin] &= (uint16_t)others;
+    p->lows[pin] = (uint16_t)((p->lows[pin] & others) | (level == F2MC8_LOW ? bit : 0));
+    p->highs[pin] = (uint16_t)((p->highs[pin] & others) | (level == F2MC8_HIGH ? bit : 0));
     put(p->claimed, pin, p->claimants[pin] != 0);
     if (p->claimants[pin] & (p->claimants[pin] - 1u)) {
         p->doubled |= MARK(pin);
@@ -360,6 +360,16 @@ void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
     }
     review(p);
     settle_port(m, pin / 8);
+}
+
+void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
+{
+    claim(m, u, role, on, F2MC8_RELEASED);
+}
+
+void f2mc8_claim_at(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level)
+{
+    claim(m, u, role, true, level);
 }
 
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level)
