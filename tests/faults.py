@@ -172,6 +172,9 @@ IN_THE_PROCESSOR = [
     Fault("an entry takes 8 cycles", CPU, "F2MC8_STEP_INTERRUPT, 9", "F2MC8_STEP_INTERRUPT, 8"),
     Fault("a request right after SETI isn't marked", CPU,
           "        assume(w, ASSUME_ACCEPT_AFTER_CHANGE);", "        (void)w;"),
+    Fault("a PUSHW with only its second byte in the code just ahead isn't marked", CPU,
+          "(uint16_t)(m->sp - 1 - next) < 2 || (uint16_t)(m->sp - 2 - next) < 2",
+          "(uint16_t)(m->sp - 1 - next) < 2"),
     # Marks: a false one for each assumption whose marks are compared
     Fault("a request that I or IL let through before is marked", CPU,
           "(CCR_I | CCR_IL)) &&\n        request_taken(m, m->ccr_before) != request)",
