@@ -26,7 +26,14 @@ enum { ONLY_COUNT, RAISE_0, RAISE_1, TOGGLE, RESET, SAMPLE, ACTIONS };
 #define CLAIMS   0x80u
 #define LEVEL    0x03u
 
-/* TEST_IN. The block clears LISTENS and ONCE when that one change has come. */
+/*
+ * TEST_IN. The block clears LISTENS and ONCE when that one change has come.
+ *
+ * What an event or a pin does to a register must leave everything allowed there that was:
+ * admit has said yes to a write that comes after them, and a bit instruction makes its value
+ * from what they have left. So an answer doesn't show in slot 3's BOOKED: with that bit set,
+ * a value can be refused that was allowed without it. Clearing it can't do that.
+ */
 #define LISTENS  0x01u
 #define RAISES   0x02u             /* line 0, at each change */
 #define ANSWERS  0x04u             /* and books slot 3 as if that had been written */
@@ -261,7 +268,6 @@ static void pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, ui
         f2mc8_request(m, u, 0, true);
     }
     if (s->in & ANSWERS) {
-        s->setting[SLOTS - 1] |= BOOKED;
         s->reload[SLOTS - 1][0] = s->delay[0];
         s->reload[SLOTS - 1][1] = s->delay[1];
         if (word(s->delay) == 0)       /* the next edge is the first that is still to come */

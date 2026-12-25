@@ -202,53 +202,103 @@ static void try_pairs(const char *chip, f2mc8 *m)
     CHECK(strcmp(chip, "test") != 0 || requested > 1, "requests", requested);
 }
 
+/* Everything that was allowed before is so after, also what a bit instruction then makes. */
+static void still_allows(const char *chip, f2mc8 *before, f2mc8 *after)
+{
+    uint32_t slot, i;
+
+    for (slot = 0; slot < REGISTERS; slot++) {
+        const uint16_t addr = (uint16_t)SLOT_ADDRESS(slot);
+        const char *name = f2mc8_register_name(before, addr);
+
+        if (!is_built(before, slot))
+            continue;
+        for (i = 0; i < 0x100 + 16; i++) {
+            const uint8_t bit = (uint8_t)(1u << (i & 7));
+            uint8_t old = (uint8_t)i, new = (uint8_t)i;
+            struct work one, two;
+
+            if (i >= 0x100) {
+                old = f2mc8_peek_special(before, addr, true);
+                new = f2mc8_peek_special(after, addr, true);
+                old = i & 8 ? old | bit : (uint8_t)(old & ~bit);
+                new = i & 8 ? new | bit : (uint8_t)(new & ~bit);
+            }
+            memset(&one, 0, sizeof one);
+            memset(&two, 0, sizeof two);
+            CHECK(!f2mc8_admit_write(before, &one, addr, old) ||
+                  f2mc8_admit_write(after, &two, addr, new), name, old);
+        }
+    }
+}
+
+/* A block that hears of a pin moves none, however it would do that: src/machine.h. */
+static void try_hook(const char *chip, const f2mc8 *before, uint32_t n, uint32_t pin)
+{
+    static f2mc8 after;
+    const struct use *use = &before->chip->uses[n];
+    uint32_t role = 0, level;
+
+    while (use->pins[role] != pin)
+        role++;
+    for (level = F2MC8_LOW; level <= F2MC8_FLOATING; level++) {
+        const struct pins *is = &after.pins, *was = &before->pins;
+
+        if (level == F2MC8_RELEASED)
+            continue;
+        copy(&after, before);
+        after.event_ps = after.time_ps;
+        use->block->pin(&after, use, role, level, after.time_ps);
+        CHECK(memcmp(is, was, offsetof(struct pins, board_low)) == 0, use->block->name, level);
+        CHECK(memcmp(is->claimants, was->claimants, sizeof is->claimants) == 0,
+              use->block->name, level);
+    }
+}
+
 /*
- * Events come between admit's yes and the write. They must leave everything allowed that
- * was, also what a bit instruction then makes of the register's new content.
+ * Events, and changes of a pin that a block listens to, come between admit's yes and the
+ * write. They must leave everything allowed that was.
  */
 static void try_events(const char *chip, f2mc8 *m)
 {
     static f2mc8 before, after;
-    uint32_t random = 43, happened = 0, n;
+    uint32_t random = 43, happened = 0, moved = 0, n, pin, level, use;
 
     for (n = 0; n < 200; n++) {
         struct work w;
-        uint32_t slot, i;
 
         copy(&before, m);
         stir(&before, &random);
-        if (before.next_due == NEVER)
-            continue;
-        copy(&after, &before);
         memset(&w, 0, sizeof w);
-        while (after.time_ps < before.next_due)
-            f2mc8_doze(&after, &w, NEVER, UINT64_MAX);
-        happened++;
-        for (slot = 0; slot < REGISTERS; slot++) {
-            const uint16_t addr = (uint16_t)SLOT_ADDRESS(slot);
-            const char *name = f2mc8_register_name(m, addr);
+        if (before.next_due != NEVER) {
+            copy(&after, &before);
+            while (after.time_ps < before.next_due)
+                f2mc8_doze(&after, &w, NEVER, UINT64_MAX);
+            happened++;
+            still_allows(chip, &before, &after);
+        }
+        for (pin = 0; pin < PINS; pin++) {
+            const uint32_t is = before.pins.level[pin];
 
-            if (!is_built(m, slot))
+            if (before.pins.listeners[pin] == 0)
                 continue;
-            for (i = 0; i < 0x100 + 16; i++) {
-                const uint8_t bit = (uint8_t)(1u << (i & 7));
-                uint8_t old = (uint8_t)i, new = (uint8_t)i;
-                struct work one, two;
-
-                if (i >= 0x100) {
-                    old = f2mc8_peek_special(&before, addr, true);
-                    new = f2mc8_peek_special(&after, addr, true);
-                    old = i & 8 ? old | bit : (uint8_t)(old & ~bit);
-                    new = i & 8 ? new | bit : (uint8_t)(new & ~bit);
-                }
-                memset(&one, 0, sizeof one);
-                memset(&two, 0, sizeof two);
-                CHECK(!f2mc8_admit_write(&before, &one, addr, old) ||
-                      f2mc8_admit_write(&after, &two, addr, new), name, old);
+            for (use = 0; use < m->chip->use_count; use++)
+                if (before.pins.listeners[pin] >> use & 1)
+                    try_hook(chip, &before, use, pin);
+            for (level = F2MC8_LOW; level <= F2MC8_RELEASED; level++) {
+                copy(&after, &before);
+                /* Inside a cycle, before whatever is due at its end. */
+                f2mc8_pin_drive(&after, pin, level, after.time_ps + 1);
+                f2mc8_doze(&after, &w, after.time_ps + 1, UINT64_MAX);
+                if (after.pins.level[pin] == is)
+                    continue;
+                moved++;
+                still_allows(chip, &before, &after);
             }
         }
     }
     CHECK(strcmp(chip, "test") != 0 || happened > 100, "events", happened);
+    CHECK(strcmp(chip, "test") != 0 || moved > 50, "pins", moved);
 }
 
 /* Every service that changes something, asked for in a rehearsal: nothing happens. */
