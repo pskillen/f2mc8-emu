@@ -2,13 +2,17 @@
 
 import contextlib
 import io
+import os
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 from examples import call_routine
 
-from f2mc8emu import Machine
+from f2mc8emu import Machine, library_path
 from f2mc8emu.asm import AssemblyError, assemble
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,6 +25,17 @@ class DocsTest(unittest.TestCase):
             call_routine.main()
         self.assertIn("sent a5 in", output.getvalue())
         self.assertIn(output.getvalue(), (ROOT / "README.md").read_text())
+
+    def test_a_script_outside_the_checkout(self):
+        self.assertIn("PYTHONPATH=/path/to/f2mc8-emu python3 my_test.py",
+                      (ROOT / "README.md").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "my_test.py"
+            script.write_text("import f2mc8emu; print(f2mc8emu.Machine().chip)")
+            paths = {"PYTHONPATH": str(ROOT), "F2MC8_LIBRARY": str(library_path())}
+            done = subprocess.run([sys.executable, script.name], cwd=folder, text=True,
+                                  env=os.environ | paths, stdout=subprocess.PIPE, check=True)
+        self.assertEqual(done.stdout, "mb95f636k\n")
 
     def test_the_page_about_the_assembler(self):
         text = (ROOT / "docs/assembler.md").read_text(encoding="utf-8")

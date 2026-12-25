@@ -99,6 +99,13 @@ Each logged write and pin change stays in `m.log` until you clear it. So that a 
 can't fill the computer's memory, a run ends with the reason `log-limit` once there are
 about 1,000,000 entries. Call `m.log.clear()` or raise `m.log_limit`, and it goes on.
 
+To use the package from a script anywhere else, put the checkout on Python's path. There is
+nothing to install:
+
+```sh
+PYTHONPATH=/path/to/f2mc8-emu python3 my_test.py
+```
+
 The Python package finds the library in the checkout's `build/` directory, or
 at the path in the `F2MC8_LIBRARY` environment variable. For now it is meant to
 be used from a checkout: an installed package would not include the library.
