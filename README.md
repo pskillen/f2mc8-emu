@@ -8,11 +8,16 @@ It was written to test firmware for an MB95F636K-based handset.
 
 ## Status
 
-**The processor runs; the chip around it doesn't exist yet.** Every F2MC-8FX
+**Single routines can be tested; whole firmware can't yet.** Every F2MC-8FX
 instruction works, with its cycle count, flags and memory accesses, and so do
-interrupt entry and reset. They run on a bare processor with 64 KB of plain
-memory. There is no memory map, no peripheral and no way to load a firmware
-image, so it can't test firmware yet.
+interrupt entry and reset. The chip has its memory map, all its registers by name,
+and port outputs. You can load an image, call a routine in it, and see its result,
+its cycles, the pins it moved and the registers it wrote.
+
+There are no timers, serial ports, interrupts from peripherals or pin inputs. A
+program that sets one up is stopped with a message that names the register. One that
+only reads such a register gets its reset value and runs on, and `Machine.notes`
+counts it. [What is modelled](docs/blocks.md) has the list.
 
 The core is C99 with no dependencies. The Python package that drives it uses only
 the standard library.
@@ -28,9 +33,9 @@ the standard library.
 
 ## What a passing test will and won't prove
 
-Once the chip is modelled, a passing test will show that your firmware
-behaves as expected on this model of the chip. That is good for catching
-mistakes in logic, sequence and use of the peripherals.
+A passing test shows that your code behaves as expected on this model of the
+chip. That is good for catching mistakes in logic and sequence, and in the use of
+the peripherals once they are modelled.
 
 It won't prove that the firmware works on a real chip. The model is written from
 published documents, which have gaps and errors, and no real chip has been
@@ -54,18 +59,37 @@ make clean      # remove what the build made
 `make sanitize` needs GCC and its AddressSanitizer and
 UndefinedBehaviorSanitizer libraries.
 
-To try the library from the top of the checkout:
+## Quick start
 
-```sh
-python3 - <<'EOF'
-from f2mc8emu.testing import Cpu
+[`examples/call_routine.py`](examples/call_routine.py) loads a small routine that
+sends a byte over two pins, calls it, and reads the byte back from the pin changes:
 
-cpu = Cpu()
-cpu.pc, cpu.a, cpu.t = 0x9000, 0x0C, 0x0B
-cpu.mem[0x9000] = 0x01  # MULU A
-print(cpu.step().cycles, hex(cpu.a))  # 8 0x84
-EOF
+```console
+$ make
+$ python3 -m examples.call_routine
+sent a5 in 62 instructions, 23 pin changes
+207 cycles by the manual's tables, 325 with extras
 ```
+
+The same with your own firmware, from the top of the checkout:
+
+```python
+from f2mc8emu import Machine
+
+m = Machine("mb95f636k", "firmware.hex")  # or "firmware.bin", base=0x8000
+m.record_pins("P05")
+result = m.call(0x9000, a=0x12, sp=0x0480)
+print(result.a, result.cycles, result.cycles_with_extras, m.log)
+```
+
+Neither cycle count is exact. The manual leaves open when some instructions take
+longer: `cycles` leaves those extras out, `cycles_with_extras` takes each at one
+cycle ([assumption 14](docs/assumptions.md)). There is no time in seconds yet.
+
+If a run ends for another reason than the one you asked for, it raises `StopError`,
+and the text says what happened, where, and at which register. `Machine.run` returns
+the reason instead. To go on past something that isn't modelled, use
+`log_register`; to have one kind of trouble counted instead of stopping, use `note`.
 
 The Python package finds the library in the checkout's `build/` directory, or
 at the path in the `F2MC8_LIBRARY` environment variable. For now it is meant to
@@ -81,6 +105,7 @@ be used from a checkout: an installed package would not include the library.
 | `f2mc8emu/` | the Python package |
 | `tools/` | the generator that turns the table into C |
 | `tests/` | the tests |
+| `examples/` | small programs that use the package |
 | `docs/` | documentation; [the index](docs/README.md) says what is planned |
 
 ## Contributing

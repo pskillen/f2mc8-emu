@@ -1,0 +1,72 @@
+# What is modelled of the chip
+
+Machines are made by name: `mb95f636k`, also known here as `xt95f636k`, and its
+siblings `mb95f632h`, `mb95f633h`, `mb95f634h`, `mb95f636h`, `mb95f632k`,
+`mb95f633k` and `mb95f634k`. **The siblings are untested**: they are the same model
+with other memory sizes, and the ones ending in `h` have a reset pin instead of PF2.
+
+**Built** registers behave as documented. At one that **stops**:
+
+- reading gives its reset value and is counted as `unbuilt-read`, as long as the
+  documents define the whole value and the program hasn't changed the register;
+- writing its reset value is allowed under the same conditions;
+- anything else ends the run with the reason `unbuilt`.
+
+`Machine.log_register` allows all writes to such a register and records them, and
+can say what reads give. The register still does nothing.
+
+Names, addresses and reset values are from 002-04627 p. 24-29. The page in the table
+is where MN702-00009 starts to describe the registers.
+
+| Block | State | Registers | Page |
+|---|---|---|---|
+| Ports, data | **partly**: stored; output pins follow it; bit instructions work; a plain read stops | PDR0, PDR1, PDR6, PDRF, PDRG | 84 |
+| Ports, direction | **built** | DDR0, DDR1, DDR6, DDRF, DDRG | 84 |
+| Ports, pull-ups and analogue inputs | stops | PUL0, PUL1, PUL6, PULG, AIDRL | 82 |
+| Bank pointers at 0078 | **built** | no name | 6 |
+| System configuration | stops; if its writes are logged, output pins follow bits 7, 6 and 0 | SYSC | 606 |
+| Clocks and standby | stops | WATR, PLLC, SYCC, STBC, SYCC2, STBC2 | 28 |
+| Reset source | stops | RSRR | 67 |
+| Interrupt levels | stops | ILR0, ILR1, ILR2, ILR3, ILR4, ILR5 | 73 |
+| Time-base timer | stops | TBTC | 96 |
+| Watchdog | stops | WDTC | 107 |
+| Watch prescaler | stops | WPCR | 120 |
+| Wild registers | stops | WREN, WROR, WRARH0, WRARL0, WRDR0, WRARH1, WRARL1, WRDR1, WRARH2, WRARL2, WRDR2 | 129 |
+| 8/16-bit composite timers | stops | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
+| External interrupts | stops | EIC00, EIC10, EIC20, EIC30, EIC01 | 184 |
+| Interrupt pin selection | stops | WICR | 193 |
+| LIN-UART | stops | SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1, BGR0 | 244 |
+| A/D converter | stops | ADC1, ADC2, ADDH, ADDL | 273 |
+| Low-voltage detection | stops | LVDR | 287 |
+| Clock supervisor | stops | CMCR, CMDR | 299 |
+| 8/16-bit PPG | stops | PC01, PC00, PC11, PC10, PC21, PC20, PPS01, PPS00, PDS01, PDS00, PPS11, PPS10, PDS11, PDS10, PPGS, REVC, PPS21, PPS20, PDS21, PDS20 | 321 |
+| 16-bit PPG | stops | PCNTH1, PCNTL1, PDCRH1, PDCRL1, PCSRH1, PCSRL1, PDUTH1, PDUTL1 | 345 |
+| 16-bit reload timer | stops | TMCSRH1, TMCSRL1, TMRH1/TMRLRH1, TMRL1/TMRLRL1 | 370 |
+| Multi-pulse generator | stops | OPCUR, OPCLR, IPCUR, IPCLR, NCCR, TCSR, OPDBRH0, OPDBRL0, OPDBRH1, OPDBRL1, OPDBRH2, OPDBRL2, OPDBRH3, OPDBRL3, OPDBRH4, OPDBRL4, OPDBRH5, OPDBRL5, OPDBRH6, OPDBRL6, OPDBRH7, OPDBRL7, OPDBRH8, OPDBRL8, OPDBRH9, OPDBRL9, OPDBRHA, OPDBRLA, OPDBRHB, OPDBRLB, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR, TMBLR | 427 |
+| UART/SIO | stops | SMC10, SMC20, SSR0, TDR0, RDR0 | 477 |
+| UART/SIO baud rate | stops | PSSR0, BRSR0 | 490 |
+| I2C | stops | IBCR00, IBCR10, IBSR0, IDDR0, IAAR0, ICCR0 | 514 |
+| Flash control | stops | FSR2, FSR, SWRE0, FSR3, FSR4 | 563 |
+| Stored settings | stops | CRTH, CRTL, CRTDA, WDTH, WDTL | 585 |
+| Comparator | stops | CMR0C | 601 |
+
+Also missing:
+
+- **time**: only cycles are counted;
+- **interrupts from peripherals**: nothing raises a request;
+- **the pins from outside**: what the chip drives is known, but not what the board
+  does to a pin;
+- **flash writes by the program**: they stop with `unbuilt`. `Machine.load` is the
+  way in.
+
+An address in the I/O areas without a register stops with `no-memory`, whether it is
+read or written: 002-04627 p. 30 forbids writing it and leaves the value read open.
+
+## Pins
+
+A port pin is driven to its data bit while its direction bit is 1, and released
+otherwise. P12, P60, P61 and PF2 are open drain (002-04627 p. 9-11): with data 1 they
+are released as well. A reset releases all pins. PF2 is the reset pin until a program
+selects otherwise in SYSC (MN702-00009 p. 607).
+
+Port register bits that have no pin keep what is written to them.
