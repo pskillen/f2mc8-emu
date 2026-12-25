@@ -40,7 +40,7 @@ METHODS = {
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
-                    "tests.test_clocks_and_pins"],
+                    "tests.test_clocks_and_pins", "tests.test_sysc"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -497,7 +497,7 @@ IN_THE_PORTS = [
     Fault("a reset leaves AIDRL", PORT, "    s->aidrl = m->chip->aidrl;\n",
           "    s->aidrl |= m->chip->aidrl;\n"),
     Fault("a reset pin resets all of SYSC", PORT,
-          "taken = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;", "taken = 0 * cause;"),
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;", "kept = 0 * cause;"),
     Fault("AIDRL switches the inputs off with a 1", PORT, "(port->analogue & (uint8_t)~s->aidrl)",
           "(port->analogue & s->aidrl)"),
     Fault("AIDRL has no effect until something else is set", PORT,
@@ -517,7 +517,7 @@ IN_THE_PORTS = [
     Fault("the rule for the reset pin holds for its data 1", PORT,
           "ports[n].reset & (uint8_t)~s->data[n])\n", "ports[n].reset & s->data[n])\n"),
     Fault("SYSC moves the pins only with the next write to the port", PORT,
-          "            drive(m, s, n);\n", ""),
+          "            drive(m, s, n);\n            pull(", "            pull("),
     Fault("PFSEL and PGSEL change places", CHIP, "sysc & 0x40 ? 0x03", "sysc & 0x80 ? 0x03"),
     Fault("the reset pin with a reset output counts as an assumption", PORT,
           "s->sysc & SYSC_RSTOE ? 0 :", "s->sysc & SYSC_RSTOE ? port->reset :"),
@@ -726,11 +726,70 @@ IN_THE_CLOCKS = [
           "    } else if (what == CLOCK_TIMEBASE_CLEARED) {"),
 ]
 
+IN_SYSC = [
+    Fault("a reset by the pin itself makes a reset output", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc", "    if (!(sysc"),
+    Fault("a power-on makes no reset output", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc",
+          "    if (cause == F2MC8_RESET_PIN || cause == F2MC8_RESET_POWER_ON || !(sysc"),
+    Fault("the reset output is on without RSTOE", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc & SYSC_RSTOE))",
+          "    if (cause == F2MC8_RESET_PIN)"),
+    Fault("a reset pulls a port pin low", PORT,
+          "    return m->chip->ports[n].reset & (uint8_t)~m->chip->own_pins(n, sysc);",
+          "    return m->chip->ports[n].reset;"),
+    Fault("without RSTEN there is no reset output on any member", PORT,
+          "!(sysc & SYSC_RSTOE))", "(sysc & 3) != 3)"),
+    Fault("a power-on's reset output goes by the old SYSC", PORT,
+          "    const uint8_t sysc = sysc_after(s, cause);\n\n    if",
+          "    const uint8_t sysc = s->sysc;\n\n    if"),
+    Fault("a software or watchdog reset sets all of SYSC", PORT,
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 :", "kept = cause != F2MC8_RESET_PIN ? 0 :"),
+    Fault("a watchdog reset sets all of SYSC", PORT,
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 :",
+          "kept = cause == F2MC8_RESET_POWER_ON || cause == F2MC8_RESET_WATCHDOG ? 0 :"),
+    Fault("the reset output lasts for the 7 cycles as well", PORT,
+          "            f2mc8_book(m, u, 0, f2mc8_now(m));",
+          "            f2mc8_book(m, u, 0, f2mc8_now(m) + 7 * m->whole);"),
+    Fault("the reset output isn't marked", PORT,
+          "            f2mc8_assume(m, ASSUME_RESET_OUTPUT);", "            (void)u;"),
+    Fault("the reset output is marked though nobody sees it", PORT,
+          "        if (low[n] & f2mc8_followed(m, n)) {", "        if (low[n]) {"),
+    Fault("the reset output of a member with h isn't marked", PORT,
+          "                f2mc8_assume(m, ASSUME_RESET_OUTPUT_H);", "                (void)u;"),
+    Fault("a board that only connects something to a pin doesn't follow it", PINS,
+          " | m->pins.watched[port] | m->pins.attended[port];", " | m->pins.watched[port];"),
+    Fault("a crystal runs without its pins", CLOCKS,
+          "    if (!m->crystal_pins)\n        oscillators &=",
+          "    if (!m && !m->crystal_pins)\n        oscillators &="),
+    Fault("the crystal stays ready without its pins", CLOCKS,
+          "    if (!m->crystal_pins)\n        s->ready &=",
+          "    if (!m && !m->crystal_pins)\n        s->ready &="),
+    Fault("a write of SYSC doesn't start the crystal", CLOCKS,
+          "    if (what & CLOCK_CRYSTAL_PINS)\n", "    if (what & CLOCK_CRYSTAL_PINS & 1)\n"),
+    Fault("the crystal's pins go by PGSEL", PORT,
+          "f2mc8_give_crystal_pins(m, !(value & SYSC_PFSEL));",
+          "f2mc8_give_crystal_pins(m, !(value & 0x80));"),
+    Fault("a reset leaves the crystal its pins", CLOCK,
+          "    m->crystal_pins = m->crystal_needed = false;", "    m->crystal_needed = false;"),
+    Fault("the main clock's pins can be taken as soon as it isn't running yet", CLOCKS,
+          "    f2mc8_need_crystal(m, is_mode(s, MODE_MAIN));",
+          "    f2mc8_need_crystal(m, s->mode == MODE_MAIN);"),
+    Fault("MOSCE alone keeps SYSC from taking the pins back", CLOCKS,
+          "    f2mc8_need_crystal(m, is_mode(s, MODE_MAIN));",
+          "    f2mc8_need_crystal(m, (s->enabled & BIT(MAIN_CLOCK)) != 0);"),
+    Fault("main clock mode without the pins isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);", "        (void)value;"),
+    Fault("MOSCE without the pins isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, value & MOSCE);", "        (void)value;"),
+]
+
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
+FAULTS += [(fault, AROUND) for fault in IN_SYSC]
 
 
 class Broken(Exception):
