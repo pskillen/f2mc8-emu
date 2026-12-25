@@ -12,7 +12,8 @@
 #   flags     H N Z V C in that order. A letter: set from the result. 0 or 1:
 #             always that. "-": not changed. For H, "h" is computed but not
 #             promised by the document (assumption 2), "-" is kept and not
-#             promised (assumption 1), "=" is kept.
+#             promised (assumption 1), "e" and "E" are kept, and an example
+#             shows it, for H = 0 with "e" and for H = 1 with "E".
 #   T         "AL": TL takes the old AL. "A": T takes the old A. "result": a
 #             result of the operation. "-": not changed.
 #   AH        "-": A is written as a byte, AH stays. "word": A is written whole.
@@ -293,8 +294,8 @@ pages = [99, 100, 102, 103, 186, 188, 231, 232, 242, 255]
 rows = [
   [0x02, "ROLC A", "-", 1, 1, "-NZ-C", "-", "-", "-", "rotate_left"],
   [0x03, "RORC A", "-", 1, 1, "-NZ-C", "-", "-", "-", "rotate_right"],
-  [0x84, "DAA",    "-", 1, 1, "=NZVC", "-", "-", "-", "adjust_add"],
-  [0x94, "DAS",    "-", 1, 1, "=NZVC", "-", "-", "-", "adjust_subtract"],
+  [0x84, "DAA",    "-", 1, 1, "eNZVC", "-", "-", "-", "adjust_add"],
+  [0x94, "DAS",    "-", 1, 1, "ENZVC", "-", "-", "-", "adjust_subtract"],
 ]
 
 [[group]]

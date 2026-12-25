@@ -13,9 +13,11 @@ LENGTHS = {
     "d8": 2, "dir": 2, "ix": 2, "rel": 2, "dir:b": 2, "ep,d8": 2, "reg,d8": 2,
     "d16": 3, "ext": 3, "target": 3, "dir,d8": 3, "ix,d8": 3, "dir:b,rel": 3,
 }
-FLAGS = (("H", "Hh=-"), ("N", "N-"), ("Z", "Z-"), ("V", "V0-"), ("C", "C01-"))
+FLAGS = (("H", "HheE-"), ("N", "N-"), ("Z", "Z-"), ("V", "V0-"), ("C", "C01-"))
 BITS = {"N": 8, "Z": 4, "V": 2, "C": 1}
-H_RULES = {"H": "H_PROMISED", "h": "H_COMPUTED", "=": "H_UNTOUCHED", "-": "H_KEPT"}
+H_RULES = {
+    "H": "H_PROMISED", "h": "H_COMPUTED", "-": "H_KEPT", "e": "H_KEPT_IF_0", "E": "H_KEPT_IF_1",
+}
 T_RULES = {"-": "T_KEPT", "AL": "T_FROM_AL", "A": "T_FROM_A", "result": "T_RESULT"}
 AH_RULES = {"-": "AH_KEPT", "word": "AH_WORD", "AL": "AH_FROM_AL"}
 DATA = (

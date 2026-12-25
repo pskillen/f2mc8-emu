@@ -75,17 +75,24 @@ static int sign_extend(uint8_t byte)
     return byte < 0x80 ? byte : byte - 0x100;
 }
 
-/* p. 14 */
-static uint16_t direct(const f2mc8 *m, uint8_t operand)
+/*
+ * p. 14. Whether a new RP or DP already counts for the instruction right after
+ * the one that wrote it isn't said.
+ */
+static uint16_t direct(const f2mc8 *m, struct work *w, uint8_t operand)
 {
     if (operand < 0x80)
         return operand;
+    if ((m->psh ^ m->psh_before) & PSH_DP)
+        assume(w, ASSUME_BANK_AFTER_CHANGE);
     return (uint16_t)(operand + 0x80 * (m->psh & PSH_DP));
 }
 
 /* p. 13 */
-static uint16_t general_register(const f2mc8 *m, uint8_t opcode)
+static uint16_t general_register(const f2mc8 *m, struct work *w, uint8_t opcode)
 {
+    if ((m->psh ^ m->psh_before) >> PSH_RP_SHIFT)
+        assume(w, ASSUME_BANK_AFTER_CHANGE);
     return (uint16_t)(0x0100 + 8 * (m->psh >> PSH_RP_SHIFT) + (opcode & 7));
 }
 
@@ -258,7 +265,7 @@ static struct result adjust_after_subtract(uint8_t value, bool carry, bool half)
 /* ---- H ---- */
 
 /* p. 27 promises H only after an addition or a subtraction. */
-static void settle_h(f2mc8 *m, uint8_t rule, bool half)
+static void settle_h(f2mc8 *m, enum h_rule rule, bool half)
 {
     switch (rule) {
     case H_PROMISED:
@@ -266,11 +273,14 @@ static void settle_h(f2mc8 *m, uint8_t rule, bool half)
         m->ccr = (uint8_t)((m->ccr & ~CCR_H) | (half ? CCR_H : 0));
         m->h_doubt = rule == H_PROMISED ? 0 : ASSUME_H_COMPUTED;
         break;
+    case H_KEPT_IF_0:                  /* the examples on p. 100-101 and 103 show these */
+    case H_KEPT_IF_1:
+        if ((m->ccr & CCR_H) == (rule == H_KEPT_IF_1 ? CCR_H : 0))
+            break;
+        /* fall through */
     case H_KEPT:
         if (m->h_doubt == 0)
             m->h_doubt = ASSUME_H_KEPT;
-        break;
-    default:
         break;
     }
 }
@@ -382,11 +392,11 @@ static bool instruction(f2mc8 *m, struct work *w)
         break;
     case FORM_DIR:
     case FORM_DIR_B:
-        where = direct(m, code[1]);
+        where = direct(m, w, code[1]);
         break;
     case FORM_DIR_D8:
     case FORM_DIR_B_REL:
-        where = direct(m, code[1]);
+        where = direct(m, w, code[1]);
         constant = code[2];
         break;
     case FORM_IX:
@@ -404,10 +414,10 @@ static bool instruction(f2mc8 *m, struct work *w)
         constant = code[1];
         break;
     case FORM_REG:
-        where = general_register(m, code[0]);
+        where = general_register(m, w, code[0]);
         break;
     case FORM_REG_D8:
-        where = general_register(m, code[0]);
+        where = general_register(m, w, code[0]);
         constant = code[1];
         break;
     case FORM_EXT:
@@ -782,7 +792,7 @@ static bool instruction(f2mc8 *m, struct work *w)
 
     /* What the row says about flags, T and A. */
     m->ccr = (uint8_t)((m->ccr & ~row->changed) | (r.flags & row->computed) | row->ones);
-    settle_h(m, row->h, r.half);
+    settle_h(m, (enum h_rule)row->h, r.half);
     if (row->t == T_FROM_AL)
         m->t = (uint16_t)((m->t & 0xFF00) | (old_a & 0x00FF));
     else if (row->t == T_FROM_A)
@@ -863,6 +873,7 @@ static bool enter_interrupt(f2mc8 *m, struct work *w, uint32_t request)
     m->pc = pc;
     m->ccr = (uint8_t)((m->ccr & ~CCR_IL) | m->levels[request] << CCR_IL_SHIFT);
     m->ccr_before = m->ccr;
+    m->psh_before = m->psh;
     m->entered = 1;
     m->interrupts++;
     w->info.request = request;
@@ -873,10 +884,13 @@ static bool enter_interrupt(f2mc8 *m, struct work *w, uint32_t request)
 static bool next_instruction(f2mc8 *m, struct work *w)
 {
     const uint8_t ccr = m->ccr;
+    const uint8_t psh = m->psh;
 
     if (!instruction(m, w))
         return false;
     m->ccr_before = ccr;
+    /* RETI brings back the interrupted program's PS, p. 37: that must count. */
+    m->psh_before = rows[w->info.opcode].op == OP_RETURN_INTERRUPT ? m->psh : psh;
     m->entered = 0;
     return true;
 }
@@ -1003,7 +1017,7 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
     m->mode = read_byte(m, &w, MODE_ADDRESS, false);
     m->pc = read_word(m, &w, 0xFFFE, 0xFFFF);
     m->a = m->t = m->ix = m->ep = m->sp = 0;
-    m->psh = 0;
+    m->psh = m->psh_before = 0;
     m->ccr = m->ccr_before = CCR_RESET;
     m->h_doubt = 0;
     m->entered = 0;

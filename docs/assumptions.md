@@ -22,8 +22,9 @@ are never reused.
 - **Why:** nothing describes a change, and a program that adjusts a sum after
   storing something in between can only work this way.
 - **Marked when:** such an H is used: by DAA or DAS, or when PS is read or
-  stacked whole. DAA and DAS themselves count as leaving H alone without doubt,
-  because their worked examples show it (p. 100 and 103).
+  stacked whole. Two cases are free of doubt, because worked examples show them:
+  DAA with H = 0 (p. 100 and 101) and DAS with H = 1 (p. 103). No example starts
+  DAA with H = 1 or DAS with H = 0, so H is marked after those.
 - **Chip test:** set H through MOVW PS,A, run one instruction of each kind, read
   PS back. Repeat with H clear.
 
@@ -124,6 +125,20 @@ are never reused.
 - **Chip test:** with a request waiting, run SETI followed by several INCW A, and
   look at A in the interrupt routine. The same for CLRI after SETI.
 
+### 15. A new RP or DP in the very next instruction
+
+- **Open:** whether an instruction already uses an RP or DP that the one before it
+  wrote, through MOVW PS,A (p. 162) or address 0078 (p. 26 and 28). MN702-00009
+  p. 5 and 6 don't say either.
+- **Choice:** it does.
+- **Why:** no delay is mentioned anywhere.
+- **Marked when:** an instruction uses R0 to R7 right after RP changed, or a direct
+  address from 80 up right after DP changed. RETI doesn't count: the interrupted
+  program has to go on with its own PS (p. 37). An interrupt entry in between ends
+  the doubt.
+- **Chip test:** give R0 different values in two banks, change RP and load R0 in
+  the next instruction. The same for DP, and with a NOP in between.
+
 ### 4. A store into the next instruction
 
 - **Open:** whether the new bytes run. The bus list (p. 245-259) shows up to two of
@@ -196,5 +211,15 @@ numbered or marked.
 | 84 | the high byte of a CALLV vector is at the odd address | at the even one, p. 15 and 42 |
 | 91-97, 190-194 | C is set by a carry in subtractions and comparisons | by a borrow, p. 239 and 241 |
 | 114 | DIVU divides by AL | by the whole of A, p. 45 and MN702-00009 p. 618 |
+| MN702-00009 p. 7, 002-04627 p. 23 | direct bank 0 starts at 0090, so operands 80 to 8F with DP = 0 have no address | 0080 to 008F, p. 14 and 27 and MN702-00009 p. 613. The other pages leave these out because nothing can be there on this series: 002-04627 p. 20 prohibits access |
 | MN702-00009 p. 10 | C comes from bit 7 | from bit 15 for words, p. 28 |
 | MN702-00009 p. 624 | PUSHW stores, then changes SP | SP is lowered first, p. 178 and 256 |
+
+Two more points need a second look at the pages, but are settled there:
+
+- **Stack bytes over a vector.** When an interrupt entry or CALLV stacks bytes over
+  the vector it uses, it goes to the old address: both bytes of the vector are read
+  before anything is stacked (p. 255 and 259).
+- **Length of a reset.** The 7 cycles (p. 258) are those of the reset sequence. The
+  waiting time for the clocks comes before it and depends on the cause of the reset
+  (MN702-00009 p. 63 and 64). It isn't part of `cycles`.

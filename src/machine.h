@@ -42,7 +42,8 @@ enum assumption {
     ASSUME_ACCEPT_AFTER_ENTRY = 12,
     ASSUME_MODE_BYTE = 13,
     ASSUME_EXTRA_CYCLES = 14,      /* behind every cycles_with_extras, so never marked */
-    ASSUMPTIONS = 15
+    ASSUME_BANK_AFTER_CHANGE = 15,
+    ASSUMPTIONS = 16
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
@@ -65,6 +66,7 @@ struct f2mc8 {
 
     uint8_t h_doubt;               /* the assumption that H now rests on, or 0 */
     uint8_t ccr_before;            /* I and IL before the previous instruction */
+    uint8_t psh_before;            /* RP and DP before the previous instruction */
     uint8_t entered;               /* the previous step was an interrupt entry */
     bool log_was_full;             /* that ended the last run, and nothing has happened since */
     uint8_t state;                 /* enum start_state */

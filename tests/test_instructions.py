@@ -101,7 +101,7 @@ class OpcodeTest(unittest.TestCase):
                 self.assertEqual(new[flag], old[flag], flag)
             elif rule in "01":
                 self.assertEqual(new[flag], int(rule), flag)
-        if row["flags"][0] in "-=":
+        if row["flags"][0] in "-eE":
             self.assertEqual(new["h"], old["h"])
         if row["op"] not in ("a_to_ps", "return_interrupt"):
             self.assertEqual(new["il"], old["il"])

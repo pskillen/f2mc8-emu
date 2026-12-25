@@ -8,7 +8,7 @@ from f2mc8emu import _library as lib
 from f2mc8emu.testing import Cpu, CpuStopped, run_code
 
 NOP, SETI, CLRI, RETI, INCW_A, DIVU, UNDEFINED = 0x00, 0x90, 0x80, 0x30, 0xC0, 0x11, 0x44
-DAA, PUSHW_A, CMPW, MOVW_A_PS = 0x84, 0x40, 0x13, 0x70
+DAA, DAS, PUSHW_A, CMPW, MOVW_A_PS, MOVW_PS_A = 0x84, 0x94, 0x40, 0x13, 0x70, 0x71
 
 
 class Machine:
@@ -175,12 +175,11 @@ class RunTest(MachineTest):
         self.assertEqual(counts.cycles_with_extras - counts.cycles, sum(extras))
 
     def test_extras_at_the_edges_of_the_io_areas(self):
-        for addr, wanted in (
-            (0x0000, 2), (0x007F, 2), (0x0080, 1), (0x0F7F, 1), (0x0F80, 2), (0x0FFF, 2), (0x1000, 1)
-        ):
+        inside, outside = (0x0000, 0x007F, 0x0F80, 0x0FFF), (0x0080, 0x0F7F, 0x1000)
+        for addr in inside + outside:
             with self.subTest(f"{addr:04x}"):
                 m = self.machine([0x60, addr >> 8, addr & 0xFF])
-                self.assertEqual(m.step()[0].extras, wanted)
+                self.assertEqual(m.step()[0].extras, 2 if addr in inside else 1)
 
     def test_no_time_is_kept(self):
         self.assertEqual(self.machine().counts.time_ps, 2**64 - 1)
@@ -342,7 +341,12 @@ class AssumedTest(unittest.TestCase):
     def test_h(self):
         add, word_add, load, adjust = (0x24, 0x11), 0x23, (0x04, 0x11), DAA
         self.assertEqual(self.last(*add, adjust), ())
-        self.assertEqual(self.last(*add, adjust, MOVW_A_PS), ())
+        # Adjusting keeps H, which the documents show for DAA with H = 0 and DAS with H = 1.
+        for code, shown in ((DAA, 0), (DAS, 1)):
+            for h in (0, 1):
+                assumed = self.last(code, MOVW_A_PS, h=h, a=0x22, c=0)
+                self.assertEqual(assumed, () if h == shown else (1,), (code, h))
+                self.assertEqual(self.cpu.h, h)
         self.assertEqual(self.last(*add, *load, adjust), (1,))
         self.assertEqual(self.last(*add, NOP, MOVW_A_PS), (1,))
         self.assertEqual(self.last(word_add, MOVW_A_PS), (2,))
@@ -386,6 +390,38 @@ class AssumedTest(unittest.TestCase):
         self.assertEqual(self.last(0xC5, 0x7F, dp=1), (10,))
         self.assertEqual(self.last(0xD5, 0xFF, dp=0), (10,))
         self.assertEqual(self.last(0xC5, 0xFE, dp=7), ())
+
+    def test_a_new_bank_in_the_next_instruction(self):
+        read_r0, read_80, read_7f, to_psh = 0x08, (0x05, 0x80), (0x05, 0x7F), (0x45, 0x78)
+        for change in ((MOVW_PS_A,), to_psh):
+            # In A both the byte for 0078 and the high byte of PS ask for RP = 1 or DP = 1.
+            with self.subTest(change=change):
+                self.assertEqual(self.last(*change, read_r0, a=0x0808, rp=0, dp=0), (15,))
+                self.assertEqual(self.last(*change, *read_80, a=0x0808, rp=0, dp=0), ())
+                self.assertEqual(self.last(*change, read_r0, a=0x0101, rp=0, dp=0), ())
+                self.assertEqual(self.last(*change, *read_80, a=0x0101, rp=0, dp=0), (15,))
+                self.assertEqual(self.last(*change, *read_7f, a=0x0101, rp=0, dp=0), ())
+                self.assertEqual(self.last(*change, NOP, read_r0, a=0x0808, rp=0, dp=0), ())
+                self.assertEqual(self.last(*change, read_r0, a=0x0808, rp=1, dp=0), ())
+        # Going on after an interrupt is what the saved PS is for.
+        cpu = self.cpu
+        cpu.mem[0x300:0x304] = b"\x09\x30\x90\x00"
+        cpu.mem[0x9000], cpu.mem[0x9100] = read_r0, RETI
+        cpu.pc, cpu.sp, cpu.rp, cpu.dp = 0x9100, 0x300, 0, 0
+        cpu.step()
+        self.assertEqual((cpu.step().assumed, cpu.rp, cpu.dp), ((), 1, 1))
+
+    def test_a_vector_is_read_before_the_stack_is_written(self):
+        cpu = self.cpu
+        cpu.mem[0xFFFA:0xFFFC] = b"\xa0\x12"
+        cpu.sp = 0xFFFC
+        cpu.enter_interrupt(0)
+        self.assertEqual((cpu.pc, bytes(cpu.mem[0xFFFA:0xFFFC])), (0xA012, b"\x90\x00"))
+        cpu.mem[0xFFC0:0xFFC2] = b"\xa0\x12"
+        self.last(NOP)
+        cpu.mem[0x9000], cpu.pc, cpu.sp = 0xE8, 0x9000, 0xFFC2
+        cpu.step()
+        self.assertEqual((cpu.pc, bytes(cpu.mem[0xFFC0:0xFFC2])), (0xA012, b"\x90\x01"))
 
     def test_cycles_in_dispute(self):
         self.assertEqual(self.last(CMPW), (11,))

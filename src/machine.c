@@ -159,7 +159,7 @@ int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs)
     ccr = (uint8_t)((r.h ? CCR_H : 0) | (r.i ? CCR_I : 0) | (r.il << CCR_IL_SHIFT) |
                     (r.n ? CCR_N : 0) | (r.z ? CCR_Z : 0) | (r.v ? CCR_V : 0) |
                     (r.c ? CCR_C : 0));
-    /* An I or IL that the caller sets was no instruction's doing. */
+    /* An I, IL, RP or DP that the caller sets was no instruction's doing. */
     if ((ccr ^ m->ccr) & (CCR_I | CCR_IL))
         m->ccr_before = ccr;
     m->a = r.a;
@@ -168,7 +168,8 @@ int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs)
     m->ep = r.ep;
     m->sp = r.sp;
     m->pc = r.pc;
-    m->psh = (uint8_t)(r.rp << PSH_RP_SHIFT | r.dp);
+    if (m->psh != (r.rp << PSH_RP_SHIFT | r.dp))
+        m->psh = m->psh_before = (uint8_t)(r.rp << PSH_RP_SHIFT | r.dp);
     m->ccr = ccr;
     m->h_doubt = 0;
     m->log_was_full = false;
@@ -182,6 +183,7 @@ int f2mc8_forget(f2mc8 *m)
         return F2MC8_E_ARG;
     m->h_doubt = 0;
     m->ccr_before = m->ccr;
+    m->psh_before = m->psh;
     m->entered = 0;
     m->log_was_full = false;
     return F2MC8_OK;
@@ -244,7 +246,7 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
     m->log_was_full = false;
     memcpy(m->mem + addr, data, n);
     if (addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n)
-        m->psh = data[PSH_ADDRESS - addr];
+        m->psh = m->psh_before = data[PSH_ADDRESS - addr];
     return F2MC8_OK;
 }
 
