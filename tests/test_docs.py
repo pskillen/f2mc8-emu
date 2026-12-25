@@ -9,6 +9,7 @@ from pathlib import Path
 from examples import call_routine
 
 from f2mc8emu import Machine
+from f2mc8emu.asm import AssemblyError, assemble
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,6 +21,26 @@ class DocsTest(unittest.TestCase):
             call_routine.main()
         self.assertIn("sent a5 in", output.getvalue())
         self.assertIn(output.getvalue(), (ROOT / "README.md").read_text())
+
+    def test_the_page_about_the_assembler(self):
+        text = (ROOT / "docs/assembler.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^```(\w+)\n(.*?)^```", text, re.M | re.S)
+        output, names = io.StringIO(), {}
+        with contextlib.redirect_stdout(output):
+            for kind, code in blocks:
+                if kind == "python":
+                    exec(code, names)
+        self.assertEqual(output.getvalue(), "42\n" + blocks[-1][1])
+
+        whole, = (code for kind, code in blocks if kind == "asm")
+        program = assemble(whole)
+        m = Machine(image=program)
+        m.run_until(pc=program.labels["stop"])
+        self.assertEqual(m.reg.a, 0x33)
+
+        with self.assertRaises(AssemblyError) as caught:
+            assemble("\n.org 0\nMOV A,#300")
+        self.assertIn(("text", f"{caught.exception}\n"), blocks)
 
     def test_every_register_is_in_the_list_of_blocks(self):
         table = re.findall(r"^\|.*?\|.*?\|(.*?)\|", (ROOT / "docs/blocks.md").read_text(), re.M)
