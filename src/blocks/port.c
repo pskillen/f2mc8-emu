@@ -16,7 +16,6 @@
 #define SYSC_KEPT     0x03u        /* only a power-on resets these, p. 607 */
 #define SYSC_RESERVED 0x30u        /* always to be 0, p. 606 */
 #define SYSC_RSTOE    0x02u
-#define SYSC_RSTEN    0x01u
 
 struct ports {
     uint8_t data[PORTS], direction[PORTS], pull_up[PORTS];
@@ -155,17 +154,19 @@ __attribute__((noinline)) static bool admit_sysc(const f2mc8 *m, const struct po
 {
     uint32_t n;
 
-    w->detail = value & SYSC_RESERVED;
-    /* The reset pin's data bit has to be 1 before it changes hands: p. 607. */
+    if (value & SYSC_RESERVED) {
+        w->detail = value & SYSC_RESERVED;
+        w->reason = F2MC8_STOP_RESERVED_SETTING;
+        return false;
+    }
+    /* By p. 607 the reset pin's data bit is 1 before the pin changes hands. */
     for (n = 0; n < PORTS; n++) {
         const uint8_t moved = m->chip->own_pins(n, value) ^ m->chip->own_pins(n, s->sysc);
 
         if (moved & m->chip->ports[n].reset & (uint8_t)~s->data[n])
-            w->detail |= SYSC_RSTEN;
+            f2mc8_rests_on(w, ASSUME_RESET_PIN_NOT_READY);
     }
-    if (w->detail != 0)
-        w->reason = F2MC8_STOP_RESERVED_SETTING;
-    return w->detail == 0;
+    return true;
 }
 
 static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t reg,

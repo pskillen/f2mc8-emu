@@ -25,7 +25,7 @@ PULLED = "016G"  # port F has no PULF: p. 52
 # The board's side: what it drives, what it pulls.
 BOARD = ((None, None), (None, 0), (None, 1), (0, None), (1, None), (0, 1), (1, 0))
 CLASH = "pin-conflict"
-LATCH_OR_PIN, CLOSED, NO_PIN, RESET_PIN = 25, 26, 27, 28
+LATCH_OR_PIN, CLOSED, NO_PIN, RESET_PIN, NOT_READY = 25, 26, 27, 28, 29
 
 
 def has_port_function(name, sysc, chip):
@@ -74,7 +74,7 @@ class EveryPinTest(unittest.TestCase):
             syscs, (0, 1), (0, 1), BOARD
         ):
             pin.release()
-            bench.write("PDRF", 0xFF, allow=CLASH)  # before the reset pin changes: p. 607
+            bench.write("PDRF", 0xFF, allow=CLASH)
             bench.write("SYSC", sysc, allow=CLASH)
             bench.write("AIDRL", bit if aidrl else rest, allow=CLASH)
             if letter in PULLED:
@@ -166,17 +166,15 @@ class EveryValueTest(unittest.TestCase):
 
     def test_sysc(self):
         # MN702-00009 p. 606: bits 5 and 4 are to be 0. P. 607: before the reset pin becomes a
-        # port pin, or the other way round, its data bit has to be 1.
+        # port pin, or the other way round, its data bit is to be 1, or assumption 29 is marked.
         for member in ("mb95f636k", "mb95f636h"):
             for ready in (False, True):
                 bench = Bench(member)
                 if ready:
                     bench.write("PDRF", 0x04)
-                held = 0xC3
+                held, marks = 0xC3, 0
                 for value in range(0x100):
                     wrong = value & 0x30
-                    if member.endswith("k") and not ready and (value ^ held) & 0x01:
-                        wrong |= 0x01
                     if wrong:
                         with self.assertRaises(StopError) as caught:
                             bench.write("SYSC", value)
@@ -185,8 +183,21 @@ class EveryValueTest(unittest.TestCase):
                                          ("reserved-setting", "SYSC", wrong, value))
                     else:
                         bench.write("SYSC", value)
+                        marks += member.endswith("k") and not ready and (value ^ held) & 0x01
                         held = value
                     self.assertEqual(bench.read("SYSC"), held)
+                    self.assertEqual(bench.machine.assumed.get(NOT_READY, 0), marks)
+
+    def test_the_reset_pin_changes_its_function_both_ways_with_data_0(self):
+        # Assumption 29: the pin is the port's at once, and driven if the direction says so.
+        bench = Bench()
+        pin = bench.pin("PF2")
+        pin.pull(1)
+        bench.write("DDRF", 0x04)
+        self.assertEqual(pin.output, None)
+        for value, output, marks in ((0xC2, 0, 1), (0xC3, None, 2), (0xC2, 0, 3)):
+            bench.write("SYSC", value)
+            self.assertEqual((pin.output, bench.machine.assumed[NOT_READY]), (output, marks))
 
     def test_bits_without_a_pin(self):
         # Assumption 27. PULF is no register at all, and bit 2 of PUL1 is one that p. 45 of

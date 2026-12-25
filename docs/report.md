@@ -158,6 +158,7 @@ the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 | 26 The level of an input that is switched off | second | the program or a peripheral sees another level, and most likely AIDRL was forgotten |
 | 27 Port register bits without a pin | second | the program sees bits that may not be there |
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
+| 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
 
 Some of these were close:
 

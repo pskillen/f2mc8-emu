@@ -74,10 +74,9 @@ both, and what a program reads.
 
 SYSC decides about five pins (p. 606 and 607). PF0 and PF1 are port pins while its bit 6 is 1,
 as after a reset, and PG1 and PG2 while bit 7 is. PF2 is the reset pin until a program clears
-bit 0, and on the members with `h` always. Two writes to SYSC stop with `reserved-setting`:
-
-- one with a 1 in bit 5 or 4;
-- one that turns PF2 from a reset pin into a port pin, or back, while bit 2 of PDRF is 0.
+bit 0, and on the members with `h` always. The manual wants bit 2 of PDRF at 1 before that change.
+Without it the change is made too, and counts as [assumption 29](assumptions.md). A write of SYSC
+with a 1 in bit 5 or 4 stops with `reserved-setting`.
 
 Port register bits that have no pin keep what is written to them
 ([assumption 27](assumptions.md)).

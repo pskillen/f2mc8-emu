@@ -384,6 +384,17 @@ and titles below, and says which of them a test should worry about.
 - **Marked when:** a program makes that setting.
 - **Chip test:** make it, and see whether the program goes on.
 
+### 29. The reset pin changes its function while its data bit is 0
+
+- **Open:** what happens when a program changes bit 0 of SYSC while bit 2 of PDRF is 0.
+  MN702-00009 p. 607 asks for a 1 there first, and doesn't say what comes of a 0.
+- **Choice:** the new function counts at once, as with a 1.
+- **Why:** the page gives an order of work, not a value that is forbidden, and the drawing in
+  002-04627 p. 52 has nothing that would hold the change back.
+- **Marked when:** a program makes that change.
+- **Chip test:** clear bit 0 of SYSC right after a reset, and read PDRF and SYSC then. Do the
+  same with the direction bit at 1, which drives the pin low.
+
 ## Slips in the documents
 
 These differ from other pages in a way that leaves no real doubt. They aren't

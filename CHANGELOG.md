@@ -16,7 +16,7 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
   to these pins, and its answer is there for the next instruction.
   [`docs/board.md`](docs/board.md) is about both.
 - Programs can read pins, and the registers of the ports are complete: pull-ups, AIDRL, and SYSC
-  for the pins of ports F and G. Assumptions 25 to 28 are about what the manuals leave open
+  for the pins of ports F and G. Assumptions 25 to 29 are about what the manuals leave open
   there, all in the second half of the report.
 - `attach(..., recorded=pins)` hands changes to the device's `on_pins` in lists, without
   interrupting the run. `f2mc8emu.Device` is a base class whose attributes are in snapshots.
@@ -60,8 +60,7 @@ What changes for users of 0.1.0:
   stopped with `unbuilt-mode`, now shows the pins, and stops with `pin-floating` if an input
   is open; give it a level with `Machine.pin`. `reserved-setting` can also be about a pin.
 - Writing PUL0, PUL1, PUL6, PULG, AIDRL or SYSC no longer stops a run, and `log_register` takes
-  no `reads` for them. SYSC now has to be written as the manual says: PF2 can only be made a port
-  pin while bit 2 of PDRF is 1.
+  no `reads` for them. SYSC still stops for a 1 in one of its reserved bits 5 and 4.
 - `Stop` has a new last field, `pin`, which is `None` for all that 0.1.0 knew.
 - In C, a run can end with `F2MC8_STOP_PIN` if a pin is watched. After a log that was full at the
   very start of a run, the next run passes its stop address if it begins there, as any other

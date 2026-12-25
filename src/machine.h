@@ -79,11 +79,12 @@ enum assumption {
     ASSUME_TRIM_STEP = 22,
     ASSUME_SUB_CR_OFF = 23,
     ASSUME_SLEEP_ENDS = 24,
-    ASSUME_LATCH_OR_PIN = 25,      /* 25 to 28: src/blocks/port.c and src/pins.c */
+    ASSUME_LATCH_OR_PIN = 25,      /* 25 to 29: src/blocks/port.c and src/pins.c */
     ASSUME_CLOSED_INPUT = 26,
     ASSUME_BIT_WITHOUT_PIN = 27,
     ASSUME_RESET_PIN_LOW = 28,
-    ASSUMPTIONS = 29
+    ASSUME_RESET_PIN_NOT_READY = 29,
+    ASSUMPTIONS = 30
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
