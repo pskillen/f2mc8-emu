@@ -1,6 +1,7 @@
 """One emulated chip: load an image, run it, call a routine, look at the result."""
 
 import ctypes
+import dataclasses
 import weakref
 from dataclasses import dataclass
 
@@ -13,6 +14,7 @@ _ACCESS = {lib.READ: "read", lib.WRITE: "write", lib.FETCH: "fetch"}
 _RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
 _BANK_POINTERS = 0x0078
 _LOG_ROOM = 512  # entries taken in one go
+_LOG_LIMIT = "log-limit"  # the one reason to stop that the C library doesn't know
 
 
 @dataclass(frozen=True)
@@ -119,6 +121,11 @@ def _explain(stop):
     match stop.reason:
         case "cycle-limit" | "instruction-limit":
             return f"the limit was reached, {stop.cycles} cycles since the machine was made"
+        case "log-limit":
+            return (
+                f"m.log has reached its limit of {stop.detail} entries; "
+                "go on after m.log.clear() or with a higher m.log_limit"
+            )
         case "not-started" if stop.detail == 1:
             return f"the mode byte at fffd is {stop.value:02x}, and must be 00"
         case "not-started":
@@ -294,13 +301,19 @@ def _span(key):
 
 
 class Machine:
-    """One chip. It starts with the image loaded, if there is one, and a power-on reset."""
+    """One chip. It starts with the image loaded, if there is one, and a power-on reset.
 
-    def __init__(self, chip="mb95f636k", image=None, *, base=None, seed=1):
+    `log` is a plain list of what log_register and record_pins asked for, in order. It may be
+    cleared at any time. After a run that was interrupted from the keyboard, its last entries
+    come with the next run or reset.
+    """
+
+    def __init__(self, chip="mb95f636k", image=None, *, base=None, seed=1, log_limit=1_000_000):
         if type(seed) is not int or not 0 <= seed < 1 << 64:
             raise ValueError(f"seed must be 0 to 2**64 - 1, not {seed!r}")
         if image is None and base is not None:
             raise ImageError("base without an image")
+        self.log_limit = log_limit
         self._library = lib.load()
         self._handle = ctypes.c_void_p()
         try:
@@ -324,6 +337,7 @@ class Machine:
             name = self._library.f2mc8_reason_name(number).decode("ascii")
             if name:
                 self._reasons[name] = number
+        self._reasons[_LOG_LIMIT] = lib.STOP_NONE
         if image is not None:
             self.load(image, base=base)
         self.reset()
@@ -461,6 +475,9 @@ class Machine:
         return result
 
     def _run(self, cycles, instructions, pc=None, sp=None):
+        """Run on through a full log. If several things end the run, a limit comes first, then
+        the address, then the limit of the log.
+        """
         flags = (lib.RUN_STOP_PC if pc is not None else 0) | (
             lib.RUN_STOP_SP if sp is not None else 0
         )
@@ -478,6 +495,8 @@ class Machine:
         # bytes.
         self._take_log()
         self._library.f2mc8_poke(self._handle, 0, b"", 0)
+        if self._started and self._log_is_at_its_limit():
+            return self._stop_here(_LOG_LIMIT, self.log_limit)
         start = self._counts()
         while True:
             self._library.f2mc8_run(self._handle, args, stop)
@@ -496,6 +515,29 @@ class Machine:
                     stop.reason = lib.STOP_INSTRUCTIONS
                     return self._stop(stop)
                 args.max_instructions = instructions - (now.instructions - start.instructions)
+            if self._log_is_at_its_limit():
+                regs = self._get_regs()
+                if regs.pc == pc and sp in (None, regs.sp):
+                    return self._stop_here("pc")
+                return self._stop_here(_LOG_LIMIT, self.log_limit)
+
+    def _log_is_at_its_limit(self):
+        return self._log_limit is not None and len(self.log) >= self._log_limit
+
+    def _stop_here(self, reason, detail=0):
+        """The Stop for something that the C library didn't see, between two instructions."""
+        pc, counts = self._get_regs().pc, self._counts()
+        stop = lib.Stop(
+            reason=self._reason(reason),
+            detail=detail,
+            pc=pc,
+            cycles=counts.cycles,
+            cycles_with_extras=counts.cycles_with_extras,
+            time_ps=counts.time_ps,
+        )
+        if self._mem_info(pc, 1)[0] & lib.MEM_KIND in (lib.MEM_RAM, lib.MEM_FLASH):
+            stop.opcode = self.ram.peek(pc)[0]
+        return dataclasses.replace(self._stop(stop), reason=reason)
 
     def _allowed(self, allow):
         allow = (allow,) if isinstance(allow, str) else tuple(allow)
@@ -595,6 +637,23 @@ class Machine:
         return counts
 
     # ---- The log ----
+
+    @property
+    def log_limit(self) -> int | None:
+        """A run ends with "log-limit" once `log` has this many entries. None: no limit.
+
+        That keeps a long run from filling the computer's memory: an entry takes about 225
+        bytes. Nothing is dropped. The limit is looked at when the C library's own log of 4,096
+        entries is full, so `log` can get longer than this by about as much. Until it is cleared
+        or the limit is raised, further runs end at once; then the program goes on from there.
+        """
+        return self._log_limit
+
+    @log_limit.setter
+    def log_limit(self, value):
+        if value is not None and not _is_count(value):
+            raise ValueError(f"log_limit must be at least 1, or None, not {value!r}")
+        self._log_limit = value
 
     def log_register(self, addr, *, reads=None) -> None:
         """Log every write to the register at addr.

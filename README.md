@@ -92,6 +92,10 @@ and the text says what happened, where, and at which register. `Machine.run` ret
 the reason instead. To go on past something that isn't modelled, use
 `log_register`; to have one kind of trouble counted instead of stopping, use `note`.
 
+Each logged write and pin change stays in `m.log` until you clear it. So that a long run
+can't fill the computer's memory, a run ends with the reason `log-limit` once there are
+about 1,000,000 entries. Call `m.log.clear()` or raise `m.log_limit`, and it goes on.
+
 The Python package finds the library in the checkout's `build/` directory, or
 at the path in the `F2MC8_LIBRARY` environment variable. For now it is meant to
 be used from a checkout: an installed package would not include the library.

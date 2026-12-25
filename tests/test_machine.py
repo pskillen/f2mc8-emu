@@ -749,6 +749,130 @@ class LogTest(unittest.TestCase):
                 self.assertEqual(m.instructions, before + 3)
                 self.assertEqual(len(m.log), self.FULL + 16)
 
+    def test_the_log_has_a_limit(self):
+        """However a run is parted by the limit, it gives what one without a limit does."""
+        steps = 5 * self.STEPS  # about five full logs
+        whole = self.pin_loop()
+        whole.record_pins(*self.PORT_0)
+        whole.log_limit = None
+        self.assertEqual(whole.run(max_instructions=steps).reason, "instruction-limit")
+
+        def run(m, left):
+            return m.run(max_instructions=left)
+
+        def run_for(m, left):
+            return m.run_for(cycles=4 * left)
+
+        def run_until(m, left):
+            return m.run_until(pc=0xA000, max_cycles=4 * left)
+
+        def clear(m, log):
+            log += m.log
+            m.log.clear()
+
+        def raise_the_limit(m, _):
+            m.log_limit = len(m.log) + 1
+
+        for go in (run, run_for, run_until):
+            for make_room in (clear, raise_the_limit):
+                with self.subTest(go.__name__, make_room=make_room.__name__):
+                    m = self.pin_loop()
+                    m.record_pins(*self.PORT_0)
+                    m.log_limit = 100
+                    log, limits = [], 0
+                    while m.instructions < whole.instructions:
+                        left = whole.instructions - m.instructions
+                        try:
+                            stop, error = go(m, left), None
+                        except StopError as caught:
+                            stop, error = caught.stop, caught
+                        if stop.reason != "log-limit":
+                            break
+                        limits += 1
+                        self.assertEqual(error is None, go is run)
+                        self.assertEqual((stop.trouble, stop.pc, stop.detail, stop.cycles),
+                                         (False, m.reg.pc, m.log_limit, m.cycles))
+                        self.assertEqual(stop.opcode, m.ram[stop.pc])
+                        self.assertEqual((stop.addr, stop.access, stop.value), (None,) * 3)
+                        self.assertLessEqual(len(m.log), 100 + self.FULL * (limits + 1))
+                        # The next run ends at once.
+                        before = m.instructions
+                        self.assertEqual(m.run(max_cycles=1000), stop)
+                        self.assertEqual(m.instructions, before)
+                        make_room(m, log)
+                    self.assertGreaterEqual(limits, 4)
+                    self.assertEqual(log + m.log, whole.log)
+                    self.assertEqual((m.cycles, m.cycles_with_extras, m.instructions, repr(m.reg)),
+                                     (whole.cycles, whole.cycles_with_extras, whole.instructions,
+                                      repr(whole.reg)))
+
+    def test_a_call_that_reaches_the_limit_of_the_log(self):
+        # 5,000 times MOV PDR0,#d8, and RET
+        code = store_dir(0x00, 1) * 5000, RET
+        whole, parts = machine(*code), machine(*code, log_limit=1)
+        for m in (whole, parts):
+            m.log_register(0x00)
+        whole.call(CODE, sp=0x400)
+        with self.assertRaises(StopError) as caught:
+            parts.call(CODE, sp=0x400)
+        self.assertRegex(
+            str(caught.exception),
+            r"^log-limit at PC \w{4}: m.log has reached its limit of 1 entries; go on after "
+            r"m.log.clear\(\) or with a higher m.log_limit \(instead of returning from 9000\)$",
+        )
+        self.assertEqual(parts.reg.sp, 0x3FE)
+        parts.log_limit = None
+        self.assertEqual(parts.run_until(pc=0x0000).pc, 0x0000)
+        self.assertEqual((parts.reg.sp, parts.log), (0x400, whole.log))
+        self.assertEqual((parts.cycles, parts.instructions), (whole.cycles, whole.instructions))
+
+    def test_what_is_met_together_with_the_limit_of_the_log(self):
+        def loop():
+            m = self.pin_loop()
+            m.record_pins(*self.PORT_0)
+            m.log_limit = self.FULL
+            return m
+
+        m = loop()
+        self.assertEqual(m.run(max_instructions=10**6).reason, "log-limit")
+        self.assertEqual((m.instructions, len(m.log)), (1 + self.STEPS, self.FULL))
+        for limits in ({"max_instructions": self.STEPS}, {"max_cycles": 4 * self.STEPS}):
+            with self.subTest(limits):
+                stop = loop().run(**limits)
+                self.assertIn(stop.reason, ("instruction-limit", "cycle-limit"))
+        # The address: the log gets full by a write in front of it, once each way.
+        for write, wanted in ((4097, "pc"), (4098, "log-limit")):
+            with self.subTest(wanted):
+                code = store_dir(0x56, 1) * write
+                m = machine(code, NOP, log_limit=1)
+                m.log_register(0x56)
+                stop = m.run(max_cycles=10**6, until_pc=CODE + 3 * write)
+                self.assertEqual((stop.reason, stop.trouble, stop.detail == 0, stop.pc),
+                                 (wanted, False, wanted == "pc", CODE + 3 * 4097))
+                self.assertEqual(stop.opcode, m.ram[stop.pc])
+        # What the core stops for is reported as well, and the limit by the next run.
+        m = machine(store_dir(0x56, 1), b"\x44", log_limit=1)
+        m.log_register(0x56)
+        self.assertEqual(m.run(max_cycles=100).reason, "undefined-opcode")
+        self.assertEqual(m.run(max_cycles=100).reason, "log-limit")
+        self.assertEqual(m.run_for(cycles=100, allow="log-limit").reason, "log-limit")
+
+    def test_settings_of_the_limit(self):
+        self.assertEqual(Machine().log_limit, 1_000_000)
+        self.assertIsNone(Machine(log_limit=None).log_limit)
+        m = Machine(log_limit=7)
+        for value in (0, -1, 1.5, "7", True):
+            with self.subTest(value):
+                with self.assertRaisesRegex(ValueError, "log_limit must be at least 1"):
+                    m.log_limit = value
+                with self.assertRaisesRegex(ValueError, "log_limit must be at least 1"):
+                    Machine(log_limit=value)
+        self.assertEqual(m.log_limit, 7)
+        # It isn't trouble, so it can't be set to pass or to stop.
+        for work in (m.note, m.stop_on):
+            with self.assertRaises(ValueError):
+                work("log-limit")
+
     def interrupt_the_taking(self, m, point):
         """Run on, with an exception at one point while the log is taken. False: not reached.
 

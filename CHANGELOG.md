@@ -8,7 +8,7 @@
   registers by name with their reset values, port outputs. Peripherals aren't modelled:
   using one stops the run and names the register.
 - `Machine` in Python: load a `.hex` or `.bin` image, run, call one routine, log register
-  writes and pin changes.
+  writes and pin changes. A run ends when the log reaches `log_limit` entries.
 - An example, `examples/call_routine.py`.
 - The C interface in `include/f2mc8.h`.
 - `f2mc8emu.testing`: the processor one step at a time, and written test cases.
