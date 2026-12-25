@@ -1,0 +1,138 @@
+# Time, events and interrupts
+
+A machine keeps the time that has passed on the chip, in picoseconds. Blocks of the chip
+use it to do things by themselves, between two instructions or in the middle of one. This
+page says what time is made of, in which order things happen, and what a test can do with it.
+
+**So far no peripheral of the chip uses any of this:** none of them is modelled
+([`blocks.md`](blocks.md)). The clocks, the timers and the serial ports come next. What works
+today is the time itself, `Machine.at`, and the interrupt level registers. The chip `test`,
+which nobody makes, has a block that books events and raises requests; this project's own
+tests use it, and `tests/test_time.py` describes it.
+
+## What time is
+
+`Machine.time_ps` counts from the creation of the machine. So does the `time_ps` of a `Stop`
+and of the entries of `log`. The bare processor, chip `cpu`, keeps no time, and has `None`
+there.
+
+After a reset the machine clock is the main CR oscillator divided by 16 (MN702-00009 p. 28),
+so a cycle takes 4 µs. That can't be changed by a program yet. The remainder of a division is
+kept, so the time after any number of cycles is exact, rounded down to a picosecond.
+
+A reset first waits for the oscillators (MN702-00009 p. 24, 25 and 63): 1,024 cycles of the
+main CR clock, and after a power-on 32 cycles of the sub-CR clock if that is longer. With the
+usual frequencies that is 0.32 ms after a power-on and 0.256 ms after any other reset. The
+7 cycles of the reset itself follow.
+
+`Machine(main_cr_hz=..., sub_cr_hz=...)` sets other frequencies than 4 MHz and 100 kHz, as
+real oscillators are never exact. They are fixed when the machine is made, and in the report.
+
+## Which count drives it
+
+The manuals leave open how long some instructions take, so there are two counts of cycles
+([assumption 14](assumptions.md)). Time follows one of them:
+
+```python
+Machine(image=program, time_from="table")   # Machine.cycles, the default
+Machine(image=program, time_from="extras")  # Machine.cycles_with_extras
+```
+
+- What a block does by itself is exact in either case: an event that is 1 ms away comes after
+  1 ms.
+- What differs is how much of the program runs until then: less with `extras`. Code that
+  uses the I/O area a lot shows the difference most.
+- A test of what a program computes needs one of the two. A test of a deadline, such as work
+  that must be done before the next tick, should pass with both. If a result depends on the
+  setting, the program has a race.
+- Neither is a limit. A chip can be slower or faster than both.
+
+`table` is the default because it is the only figure that a document gives.
+
+## Running for a time
+
+```python
+m.run_for(ms=5)              # StopError if something else ends it
+m.run(max_ms=5, until_pc=0x9040)
+```
+
+A run ends at the first point between two instructions at which the time has come, so up to
+one instruction late.
+
+## Doing something at a time
+
+```python
+def press(m):
+    m.ram[0x0090] = 1
+
+m.at(m.time_ps + 3_000_000_000, press)   # in 3 ms
+m.run_for(ms=10)
+```
+
+`Machine.at` has a function called at the first point between two instructions at or after
+its time, or while the program sleeps. Functions that are due together are called in the
+order of their times, and at the same time in the order in which they were given.
+
+- A run that ends at that very point leaves the function to the next run.
+- The function may read and change the machine, and give more functions to `at` for later. It
+  can't run or reset the machine: that raises `RuntimeError`.
+- An error in the function comes out of `run`, `run_for` or `call`, with a note that has the
+  time. The machine is then between two instructions and can go on. The report keeps the
+  error as a bad ending, in case the test catches it.
+- A function changes nothing about the limits of the run it interrupts.
+
+## The order of things
+
+Between two instructions, in this order:
+
+1. The run ends if it has to: a full log, a limit of cycles, instructions or time, or a reset
+   that a block of the chip has caused.
+2. One step: an interrupt entry if a request is due, otherwise the end of the run if PC is at
+   its address, otherwise one instruction.
+3. Every event of a block that was due by the end of that step, the earliest first. At
+   one time, events have a fixed order, which doesn't depend on which was booked first.
+4. The new log entries are sorted by time. At one time the instruction's own come first.
+
+An instruction reads registers as they were when it began, and its writes to registers act
+at its end. An event inside it is handed out after that, but acts at its own time: a
+pin moves then and is logged with that time, and the next event is counted from it. The entry's
+`cycles` are those at the end of the instruction all the same, and its `pc` is the next
+instruction.
+
+So an instruction that reads a register of a block can miss something that the block did
+while it ran. On a chip that depends on the cycle in which it reads. The step is then marked as
+[assumption 16](assumptions.md).
+
+The same program with the same settings always gives the same log.
+
+## Interrupts
+
+- The level of a request is in ILR0 to ILR5. It is taken if I is set and the level is below
+  IL; so level 3 is never taken (MN702-00009 p. 73-76).
+- Among requests of one level, the lowest number is first.
+- Taking a request doesn't clear it. The routine has to clear the flag that raised it, or it
+  runs again right after its RETI (p. 76).
+- An event inside an instruction can interrupt right after it. A request waits up to 26
+  cycles: 17 for the longest instruction, and 9 for the entry (p. 78).
+
+`call` sets no registers but those it is given. If I is set, a request can interrupt the
+routine, and the cycles in the result include that.
+
+## Sleep
+
+A sleeping program needs no computing: time goes straight on to the next event. Any request
+with a level below 3 ends the sleep, whatever I and IL are; if it can't be taken, the program
+just goes on. If such a request is there already, the sleep doesn't begin (MN702-00009 p. 42).
+
+`Machine.cycles` stands still meanwhile. `Machine.cycles_asleep` has the cycles that went by,
+and they count for `max_cycles`.
+
+If nothing is booked that could wake the program, the run ends with the reason `asleep`. It
+goes on to its end only if it has a limit of time. A run that is limited by instructions alone
+also ends so, after ten seconds in which only events came that wake nobody.
+
+## Resets
+
+If the program or a block resets the chip, the run ends with the reason `reset`, after the
+reset. `Stop.detail` is 2 for the watchdog and 3 for the program. The next run starts the
+program again. Where a reset is expected, use `run_for(..., allow="reset")`.

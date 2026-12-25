@@ -36,9 +36,9 @@ ADDCW, SUBCW, INC Ri, DEC Ri, INCW A and DECW A (assumption 2), about a direct w
 the edge of a bank (10), a store into the next instruction (4), or new bank pointers
 (15), nor about RETI with SP = 0077 (9).
 
-It numbers its open points P001 and on. These numbers are its own: in
-[`open-points.json`](../tests/cases/open-points.json), which belongs to the instruction
-cases, the same ones mean other points.
+It numbers its open points P001 and on. These numbers are its own. The instruction cases
+have a list as well, [`open-points.json`](../tests/cases/open-points.json): P007 is the same
+question in both lists, the other numbers differ.
 
 [`tests/compare.py`](../tests/compare.py) puts both in the same random state, takes the
 same step on both, and wants everything to be equal:
@@ -94,8 +94,9 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-12 faults are in the parts that those two can't see: the run loop, stops, registers,
-memory areas, ports and the log. The other tests must catch these.
+32 faults are in the parts that those two can't see: the run loop, stops, registers,
+memory areas, ports, the log, time, events, requests and sleep. The other tests must
+catch these.
 
 ```sh
 make -j2 faults                             # all, in two halves
@@ -128,6 +129,19 @@ its output that the script can't read. The few differences in spelling that are 
 in one list at the top of the script, each with its reason. `make check` runs the comparison
 against made-up output, with wrong rows in the table, to see that it notices them.
 [CONTRIBUTING](../CONTRIBUTING.md#tests) says how to install f2mc8dasm and run it.
+
+## Time, events and requests
+
+No real block uses these yet, so a chip that nobody makes has one for the tests. It
+books events, raises requests, moves pins, sleeps and resets when a test program tells it to.
+`tests/test_time.py` goes through the order of [`time.md`](time.md) case by case with it, and
+compares the time of 1,000 runs, with random frequencies of both oscillators, with sums made
+of Python's fractions. `tests/test_blocks.c` tries every value in every register of every
+block, for the rules that all blocks have to keep: a refusal changes nothing and names the bits
+at fault, and a block keeps its whole state in the machine.
+
+`make speed` measures how fast three programs run. It fails if one of them runs slower than
+a chip at 16 MHz would.
 
 ## The chip around the processor
 

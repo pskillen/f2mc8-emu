@@ -27,7 +27,7 @@ is where MN702-00009 starts to describe the registers.
 | System configuration | stops; if its writes are logged, output pins follow bits 7, 6 and 0 | SYSC | 606 |
 | Clocks and standby | stops | WATR, PLLC, SYCC, STBC, SYCC2, STBC2 | 28 |
 | Reset source | stops | RSRR | 67 |
-| Interrupt levels | stops | ILR0, ILR1, ILR2, ILR3, ILR4, ILR5 | 73 |
+| Interrupt levels | **built** | ILR0, ILR1, ILR2, ILR3, ILR4, ILR5 | 73 |
 | Time-base timer | stops | TBTC | 96 |
 | Watchdog | stops | WDTC | 107 |
 | Watch prescaler | stops | WPCR | 120 |
@@ -52,8 +52,10 @@ is where MN702-00009 starts to describe the registers.
 
 Also missing:
 
-- **time**: only cycles are counted;
-- **interrupts from peripherals**: nothing raises a request;
+- **clocks**: [time](time.md) passes at the speed that a reset sets, and a program can't
+  change it;
+- **interrupts from peripherals**: requests are taken by their levels, but nothing on these
+  chips raises one yet;
 - **the pins from outside**: what the chip drives is known, but not what the board
   does to a pin;
 - **flash writes by the program**: they stop with `unbuilt`. `Machine.load` is the
