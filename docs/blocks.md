@@ -24,7 +24,7 @@ is where MN702-00009 starts to describe the registers.
 | Ports, direction | **built** | DDR0, DDR1, DDR6, DDRF, DDRG | 84 |
 | Ports, pull-ups and analogue inputs | **built**: AIDRL switches the digital inputs; the A/D converter isn't modelled | PUL0, PUL1, PUL6, PULG, AIDRL | 82 |
 | Bank pointers at 0078 | **built** | no name | 6 |
-| System configuration | **built** for the pins of ports F and G; the reset output is missing (see [Pins](#pins)), and bits 3 and 2 choose pins for timers that aren't either | SYSC | 606 |
+| System configuration | **built** for the pins of ports F and G; the reset output is missing (see [Pins](#pins)), and bits 3 and 2 choose pins for functions that aren't modelled | SYSC | 606 |
 | Clocks and standby | **built**, but for the subclock and for stop, time-base timer and watch mode, which stop with `unbuilt-mode`; [clocks.md](clocks.md) | WATR, PLLC, SYCC, STBC, SYCC2, STBC2 | 28 |
 | Reset source | **built** | RSRR | 67 |
 | Interrupt levels | **built** | ILR0, ILR1, ILR2, ILR3, ILR4, ILR5 | 73 |

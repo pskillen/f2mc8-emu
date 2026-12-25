@@ -71,8 +71,8 @@ wait for the timer, so its first count is cut short, by up to its whole length
 **A change of the clock**, its divider or its trim keeps the count, and the rest of the period
 passes at the new speed. A clear of the time-base timer keeps it as well, and the next count then
 takes 64 whole cycles. Whether a clear counts as an edge on a chip is open, and part of
-[assumption 31](assumptions.md). In sub-CR clock mode the time-base timer stands still, and with it a timer
-that counts it.
+[assumption 31](assumptions.md). In sub-CR clock mode the time-base timer stands still, and with it
+a timer that counts it.
 
 HO suspends the count, and the timer goes on from the same number. STA = 0 clears it. The timers
 run on in sleep mode.
@@ -120,3 +120,7 @@ to 0. The pin then shows TO0, which can be read in TMCR0:
 - it keeps its level when the timer stops, until the next start;
 - it is 0 after another mode was selected, until the timer starts in that mode (p. 167);
 - a reset clears it and releases the pin.
+
+A program can read the pin through its port, with the direction bit at 0 and, for P05 and P06, the
+bit in AIDRL at 1 ([board.md](board.md#what-a-program-reads)). A device hears of a match that falls
+into an instruction at that instruction's end, with the exact time.
