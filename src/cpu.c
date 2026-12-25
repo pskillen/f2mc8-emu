@@ -898,6 +898,7 @@ int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels)
     for (n = 0; n < REQUESTS; n++)
         if (levels[n] > 3)
             return F2MC8_E_ARG;
+    m->log_was_full = false;
     m->requests = requests;
     memcpy(m->levels, levels, REQUESTS);
     return F2MC8_OK;
@@ -969,6 +970,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
     if (what == F2MC8_DO_INTERRUPT && request >= REQUESTS)
         return F2MC8_E_ARG;
 
+    m->log_was_full = false;
     memset(&w, 0, sizeof w);
     begin(&w);
     if (m->state != STARTED) {
@@ -1005,6 +1007,7 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
     m->ccr = m->ccr_before = CCR_RESET;
     m->h_doubt = 0;
     m->entered = 0;
+    m->log_was_full = false;
     m->lowest_sp = NO_PUSH;
     m->state = STARTED;
     if (m->mode != 0) {
@@ -1027,7 +1030,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
     struct work w;
     uint64_t first_cycle, first_instruction;
     uint32_t reason;
-    bool moved = false;                /* an instruction has run in this call */
+    bool moved;                        /* false only at a boundary where stop_pc is passed */
 
     if (m == NULL || !f2mc8_can_give(stop) || !f2mc8_take(&limits, sizeof limits, args))
         return F2MC8_E_ARG;
@@ -1041,6 +1044,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
     memset(&w, 0, sizeof w);
     first_cycle = m->cycles;
     first_instruction = m->instructions;
+    moved = m->log_was_full;
     for (;;) {
         uint32_t request;
 
@@ -1064,6 +1068,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
                 reason = w.reason;
                 break;
             }
+            moved = true;
             continue;
         }
         if (moved && (limits.flags & F2MC8_RUN_STOP_PC) && m->pc == limits.stop_pc &&
@@ -1077,6 +1082,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         }
         moved = true;
     }
+    m->log_was_full = reason == F2MC8_STOP_LOG_FULL;
     tell_stop(m, &w, reason, stop);
     return F2MC8_OK;
 }

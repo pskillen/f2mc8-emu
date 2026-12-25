@@ -171,6 +171,7 @@ int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs)
     m->psh = (uint8_t)(r.rp << PSH_RP_SHIFT | r.dp);
     m->ccr = ccr;
     m->h_doubt = 0;
+    m->log_was_full = false;
     m->state = STARTED;
     return F2MC8_OK;
 }
@@ -182,6 +183,7 @@ int f2mc8_forget(f2mc8 *m)
     m->h_doubt = 0;
     m->ccr_before = m->ccr;
     m->entered = 0;
+    m->log_was_full = false;
     return F2MC8_OK;
 }
 
@@ -239,6 +241,7 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
 {
     if (m == NULL || !is_range(addr, data, n))
         return F2MC8_E_ARG;
+    m->log_was_full = false;
     memcpy(m->mem + addr, data, n);
     if (addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n)
         m->psh = data[PSH_ADDRESS - addr];

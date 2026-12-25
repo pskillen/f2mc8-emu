@@ -66,6 +66,7 @@ struct f2mc8 {
     uint8_t h_doubt;               /* the assumption that H now rests on, or 0 */
     uint8_t ccr_before;            /* I and IL before the previous instruction */
     uint8_t entered;               /* the previous step was an interrupt entry */
+    bool log_was_full;             /* that ended the last run, and nothing has happened since */
     uint8_t state;                 /* enum start_state */
     uint8_t mode;                  /* the mode byte that the last reset read */
 
