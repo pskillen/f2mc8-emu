@@ -33,8 +33,16 @@ times 4, and no divider.
 - A ready bit goes up at the exact time at which the wait is over. The clock changes at the end of
   the instruction that was running ([assumption 17](assumptions.md)).
 - The enable bits in SYCC2 and PLLC follow the mode by themselves, as on p. 29 and 35.
-- Main clock mode without `crystal_hz` stops with `unbuilt-mode`. The emulator doesn't look at
-  whether SYSC leaves the pins PF0 and PF1 to the crystal.
+- Main clock mode without `crystal_hz` stops with `unbuilt-mode`.
+- **A crystal needs its pins.** After a reset PF0 and PF1 are port pins, and a program has to clear
+  bit 6 of SYSC to give them to the crystal (p. 606): `MOV A,#0x83`, `MOV 0x0FE8,A`. The wait
+  for the main clock begins when that bit is 0 and MOSCE is 1, whichever comes last. Until then MRDY
+  is 0 and the old clock runs on, for ever if need be. The report has
+  [assumption 46](assumptions.md) if main clock mode or MOSCE was asked for with the bit still 1.
+  While the crystal has no pins, the wait in WATR can still be changed.
+- Setting that bit again while MOSCE is on stops the crystal, and MRDY goes to 0. In main clock
+  mode it would leave the chip without a clock, so there it stops with `unbuilt-mode`, from the
+  moment at which that mode is selected.
 - The subclock stops with `unbuilt-mode`. The codes of SCS that p. 28 forbids stop with
   `reserved-setting`. So does another multiplier while the PLL is on (p. 29), and another wait
   for the main clock while that is waited for (p. 31).
@@ -93,8 +101,7 @@ A reset by the watchdog, or by the program through STBC, ends the run with the r
 After a power-on, EXTS and WDTR are undefined on a chip (p. 68), and the seed sets them here. So
 WDTR may be 1 then without any reset by a watchdog.
 
-On a chip such a reset also pulls PF2 low for a while. Here it doesn't: that
-[reset output](blocks.md#pins) is missing.
+Such a reset also pulls PF2 low for a while, if SYSC has the [reset output](blocks.md#pins) on.
 
 ## Sleep
 

@@ -43,6 +43,9 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
 - The 8/16-bit composite timers work as interval timers, with their interrupts and output pins.
   [`docs/composite-timer.md`](docs/composite-timer.md) has the rules, and what stops. Assumptions 30
   to 34 are new.
+- A reset holds PF2 low until its waits are over, if SYSC has the reset output on, as after a
+  power-on. A crystal runs only once SYSC has given it PF0 and PF1. Assumptions 45 to 47 belong to
+  these two. In C, a block can have the new function `begin_reset`.
 
 What changes for users of 0.1.0:
 
@@ -58,6 +61,10 @@ What changes for users of 0.1.0:
 - The 14 registers of the composite timers, T00CR0 to TMCR1, work too, with the same consequences:
   no `unbuilt`, no `unbuilt-read`, and no `reads` for them in `log_register`. A program that sets up
   PWM, PWC, input capture or an external clock ends with `unbuilt-mode`.
+- **A program that uses the main clock needs `Machine(crystal_hz=...)`, and has to clear bit 6 of
+  SYSC**, for example with `MOV A,#0x83` and `MOV 0x0FE8,A`, as on a chip (MN702-00009 p. 606).
+  Otherwise MRDY stays 0, and a loop that waits for it never ends. A write to SYSC no longer stops
+  a run with `unbuilt`, so take out what got round that.
 - An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
   gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
   1.31 s with the usual sub-CR clock. An image without these bytes gets none.
