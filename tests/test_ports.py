@@ -327,6 +327,16 @@ class SystemTest(unittest.TestCase):
             self.assertEqual(bench.machine.assumed.get(RESET_PIN, 0), marks)
             self.assertEqual(bench.pin("PF2").output, None if sysc & 1 else 0)
 
+    def test_sysc_alone_can_make_that_setting(self):
+        # The direction is 1 and the data 0 already when the reset output is switched off.
+        bench = Bench()
+        bench.write("DDRF", 0x04)
+        self.assertNotIn(RESET_PIN, bench.machine.assumed)
+        bench.write("SYSC", 0xC1)
+        self.assertEqual(bench.machine.assumed[RESET_PIN], 1)
+        bench.write("SYSC", 0xC3)
+        self.assertEqual(bench.machine.assumed[RESET_PIN], 1)
+
     def test_the_reset_pin_can_be_read(self):
         # 002-04627 p. 52: nothing switches its input off.
         bench = Bench()
@@ -455,12 +465,37 @@ class InputOfAPeripheralTest(unittest.TestCase):
         bench.write("PUL0", 0x40)
         self.assertEqual((bench.read("LEVELA"), bench.read("HEARDA")), (1, 1))
 
+    def test_a_pull_up_is_heard_along_a_wire(self):
+        bench = Bench("test")
+        bench.wire("P05", "P06")
+        bench.write("INA", 0x01)
+        bench.write("PUL0", 0x20)
+        self.assertEqual((bench.read("LEVELA"), bench.read("HEARDA")), (1, 1))
+        bench.write("PUL0", 0x00)
+        self.assertEqual(bench.read("CHANGESA"), 2)
+
     def test_a_reset_opens_and_closes_them_again(self):
         bench = Bench("test")
         bench.pin("P06").drive(1)
         bench.write("AIDRL", 0x00)
         bench.reset("pin")
         self.assertEqual((bench.read("AIDRL"), bench.read("LEVELA")), (0xFF, 1))
+
+
+class ConflictTest(unittest.TestCase):
+    def test_a_read_during_a_conflict(self):
+        # Only on the bench: a program doesn't get so far. No level is right, high no more than low.
+        for output in (0, 1):
+            bench = Bench("test")
+            bench.write("DDR0", 0x7F)
+            bench.pin("P07").drive(1 - output)
+            bench.write("OUTA", 0x80 | output, allow=CLASH)  # a peripheral drives against it
+            with self.assertRaises(StopError) as caught:
+                bench.read("PDR0", allow=CLASH)
+            stop = caught.exception.stop
+            self.assertEqual((stop.reason, stop.pins), ("pin-floating", ("P07",)))
+            bench.pin("P07").release()
+            self.assertEqual(bench.read("PDR0"), output << 7)
 
 
 class WiredTest(unittest.TestCase):
