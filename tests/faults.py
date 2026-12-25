@@ -32,6 +32,7 @@ LEVELS = "src/blocks/interrupts.c"
 PINS, SNAPSHOT = "src/pins.c", "src/snapshot.c"
 CLOCKS, RESETS, NVR = "src/blocks/clock.c", "src/blocks/reset.c", "src/blocks/nvr.c"
 TBT, WDT = "src/blocks/tbt.c", "src/blocks/wdt.c"
+UARTSIO = "src/blocks/uartsio.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
@@ -40,7 +41,8 @@ METHODS = {
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
-                    "tests.test_clocks_and_pins"],
+                    "tests.test_clocks_and_pins",
+                    "tests.test_uartsio"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -726,11 +728,103 @@ IN_THE_CLOCKS = [
           "    } else if (what == CLOCK_TIMEBASE_CLEARED) {"),
 ]
 
+IN_THE_UART_SIO = [
+    # The baud rate generator
+    Fault("a bit has 8 pulses", UARTSIO, "#define PULSES 4u ", "#define PULSES 8u "),
+    Fault("the prescaler divides by 1, 2, 3 and 4", UARTSIO, "s->period = counts << shift;",
+          "s->period = counts * (shift + 1);"),
+    Fault("00 in BRSR0 counts nothing", UARTSIO, "s->brs == 0 ? 0x100 : s->brs;",
+          "s->brs == 0 ? 1 : s->brs;"),
+    Fault("BRGE starts the prescaler as well", UARTSIO,
+          "s->next = (f2mc8_next_edge(m, (enum clock)(MCLK + shift)) + counts - 1) << shift;",
+          "s->next = f2mc8_next_edge(m, MCLK) - 1 + (counts << shift);"),
+    Fault("a new BRSR0 loads the counter at once", UARTSIO,
+          "    s->next = pulse_from(s, f2mc8_next_edge(m, MCLK));\n",
+          "    s->next = f2mc8_next_edge(m, MCLK) + value;\n"),
+    Fault("BRGE at 0 doesn't stop the pulses", UARTSIO,
+          "        if (waits_for_pulse(s, side))\n            f2mc8_cancel(m, u, side);",
+          "        if (waits_for_pulse(s, side) && side == RECEIVER)\n"
+          "            f2mc8_cancel(m, u, side);"),
+    Fault("a new clock leaves the pulses where they were", UARTSIO,
+          "    if (!(what & CLOCK_RATE))", "    if (what & CLOCK_RATE)"),
+    Fault("01 in BRSR0 is taken for a UART that runs", UARTSIO, "#define LEAST_BRS 2u",
+          "#define LEAST_BRS 1u"),
+    Fault("BRGE isn't looked at when RXE comes last", UARTSIO,
+          "too_fast(value, s->prescaler, s->brs)", "too_fast(value, 0, s->brs)"),
+    # Receiving
+    Fault("two low samples make a start bit", UARTSIO, "HIGH_LOW, HIGH_LOW_LOW, START_BIT }",
+          "HIGH_LOW, START_BIT, HIGH_LOW_LOW }"),
+    Fault("a start bit needs no high sample before it", UARTSIO,
+          "s->searched == NO_HIGH ? NO_HIGH : s->searched + 1", "s->searched + 1"),
+    Fault("the last sample alone makes a bit", UARTSIO,
+          "votes == 7 || votes == 6 || votes == 5 || votes == 3", "(votes & 1)"),
+    Fault("one high sample of three is enough", UARTSIO,
+          "votes == 7 || votes == 6 || votes == 5 || votes == 3", "votes != 0"),
+    Fault("the second sample comes with the third", UARTSIO,
+          "s->due[side] = 2 * pulse - (what == MIDDLE ? s->period : 0);",
+          "s->due[side] = 2 * pulse;"),
+    Fault("the first bit is sampled a pulse late", UARTSIO,
+          "        wait_for_pulse(m, u, s, RECEIVER, FIRST,\n"
+          "                       s->pulse[RECEIVER] + (PULSES - 1) * (uint64_t)s->period);\n"
+          "        return;\n    }\n    s->votes",
+          "        wait_for_pulse(m, u, s, RECEIVER, FIRST,\n"
+          "                       s->pulse[RECEIVER] + PULSES * (uint64_t)s->period);\n"
+          "        return;\n    }\n    s->votes"),
+    Fault("the search begins after the stop bit's samples", UARTSIO,
+          "votes & 1 ? HIGH : votes & 4 ? HIGH_LOW : NO_HIGH;", "NO_HIGH;"),
+    Fault("a level that changes with a pulse is seen by it", UARTSIO,
+          "s->changed_ps == f2mc8_now(m) && s->before != F2MC8_FLOATING",
+          "s->changed_ps == NEVER && s->before != F2MC8_FLOATING"),
+    Fault("the line isn't watched after a byte", UARTSIO,
+          "    if (s->waits[RECEIVER] == STILL)\n", "    if (s->changed_ps == NEVER)\n"),
+    Fault("RDRF comes in the second stop bit", UARTSIO,
+          "if (s->received <= data_bits(s->format) + !!(s->format & PEN))",
+          "if (s->received <= data_bits(s->format) + !!(s->format & PEN) + !!(s->format & SBL))"),
+    Fault("odd parity is taken for even", UARTSIO, "((s->bits >> count & 1) ^ !!(s->format & TDP))",
+          "(s->bits >> count & 1)"),
+    Fault("a byte with an error gets into RDR0", UARTSIO, "if ((errors | already) == 0) {",
+          "if (already == 0) {"),
+    Fault("a byte after an error gets into RDR0", UARTSIO, "if ((errors | already) == 0) {",
+          "if (errors == 0 || already == 0xFF) {"),
+    Fault("a full RDR0 isn't an overrun", UARTSIO, "errors |= OVE;", "errors |= 0;"),
+    Fault("received bits aren't reversed", UARTSIO,
+          "s->format & BDS ? reversed(data, count) : data", "data"),
+    Fault("a new SMC10 counts for the byte that comes in", UARTSIO,
+          "const uint32_t count = data_bits(s->format);", "const uint32_t count = data_bits(s->mode);"),
+    Fault("reading RDR0 leaves RDRF up", UARTSIO, "        s->flags &= (uint8_t)~RDRF;\n", ""),
+    Fault("the errors don't make a request", UARTSIO, "s->control & RIE ? ERRORS | RDRF : 0",
+          "s->control & RIE ? RDRF : 0"),
+    Fault("1 in RERC clears the errors as well", UARTSIO, "    if (!(value & RERC))\n        s->flags",
+          "    if (value != 0)\n        s->flags"),
+    # Sending
+    Fault("a frame has one stop bit less", UARTSIO, "(s->mode & SBL ? 2 : 1) + 1)",
+          "(s->mode & SBL ? 2 : 1))"),
+    Fault("always one stop bit", UARTSIO, "(s->mode & SBL ? 2 : 1) + 1)", "2)"),
+    Fault("the parity is the other one", UARTSIO,
+          "frame |= (is_odd(data) ^ !!(s->mode & TDP))", "frame |= (is_odd(data) ^ !(s->mode & TDP))"),
+    Fault("the byte moves on a cycle late", UARTSIO,
+          "s->due[SENDER] = 2 * (f2mc8_edges(m, MCLK, f2mc8_now(m)) + 1);",
+          "s->due[SENDER] = 2 * (f2mc8_edges(m, MCLK, f2mc8_now(m)) + 2);"),
+    Fault("TCPL goes up although a byte waits", UARTSIO, "        load(s);\n        tell(m, u, s);\n    }",
+          "        load(s);\n        s->flags |= TCPL;\n        tell(m, u, s);\n    }"),
+    Fault("TXE at 0 sets TCPL without a byte on its way", UARTSIO,
+          "    if (s->waits[SENDER] == SEND)\n        s->flags |= TCPL;",
+          "    s->flags |= TCPL;"),
+    Fault("TXE at 0 leaves the output low", UARTSIO, "        s->out = F2MC8_HIGH;\n    }", "    }"),
+    Fault("a full TDR0 takes another byte", UARTSIO, "        if (!(s->flags & TDRE))\n            return;",
+          "        if (value == s->tdr)\n            return;"),
+    Fault("a 1 clears TCPL", UARTSIO, "s->flags &= value | (uint8_t)~TCPL;",
+          "s->flags &= (uint8_t)~(value & TCPL);"),
+    Fault("the output is the port's when TXOE comes", UARTSIO,
+          "    put_out(m, u, s, s->out);\n", "    ;\n"),
+]
+
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
+FAULTS += [(fault, AROUND) for fault in IN_THE_UART_SIO]
 
 
 class Broken(Exception):

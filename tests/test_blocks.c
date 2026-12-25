@@ -472,6 +472,46 @@ static void try_pin_table(void)
     f2mc8_destroy(m);
 }
 
+static void wait_cycles(f2mc8 *m, uint32_t cycles)
+{
+    f2mc8_run_args args;
+    f2mc8_stop stop;
+
+    memset(&args, 0, sizeof args);
+    args.max_cycles = cycles;
+    args.size = sizeof args;
+    stop.size = sizeof stop;
+    if (f2mc8_idle(m, &args, &stop) != F2MC8_OK || stop.reason != F2MC8_STOP_CYCLES)
+        exit(1);
+}
+
+/*
+ * What the UART/SIO makes of eight bits of one level, or -1 if RXE is 0. Its registers say it
+ * all: 8 cycles to a bit. The pin is left with that level.
+ */
+static int32_t received_level(f2mc8 *m, struct work *w, uint32_t pin, uint32_t high, bool enabled)
+{
+    int32_t data;
+
+    f2mc8_pin_drive(m, pin, F2MC8_HIGH, 0);
+    f2mc8_write_special(m, w, 0x0056, 0x0C);                                 /* SMC10: 8 bits */
+    f2mc8_write_special(m, w, 0x0FBF, 2);                                    /* BRSR0 */
+    f2mc8_write_special(m, w, 0x0FBE, 0x04);                                 /* PSSR0: BRGE */
+    f2mc8_write_special(m, w, 0x0057, enabled ? 0x30 : 0x20);                /* SMC20: RXE */
+    wait_cycles(m, 8);
+    f2mc8_pin_drive(m, pin, F2MC8_LOW, 0);
+    wait_cycles(m, 8);
+    f2mc8_pin_drive(m, pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    wait_cycles(m, 64);
+    f2mc8_pin_drive(m, pin, F2MC8_HIGH, 0);
+    wait_cycles(m, 8);
+    data = f2mc8_read_special(m, w, 0x0058, false) & 0x04                    /* SSR0: RDRF */
+               ? f2mc8_read_special(m, w, 0x005A, false) : -1;
+    f2mc8_write_special(m, w, 0x0057, 0x20);
+    f2mc8_pin_drive(m, pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    return data;
+}
+
 /*
  * The inputs of the two serial ports, P04 and P16, by what their blocks will ask. A program can
  * read them through the port meanwhile, MN702-00009 p. 84. P04 is an analogue input as well, so
@@ -507,9 +547,14 @@ static void try_serial_inputs(void)
 
             memset(&w, 0, sizeof w);
             f2mc8_write_special(m, &w, 0x0FC3, on ? bit : 0);                /* AIDRL */
-            f2mc8_claim(m, use, 0, claims);
-            f2mc8_pin_drive(m, inputs[i].pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
-            CHECK(f2mc8_sample(m, use, 0) == (seen != 0), use->block->name, round);
+            if (use->block->built != 0) {
+                CHECK(received_level(m, &w, inputs[i].pin, high, claims) ==
+                      (claims ? (int32_t)high * 0xFF : -1), use->block->name, round);
+            } else {
+                f2mc8_claim(m, use, 0, claims);
+                f2mc8_pin_drive(m, inputs[i].pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+                CHECK(f2mc8_sample(m, use, 0) == (seen != 0), use->block->name, round);
+            }
             CHECK(f2mc8_admit_read(m, &w, inputs[i].data, false), use->block->name, round);
             CHECK(f2mc8_read_special(m, &w, inputs[i].data, false) == seen,
                   use->block->name, round);

@@ -6,9 +6,11 @@ another way, for random bytes, formats, rates and gaps.
 """
 
 import random
+import re
 import unittest
 from fractions import Fraction
 from math import ceil
+from pathlib import Path
 
 from f2mc8emu import Machine, StopError
 from f2mc8emu.asm import assemble
@@ -1253,6 +1255,14 @@ class Model:
             self.search_from = self.third_low = None
         elif self.search_from is None:
             self.search_from = self.half + self.half % 2
+
+
+class PageTest(unittest.TestCase):
+    def test_the_example_on_the_page(self):
+        page = Path(__file__).resolve().parent.parent / "docs/uart-sio.md"
+        (example,) = re.findall(r"```python\n(.*?)```", page.read_text(encoding="utf-8"), re.S)
+        self.assertIn("assert ", example)
+        exec(example, {})
 
 
 class RandomTest(unittest.TestCase):
