@@ -499,8 +499,20 @@ class CallTest(unittest.TestCase):
         self.assertEqual((m.reg.pc, m.reg.sp), (self.ROUTINE + 1, 0x3FC))
         # Returning with a stack that is off by a word isn't returning.
         m = self.machine(b"\xe4\x00\x00", PUSHW_A, RET)
-        with self.assertRaisesRegex(StopError, r"fetch-forbidden at PC 0000: code at PDR0"):
+        with self.assertRaises(StopError) as caught:
             m.call(self.ROUTINE, sp=0x400)
+        self.assertEqual(
+            str(caught.exception),
+            "fetch-forbidden at PC 0000: a000 returned, but SP is 03fe and not 0400",
+        )
+        # One POP too many, and the word above the return address is 0 as well.
+        m = self.machine(b"\x50", RET)
+        m.ram[0x3F0:0x3F2] = bytes(2)
+        with self.assertRaisesRegex(StopError, "returned, but SP is 03f2 and not 03f0"):
+            m.call(self.ROUTINE, sp=0x3F0)
+        # Going there from a call with the right SP is a return, not trouble.
+        m = self.machine(b"\x50", b"\xe0")  # POPW A ; JMP @A
+        self.assertEqual(m.call(self.ROUTINE, sp=0x400).a, 0)
 
 
 class LogTest(unittest.TestCase):

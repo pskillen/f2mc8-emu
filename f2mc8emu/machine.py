@@ -34,15 +34,19 @@ class Stop:
 
 
 class StopError(Exception):
-    """A run ended for another reason than the one asked for. `stop` has the details."""
+    """A run ended for another reason than the one asked for. `stop` has the details.
 
-    def __init__(self, stop: Stop, instead_of: str = ""):
-        super().__init__(stop, instead_of)
+    `what` says what happened, if there is more to say than `stop` knows.
+    """
+
+    def __init__(self, stop: Stop, instead_of: str = "", what: str = ""):
+        super().__init__(stop, instead_of, what)
         self.stop = stop
         self.instead_of = instead_of
+        self.what = what
 
     def __str__(self):
-        text = f"{self.stop.reason} at PC {self.stop.pc:04x}: {_explain(self.stop)}"
+        text = f"{self.stop.reason} at PC {self.stop.pc:04x}: {self.what or _explain(self.stop)}"
         return f"{text} (instead of {self.instead_of})" if self.instead_of else text
 
 
@@ -417,6 +421,9 @@ class Machine:
         self._library.f2mc8_restart_lowest_sp(self._handle)
         before = self._counts()
         stop = self._run(max_cycles, None, 0x0000, caller_sp)
+        if stop.pc == 0x0000 and self.reg.sp != caller_sp:
+            what = f"{addr:04x} returned, but SP is {self.reg.sp:04x} and not {caller_sp:04x}"
+            raise StopError(stop, what=what)
         self._expect(stop, ("pc",), f"returning from {addr:04x}")
         after, regs = self._counts(), self._get_regs()
         result = CallResult(
