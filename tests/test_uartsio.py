@@ -970,6 +970,17 @@ class ChangeTest(unittest.TestCase):
         bench.run_to(began + 680 * CYCLE)  # 7 bits later
         self.assertEqual(status(bench), TDRE | TCPL)
 
+    def test_the_format_changes_just_before_the_start_bit(self):
+        """The byte has left TDR0, and has its format."""
+        bench = uart(control=TXOE | TXE, brs=100)
+        bench.write("TDR0", 0x55)
+        bench.idle(1)
+        self.assertEqual((status(bench), len(edges(bench))), (TDRE, 1))
+        bench.write("SMC10", BITS[5])
+        self.assertEqual(bench.machine.assumed.get(42), 1)
+        bench.idle(4000)
+        self.assertEqual(len(edges(bench)), 11)
+
     def test_the_format_of_a_byte_that_comes_in(self):
         bench = uart()
         pulse = next_pulse(bench)

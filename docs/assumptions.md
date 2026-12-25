@@ -441,7 +441,8 @@ and titles below, and says which of them a test should worry about.
   one with BRGE at 0 stops it: the byte then waits, and goes on where it was.
 - **Why:** some rule is needed, and with this one the mark tells more than a stop would: the byte
   can begin by itself just before the write.
-- **Marked when:** a program makes such a write while a byte is on its way.
+- **Marked when:** a program makes such a write while a byte is on its way. For SMC10 it is from
+  the moment on at which the byte leaves TDR0.
 - **Chip test:** none is worth it. A program shouldn't do this.
 
 ### 44. The first pulses of the UART/SIO's baud rate generator

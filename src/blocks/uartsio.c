@@ -554,7 +554,8 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
     (void)w;
     switch (reg) {
     case UARTSIO_SMC1:
-        if (value != s->mode && in_a_byte(s))
+        /* A frame that is loaded has its format already, p. 468. */
+        if (value != s->mode && (in_a_byte(s) || s->waits[SENDER] == SEND))
             f2mc8_assume(m, ASSUME_CHANGE_IN_BYTE);
         s->mode = value;
         break;
