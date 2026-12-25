@@ -915,8 +915,9 @@ class SleepTest(unittest.TestCase):
         m.call(0x9100)
         self.assertEqual((m._counts().interrupts, m.run(max_cycles=1).reason), (0, "cycle-limit"))
         self.assertEqual((m.reg.ix, m.cycles_asleep), (0, 1))  # not yet
-        while not m._counts().interrupts:
+        while m.time_ps < at(26 + 100 + 20):
             m.call(0x9100)
+        self.assertEqual(m._counts().interrupts, 1)
         m.run(max_instructions=1)
         self.assertEqual((m.reg.ix, m.reg.pc, m.cycles_asleep), (1, 0x9014, 1))
 
