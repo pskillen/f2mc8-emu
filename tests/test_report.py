@@ -3,6 +3,7 @@
 import dataclasses
 import re
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from f2mc8emu import Machine, StopError
@@ -117,6 +118,22 @@ class EndingTest(unittest.TestCase):
         with self.assertRaises(StopError):
             m.call(CODE, sp=0x0480)
         self.assertEqual(whats(m), ["last-run"])
+
+    def test_the_text_is_that_of_the_moment(self):
+        m = Machine()
+        m.ram[0x0100:0x0103] = b"\x85\x56\x01"  # MOV 0x56,#1
+        m.reg.pc = 0x0100
+        m.run(max_cycles=100)
+        m.ram[0x0100:0x0103] = bytes(3)
+        self.assertIn("PC 0100 (MOV 0x56,#0x01): write of 01", str(m.report()))
+
+    def test_an_interrupted_run_has_no_ending(self):
+        m = Machine(image=assemble(f".org {CODE}\n.db 0x44{START}"))
+        self.assertRaises(StopError, m.run_for, cycles=10)
+        self.assertEqual(whats(m), ["last-run"])
+        with unittest.mock.patch.object(m, "_run_on", side_effect=KeyboardInterrupt):
+            self.assertRaises(KeyboardInterrupt, m.run, max_cycles=10)
+        self.assertEqual(whats(m), [])
 
     def test_no_start_and_a_full_log(self):
         m = Machine()

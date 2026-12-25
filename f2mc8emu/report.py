@@ -98,8 +98,13 @@ class Report:
         return "\n".join(lines)
 
 
-def find_unusual(assumed, notes, ending, ending_text):
-    """What belongs in the second half. `ending` is the last run's Stop, or None."""
+def is_bad(stop):
+    """Whether a tester has to know that a run ended like this."""
+    return stop.trouble or stop.reason in _ENDINGS
+
+
+def find_unusual(assumed, notes, ending):
+    """What belongs in the second half. `ending` is a bad Stop and its text, or None."""
     found = [
         Unusual(number, count, f"assumption {number}: {ASSUMPTIONS[number].title}")
         for number, count in assumed.items()
@@ -109,8 +114,8 @@ def find_unusual(assumed, notes, ending, ending_text):
         Unusual(reason, count, f"{reason}: {NOTES.get(reason, 'passed over')}")
         for reason, count in notes.items()
     ]
-    if ending and (ending.trouble or ending.reason in _ENDINGS):
-        found.append(Unusual("last-run", 1, f"the last run ended with {ending_text}"))
+    if ending:
+        found.append(Unusual("last-run", 1, f"the last run ended with {ending[1]}"))
     return tuple(found)
 
 

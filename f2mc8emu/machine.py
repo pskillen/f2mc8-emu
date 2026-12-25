@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from . import _library as lib
 from .asm import decode
 from .images import IN_PIECES, ImageError, read_image
-from .report import ASSUMPTIONS, Report, find_unusual
+from .report import ASSUMPTIONS, Report, find_unusual, is_bad
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
@@ -336,7 +336,7 @@ class Machine:
         self._seed = seed
         self._policies = {}  # reason: "counted" or "stops", where the caller chose
         self._logged = {}  # address: what reads give, or None
-        self._ending = None  # how the last run ended
+        self._ending = None  # the last run's Stop and its text, if that is worth a report
         self.log: list[RegisterWrite | PinChange] = []
         self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
         self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
@@ -497,8 +497,13 @@ class Machine:
 
     def _run(self, *limits):
         self._ending = None  # it stays that way if the run is interrupted
-        self._ending = self._run_on(*limits)
-        return self._ending
+        return self._end(self._run_on(*limits))
+
+    def _end(self, stop):
+        """Remember a bad ending, with the instruction that is there now."""
+        if is_bad(stop):
+            self._ending = stop, str(StopError(stop, instruction=self._instruction_at(stop)))
+        return stop
 
     def _run_on(self, cycles, instructions, pc=None, sp=None):
         """Run on through a full log. If several things end the run, a limit comes first, then
@@ -694,8 +699,7 @@ class Machine:
 
     def report(self) -> Report:
         """What everything so far rests on, and whether something unusual happened."""
-        assumed, counts, ending = self.assumed, self._counts(), self._ending
-        ending_text = ending and str(StopError(ending, instruction=self._instruction_at(ending)))
+        assumed, counts = self.assumed, self._counts()
         return Report(
             chip=self.chip,
             settings=self._settings(),
@@ -704,7 +708,7 @@ class Machine:
             instructions=counts.instructions,
             lowest_sp=self.lowest_sp,
             assumed=assumed,
-            unusual=find_unusual(assumed, self.notes, ending, ending_text),
+            unusual=find_unusual(assumed, self.notes, self._ending),
         )
 
     def _settings(self):
