@@ -481,6 +481,60 @@ class SeveralWritesTest(unittest.TestCase):
         end = RESET + 4 + 3 + 3 + 4
         self.assertEqual([time for _, time in pins(m)][:2], [end + 5, end + 10])
 
+    def refused(self, source, before):
+        """A chip whose instruction after so many has one write that could be made and one that
+        can't. It then goes on behind that.
+        """
+        m = chip(source + "\nloop: JMP loop")
+        m.record_pins("PA0")
+        m.run(max_instructions=before)
+        self.assertEqual(m.run(max_cycles=1).reason, "reserved-setting")
+        m.reg.pc = 0x9000 + len(assemble(".org 0x9000\n" + source)[0x9000])
+        return m
+
+    def test_a_refused_step_books_nothing(self):
+        m = self.refused(f"MOV 0x11,#5\nMOVW A,#0x{TOGGLE:02x}07\nMOVW 0x12,A", before=2)
+        m.run_for(cycles=50)
+        self.assertEqual(m.log, [])
+
+    def test_a_refused_step_takes_no_event_back(self):
+        m = self.refused(
+            f"MOV 0x11,#50\nMOV 0x12,#{TOGGLE}\nMOVW A,#0x0007\nMOVW 0x12,A", before=3)
+        m.run_for(cycles=100)
+        self.assertEqual(pins(m), [("PA0", RESET + 8 + 50)])
+
+    def test_a_refused_step_lowers_no_request(self):
+        # A push: 1 to LINES, which clears the flag, then to a slot what it can't take.
+        m = self.refused(f"MOV 0x79,#0xcf\nMOV 0x12,#{RAISE}\nMOVW SP,#0x0017\nMOVW A,#0x8801\n"
+                         "PUSHW A", before=4)
+        m.reg.sp, m.reg.i, m.reg.il = 0x0400, 1, 3
+        m.run(max_cycles=1)
+        self.assertEqual((m._counts().interrupts, m.reg.pc), (1, 0xA000))
+
+    def test_a_refused_step_neither_sleeps_nor_resets(self):
+        # An interrupt entry pushes PC to CMD and COUNT, and then LINES can't take CCR.
+        for command in (1, 2):
+            m = chip(f"MOV 0x79,#0xcf\nMOV 0x12,#{RAISE}\nMOVW SP,#0x0019\nJMP 0x9100\n"
+                     ".org 0x9100\nNOP\nNOP\nNOP")
+            m.run(max_instructions=4 + command)
+            m.reg.i, m.reg.il = 1, 3
+            stop = m.run(max_cycles=50)
+            self.assertEqual((stop.reason, stop.addr, stop.pc),
+                             ("unbuilt-mode", 0x16, 0x9100 + command))
+            asleep = ctypes.c_uint32()
+            m._library.f2mc8_get_asleep(m._handle, asleep)
+            self.assertEqual(asleep.value, 0, command)
+            m.reg.i = 0
+            m.run(max_instructions=1)
+            self.assertEqual((m._counts().resets, m.reg.pc), (1, 0x9101 + command))
+
+    def test_a_pin_moves_once_and_at_the_end(self):
+        m = chip("MOVW A,#0x01ff\nMOV 0x01,#1\nMOVW 0x00,A")
+        m.run(max_instructions=2)
+        m.record_pins("P00")
+        m.run(max_instructions=1)
+        self.assertEqual(pins(m), [("P00", RESET + 3 + 4 + 4)])
+
     def test_an_interrupt_entry_that_can_do_only_a_part(self):
         # PC goes to slots 2 and 1, but slot 0 can't take CCR.
         m = chip(f"MOV 0x79,#0xcf\nMOV 0x12,#{RAISE}\nMOVW SP,#0x0015\nMOVW A,#0x30\nMOVW PS,A\n"
@@ -918,6 +972,14 @@ class ResetTest(unittest.TestCase):
         m.reg.pc = 0x9015
         m.run_for(cycles=1000)
         self.assertEqual(len(m.log), 2)
+
+    def test_writes_after_it_in_the_same_step(self):
+        # A push that asks for the reset with its first byte. The second is still written.
+        m = chip("MOVW A,#0x0502\nMOVW SP,#0x0019\nPUSHW A")
+        m.log_register(0x17)
+        m.log_register(0x18)
+        self.assertEqual(m.run(max_cycles=100).reason, "reset")
+        self.assertEqual([(entry.addr, entry.value) for entry in m.log], [(0x18, 2), (0x17, 5)])
 
     def test_events_after_it_in_the_same_step(self):
         # Both events fall into DIVU, the reset 5 cycles after the last MOV. What comes after

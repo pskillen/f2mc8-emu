@@ -115,7 +115,7 @@ static bool is_built(const f2mc8 *m, uint32_t slot)
            (m->chip->uses[reg->use].block->built >> reg->reg & 1);
 }
 
-/* Some state that a program could have left. */
+/* Some state that a program could have left, with what its events have done since. */
 static void stir(f2mc8 *m, uint32_t *random)
 {
     int i;
@@ -129,6 +129,9 @@ static void stir(f2mc8 *m, uint32_t *random)
         if (is_built(m, slot) &&
             f2mc8_admit_write(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]))
             f2mc8_write_special(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]);
+        if (i < 200 && i % 8 == 0 && m->next_due != NEVER)
+            f2mc8_doze(m, &w, NEVER, UINT64_MAX);      /* to the next one */
+        m->reset_asked = NO_RESET;     /* it would keep all later events back */
     }
 }
 
@@ -168,19 +171,20 @@ static void try_pair(const char *chip, const f2mc8 *start, uint16_t first, uint1
                 f2mc8_write_special(&three, &alone, second, values[k]);
             }
         }
+        CHECK(alike(&one, start), name, values[i]);
     }
-    CHECK(alike(&one, start), name, 0);
 }
 
 static void try_pairs(const char *chip, f2mc8 *m)
 {
     static f2mc8 start;
-    uint32_t random = 41, slot, n;
+    uint32_t random = 41, requested = 0, slot, n;
 
-    for (n = 0; n < 4; n++) {
+    for (n = 0; n < 6; n++) {
         copy(&start, m);
         if (n > 0)
             stir(&start, &random);
+        requested += start.requests != 0;
         for (slot = 0; slot + 1 < REGISTERS; slot++) {
             const uint16_t addr = (uint16_t)SLOT_ADDRESS(slot);
 
@@ -190,6 +194,8 @@ static void try_pairs(const char *chip, f2mc8 *m)
             try_pair(chip, &start, (uint16_t)(addr + 1), addr);
         }
     }
+    /* A flag that is up is what a write can clear too early. */
+    CHECK(strcmp(chip, "test") != 0 || requested > 1, "requests", requested);
 }
 
 /*
@@ -239,6 +245,35 @@ static void try_events(const char *chip, f2mc8 *m)
         }
     }
     CHECK(strcmp(chip, "test") != 0 || happened > 100, "events", happened);
+}
+
+/* Every service that changes something, asked for in a rehearsal: nothing happens. */
+static void try_services(const char *chip, f2mc8 *m)
+{
+    static f2mc8 one, before;
+    const struct use *use = m->chip->uses;
+
+    while (use->block->slots == 0)
+        use++;
+    copy(&one, m);
+    f2mc8_book(&one, use, 0, one.time_ps + 1000000);
+    copy(&before, &one);
+#define NOTHING(call) \
+    do { \
+        one.rehearsal = true; \
+        call; \
+        one.rehearsal = false; \
+        CHECK(alike(&one, &before), #call, 0); \
+        copy(&one, &before); \
+    } while (0)
+    NOTHING(f2mc8_book(&one, use, 1, one.time_ps + 10));
+    NOTHING(f2mc8_cancel(&one, use, 0));
+    NOTHING(f2mc8_request(&one, use, 0, true));
+    NOTHING(f2mc8_set_level(&one, 2, 1));
+    NOTHING(f2mc8_ask_reset(&one, F2MC8_RESET_WATCHDOG));
+    NOTHING(f2mc8_sleep(&one));
+    NOTHING(f2mc8_drive(&one, 0, 1, 2));
+#undef NOTHING
 }
 
 /* ---- A chip ---- */
@@ -295,6 +330,8 @@ static void try_chip(const char *chip)
     }
     try_pairs(chip, m);
     try_events(chip, m);
+    if (strcmp(chip, "test") == 0)
+        try_services(chip, m);
     f2mc8_destroy(m);
 }
 
