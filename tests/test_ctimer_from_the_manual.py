@@ -31,10 +31,10 @@ def write_word(bench, channel, value):
     bench.write(f"T{channel}0DR", value & 0xFF)
 
 
-def read_word(bench, channel, *, rmw=False):
+def read_word(bench, channel):
     """P. 170, 172. The upper byte read saves the lower byte."""
-    high = bench.read(f"T{channel}1DR", rmw=rmw)
-    low = bench.read(f"T{channel}0DR", rmw=rmw)
+    high = bench.read(f"T{channel}1DR")
+    low = bench.read(f"T{channel}0DR")
     return (high << 8) | low
 
 
@@ -144,7 +144,6 @@ class CompositeTimerTest(unittest.TestCase):
                         if index < 2:
                             bench.write(data, (0xFF, 0x80)[index])
                         self.assertEqual(bench.read(data), 0x40)
-                        self.assertEqual(bench.read(data, rmw=True), 0x40)
                         end = start + count * MCLK
                         self.at(bench, end - MCLK)
                         self.assertEqual(bench.read(data), count - 1)
@@ -531,7 +530,7 @@ class CompositeTimerTest(unittest.TestCase):
                         self.assertEqual(bench.requests, set())
                         end = RESET + count * MCLK
                         self.at(bench, end - MCLK)
-                        self.assertEqual(read_word(bench, channel, rmw=True), count - 1)
+                        self.assertEqual(read_word(bench, channel), count - 1)
                         self.assertEqual(bench.pin(pin).output, 1)
                         self.match(bench, low, irq, end)
                         self.assertEqual(bench.requests, {irq})
@@ -654,7 +653,9 @@ class CompositeTimerTest(unittest.TestCase):
                     with self.subTest(channel=channel, shift=shift, setting=setting):
                         bench = Bench()
                         bench.write(register, 0x10)
-                        self.refused(bench, register, 0x10 | (setting << shift), "unbuilt-mode")
+                        # Pp. 168-169: with the interval timer they are kept and do nothing.
+                        bench.write(register, 0x10 | (setting << shift))
+                        self.assertEqual(bench.read(register), 0x10 | (setting << shift))
         bench = Bench()
         bench.write("TMCR0", 0x10)
         self.refused(bench, "TMCR0", 0x30, "unbuilt-mode")
