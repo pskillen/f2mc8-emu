@@ -73,7 +73,9 @@ on the sub-CR clock. Give the bench `main_cr_hz=4_200_000` or `sub_cr_hz=150_000
 
 - The first write of 5 to the low four bits starts it, each later one clears it. With any other
   value there, a write selects the clock as long as no watchdog runs, and does nothing once one
-  does (p. 105-109). The clock in the write that starts it is the one that counts.
+  does (p. 105-109). The clock in the write that starts it is the one that counts. P. 108 can also
+  be read as saying that only the very first write after a reset can start it; the steps on p. 105,
+  which select the clock before that, speak against it.
 - Clearing the time-base timer clears a watchdog that counts from it, and the clock too, so the
   reset then comes two whole periods later (p. 98). One on the sub-CR clock isn't touched.
 - While the processor sleeps it is cleared and stands still, unless the hardware started it with
