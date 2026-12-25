@@ -232,14 +232,14 @@ and titles below, and says which of them a test should worry about.
 - **Open:** MN702-00009 p. 26 gives an order in which they are waited for, but not whether a
   wait that has begun is broken off for a more urgent one, nor what happens if the program
   selects another mode meanwhile. The wait for the main clock can be a cycle longer than its
-  number, p. 31.
+  number, p. 31. The PLL's wait is given for 16 MHz only, p. 25.
 - **Choice:** one is waited for at a time. A wait that has begun is finished, unless its
   oscillator is switched off; then comes the next in order. A mode that is selected during a
   wait replaces the one before, whose oscillator stays on. The main clock takes the least
-  number.
+  number. The PLL takes 4,096 of its own cycles at every rate.
 - **Why:** there is one counter for all (p. 24), and nothing speaks of starting again.
 - **Marked when:** more than one oscillator is waited for, another mode is selected during a
-  wait, or the main clock is waited for.
+  wait, or the main clock is waited for. A wait for the PLL alone isn't marked, at any rate.
 - **Chip test:** switch two on at once, and time their ready bits.
 
 ### 22. How much a trim step changes
