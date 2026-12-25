@@ -208,8 +208,8 @@ typedef struct f2mc8_run_args {
  */
 
 /* One of max_cycles, max_instructions and until_ps must be given; until_ps is refused with F2MC8_E_UNSUPPORTED on chip
-   "cpu". A processor that sleeps for 10 seconds under max_instructions alone counts as F2MC8_STOP_ASLEEP. F2MC8_OK whenever
-   the machine ran, whatever the reason in `stop`. */
+   "cpu". A processor that sleeps for 10 seconds under max_instructions alone counts as F2MC8_STOP_ASLEEP.
+   F2MC8_OK whenever the machine ran, whatever the reason in `stop`. */
 int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop);
 
 typedef struct f2mc8_access {
