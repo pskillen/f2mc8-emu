@@ -403,6 +403,13 @@ class AssumedTest(unittest.TestCase):
                 self.assertEqual(self.last(*change, *read_7f, a=0x0101, rp=0, dp=0), ())
                 self.assertEqual(self.last(*change, NOP, read_r0, a=0x0808, rp=0, dp=0), ())
                 self.assertEqual(self.last(*change, read_r0, a=0x0808, rp=1, dp=0), ())
+                # An interrupt entry in between ends the doubt.
+                for next_code, a in (((read_r0,), 0x0808), (read_80, 0x0101)):
+                    self.last(*change, a=a, rp=0, dp=0)
+                    self.cpu.mem[0xFFFA:0xFFFC] = b"\xa0\x00"
+                    self.cpu.mem[0xA000 : 0xA000 + len(next_code)] = bytes(next_code)
+                    self.cpu.enter_interrupt(0)
+                    self.assertEqual(self.cpu.step_instruction().assumed, ())
         # Going on after an interrupt is what the saved PS is for.
         cpu = self.cpu
         cpu.mem[0x300:0x304] = b"\x09\x30\x90\x00"
