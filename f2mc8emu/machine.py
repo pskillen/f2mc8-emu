@@ -446,6 +446,10 @@ class Machine:
             stop_sp=sp or 0,
         )
         stop = lib.Stop()
+        # If the log got full just as the last run ended, the core would take this one for its
+        # continuation, and stop at a breakpoint at PC instead of passing it. A poke ends that,
+        # even one of no bytes.
+        self._library.f2mc8_poke(self._handle, 0, b"", 0)
         start = self._counts()
         while True:
             self._library.f2mc8_run(self._handle, args, stop)
