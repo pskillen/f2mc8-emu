@@ -567,7 +567,7 @@ class Machine:
 
     def _instruction_at(self, stop):
         """The instruction that a run stopped at, as text, or "" if it isn't all there."""
-        if stop.opcode is None or stop.reason == "not-started":
+        if stop.opcode is None:
             return ""
         data = b""
         for addr, info in enumerate(self._mem_info(stop.pc, min(3, 0x10000 - stop.pc)), stop.pc):
