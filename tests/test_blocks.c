@@ -332,6 +332,17 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
     NOTHING(f2mc8_sample(&one, use, TEST_PIN_IN));
+
+    /* This one only answers, and the same in a rehearsal. */
+    f2mc8_claim(&one, use, TEST_PIN_0 + 1, true);
+    f2mc8_claim(&one, use, TEST_PIN_OUT, true);
+    copy(&before, &one);
+    CHECK(f2mc8_claimed(&one, use->pins[TEST_PIN_0] / 8) == 0x02, "claimed", 0);
+    CHECK(f2mc8_claimed(&one, use->pins[TEST_PIN_OUT] / 8) == 0x80, "claimed", 1);
+    one.rehearsal = true;
+    CHECK(f2mc8_claimed(&one, use->pins[TEST_PIN_0] / 8) == 0x02, "claimed", 2);
+    one.rehearsal = false;
+    CHECK(alike(&one, &before), "claimed", 3);
 #undef NOTHING
 }
 
@@ -421,7 +432,7 @@ static void write_program(uint8_t *flash, uint32_t *random)
         {0x22, 0x3D, 0x80}, {0x23, 0x3D, 0x80}, {0x24, 0x5D, 0x80}, {0x25, 0x3D, 0x80},
         {0x19, 0x01, 0x80}, {0x1A, 0x87, 0x00}, {0x2A, 0x87, 0x01}, {0x1E, 0x0F, 0x00},
         {0x79, 0xFF, 0x00}, {0x7A, 0xFF, 0x00}, {0x7B, 0xFF, 0x00}, {0x18, 0x00, 0x01},
-        {0x00, 0xFF, 0x00}, {0x01, 0x3F, 0x00},
+        {0x00, 0xFF, 0x00}, {0x01, 0x3F, 0x00}, {0x30, 0xFF, 0x00}, {0x33, 0x0F, 0x00},
     };
     static const uint8_t routine[] = {0x85, 0x16, 0x03, 0x85, 0x26, 0x03, 0x30};
     uint32_t at, n;

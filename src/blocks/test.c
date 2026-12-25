@@ -12,7 +12,8 @@ struct state {
     uint8_t lines;
     uint8_t count;
     uint8_t level;                 /* what the slots do to their pins, a bit for each */
-    uint8_t out, in, changes, samples, pull;
+    uint8_t out, in, changes, samples, pull, heard;
+    uint8_t data, direction;       /* of its port, where the slots can claim their pins */
 };
 
 /* A setting. The block clears BOOKED when an event was the last one. */
@@ -69,6 +70,40 @@ static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
     *(struct state *)f2mc8_state(m, u) = start;
 }
 
+/*
+ * The pins that a plain read of the data shows, MN702-00009 p. 84: an input, or one that a
+ * peripheral has, whatever the direction. The other bits come from the latch, and for a bit
+ * instruction all of them do.
+ */
+static uint8_t shown(const f2mc8 *m, const struct use *u, const struct state *s)
+{
+    const uint32_t port = port_of(u);
+
+    return m->chip->ports[port].pins & ((uint8_t)~s->direction | f2mc8_claimed(m, port));
+}
+
+static bool admit_pins(const f2mc8 *m, const struct use *u, struct work *w, uint8_t pins)
+{
+    uint32_t pin;
+
+    for (pin = 8 * port_of(u); pins != 0; pin++, pins >>= 1)
+        if ((pins & 1) && !f2mc8_admit_pin(m, w, pin))
+            return false;
+    return true;
+}
+
+static uint8_t peek_data(const f2mc8 *m, const struct use *u, const struct state *s)
+{
+    const uint8_t pins = shown(m, u, s);
+    uint8_t value = s->data & (uint8_t)~pins;
+    uint32_t bit;
+
+    for (bit = 0; bit < 8; bit++)
+        if (pins >> bit & 1)
+            value |= (uint8_t)(f2mc8_peek_pin(m, 8 * port_of(u) + bit) << bit);
+    return value;
+}
+
 /* The bits that a program may set in the registers that aren't slots. */
 static uint8_t usable(const f2mc8 *m, const struct use *u, uint32_t reg)
 {
@@ -96,8 +131,13 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
     const struct state *s = f2mc8_state(m, u);
     const uint8_t value = access->value;
 
-    if (access->kind != F2MC8_WRITE)
-        return reg != TEST_LEVEL || access->rmw || f2mc8_admit_pin(m, w, u->pins[TEST_PIN_IN]);
+    if (access->kind != F2MC8_WRITE) {
+        if (access->rmw)
+            return true;
+        if (reg == TEST_DATA)
+            return admit_pins(m, u, w, shown(m, u, s));
+        return reg != TEST_LEVEL || f2mc8_admit_pin(m, w, u->pins[TEST_PIN_IN]);
+    }
     if (reg >= TEST_SLOT_0 && reg < TEST_LINES) {
         w->reason = F2MC8_STOP_RESERVED_SETTING;
         if ((value & CLOCK) > MCLK_32) {
@@ -150,6 +190,12 @@ static uint8_t peek(const f2mc8 *m, const struct use *u, uint32_t reg, bool rmw)
         return s->samples;
     case TEST_PULL:
         return s->pull;
+    case TEST_HEARD:
+        return s->heard;
+    case TEST_DATA:
+        return rmw ? s->data : peek_data(m, u, s);
+    case TEST_DIRECTION:
+        return s->direction;
     default:
         return s->setting[reg - TEST_SLOT_0];
     }
@@ -211,6 +257,14 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
         s->pull = value;
         f2mc8_pull_up(m, port_of(u), value);
         break;
+    case TEST_HEARD:
+        s->heard = value;
+        break;
+    case TEST_DATA:
+    case TEST_DIRECTION:
+        *(reg == TEST_DATA ? &s->data : &s->direction) = value;
+        f2mc8_drive(m, port_of(u), s->direction & (uint8_t)~s->data, s->direction & s->data);
+        break;
     default:
         reg -= TEST_SLOT_0;
         s->setting[reg] = value;
@@ -261,9 +315,9 @@ static void pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, ui
     struct state *s = f2mc8_state(m, u);
 
     (void)role;                        /* it listens to one only, and counts every change */
-    (void)level;
     (void)time_ps;
     s->changes++;
+    s->heard = (uint8_t)level;
     if (s->in & RAISES) {
         s->lines |= 1;
         f2mc8_request(m, u, 0, true);

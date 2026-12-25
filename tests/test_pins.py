@@ -10,6 +10,10 @@ The registers of a test block that have to do with pins, after those in test_tim
     +12     how many changes there were
     +13     what slots with action 5 have sampled there, the last one in bit 0
     +14     pull-ups on PA0 to PA3, or on PB0 to PB2
+    +15     what it was told last about that pin: 0 low, 1 high, 3 undecided
+
+PDRA and DDRA at 0030, and PDRB and DDRB at 0032, are the port that the slots of a block can take
+their pins from.
 
 Slot n toggles PAn or PBn, high first. PB3 is an open-drain pin.
 """
@@ -183,6 +187,48 @@ class LevelTest(unittest.TestCase):
         self.assertEqual(pin.output, None)
         bench.write("OUTA", 0x01)  # given back, and the port's data has changed meanwhile
         self.assertEqual(pin.output, 0)
+
+    def test_a_read_of_a_port(self):
+        # MN702-00009 p. 84: the latch for a pin that the port drives, the pin itself for an
+        # input and for one that a peripheral has, and always the latch for a bit instruction.
+        bench = Bench("test")
+        for name, level in (("PA0", 1), ("PA1", 0), ("PA2", 0)):
+            bench.pin(name).pull(level)
+        bench.write("DDRA", 0x08)
+        bench.write("PDRA", 0xFA)
+        self.assertEqual(bench.pin("PA3").output, 1)
+        self.assertEqual(bench.read("PDRA"), 0xF9)
+        self.assertEqual(bench.read("PDRA", rmw=True), 0xFA)
+        bench.write("SLOT3A", 0x30)  # a peripheral takes PA3 and lets it go
+        bench.pin("PA3").pull(0)
+        self.assertEqual(bench.read("PDRA"), 0xF1)
+        bench.write("DDRA", 0x00)
+        bench.write("SLOT3A", TOGGLE)
+        self.assertEqual(bench.read("PDRA"), 0xF9)
+        self.assertEqual(bench.read("PDRA", rmw=True), 0xFA)
+        # An output that the board shorts still reads as its latch, but the pin's trouble is told.
+        bench = Bench("test")
+        bench.write("PDRB", 0x01)
+        bench.write("DDRB", 0x07)
+        with self.assertRaisesRegex(StopError, "pin-floating.*") as caught:
+            bench.read("PDRB")
+        self.assertEqual(caught.exception.stop.pin, "PB3")
+        self.assertEqual(bench.read("PDRB", rmw=True), 0x01)
+        bench.write("DDRB", 0x0F)
+        self.assertEqual(bench.read("PDRB"), 0x01)  # no pin is asked, so none can float
+        self.assertEqual(bench.machine.notes, {})
+
+    def test_a_program_reads_a_port(self):
+        m = chip("MOV 0x31,#2\nMOV 0x30,#6\nMOV A,0x30\nSETB 0x30:3\nMOV A,0x30")
+        for name, level in (("PA0", 1), ("PA2", 0), ("PA3", 0)):
+            m.pin(name).pull(level)
+        m.run(max_instructions=3)
+        self.assertEqual(m.reg.a & 0xFF, 0x03)
+        m.run(max_instructions=1)
+        m.ram[0x100:0x102] = b"\x04\x07"
+        self.assertEqual((m.log, m.assumed.get(16, 0)), ([], 0))
+        m.run(max_instructions=1)
+        self.assertEqual(m.reg.a & 0xFF, 0x03)
 
     def test_two_claims(self):
         bench = Bench("test")

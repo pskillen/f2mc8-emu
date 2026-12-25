@@ -496,6 +496,13 @@ void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
  */
 bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role);
 /*
+ * The pins of a port that some block has claimed: a bit for each, whatever that block does to
+ * it. For admit and peek of a register that shows the port, where a pin that the port drives
+ * gives the latch and one that a peripheral has gives its level, MN702-00009 p. 84. It
+ * changes nothing. Within a step it answers for the time before the step's writes, as reads do.
+ */
+uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port);
+/*
  * The same for a register that shows a pin: the first in admit, for each pin, and the
  * second in peek. They take a pin's number.
  */

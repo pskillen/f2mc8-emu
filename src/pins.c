@@ -300,6 +300,11 @@ void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t leve
     settle_port(m, pin / 8);
 }
 
+uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port)
+{
+    return m->pins.claimed[port];
+}
+
 void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on)
 {
     const uint32_t pin = u->pins[role];

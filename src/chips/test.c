@@ -27,7 +27,7 @@ static const struct use uses[] = {
 };
 
 #define R(addr, name, reset, use, reg) [SLOT(addr)] = {name, reset, 0x00, 0x00, use, reg}
-#define TEST(addr, name, use) \
+#define TEST(addr, port_addr, name, use) \
     R(addr, "DLYH" name, 0x00, use, TEST_DELAY_HIGH), \
     R(addr + 1, "DLYL" name, 0x00, use, TEST_DELAY_LOW), \
     R(addr + 2, "SLOT0" name, 0x00, use, TEST_SLOT_0), \
@@ -42,13 +42,16 @@ static const struct use uses[] = {
     R(addr + 11, "LEVEL" name, 0x00, use, TEST_LEVEL), \
     R(addr + 12, "CHANGES" name, 0x00, use, TEST_CHANGES), \
     R(addr + 13, "SAMPLES" name, 0x00, use, TEST_SAMPLES), \
-    R(addr + 14, "PULL" name, 0x00, use, TEST_PULL)
+    R(addr + 14, "PULL" name, 0x00, use, TEST_PULL), \
+    R(addr + 15, "HEARD" name, 0x00, use, TEST_HEARD), \
+    R(port_addr, "PDR" name, 0x00, use, TEST_DATA), \
+    R(port_addr + 1, "DDR" name, 0x00, use, TEST_DIRECTION)
 
 static const struct io_register registers[REGISTERS] = {
     R(0x0000, "PDR0", 0x00, PORT, PORT_DATA),
     R(0x0001, "DDR0", 0x00, PORT, PORT_DIRECTION),
-    TEST(0x0010, "A", TEST_A),
-    TEST(0x0020, "B", TEST_B),
+    TEST(0x0010, 0x0030, "A", TEST_A),
+    TEST(0x0020, 0x0032, "B", TEST_B),
     R(0x0078, "", 0x00, UNMODELLED, 0),
     R(0x0079, "ILR0", 0xFF, INTERRUPTS, 0),
     R(0x007A, "ILR1", 0xFF, INTERRUPTS, 1),
