@@ -8,8 +8,9 @@ import unittest
 
 from f2mc8emu import Machine, StopError
 from f2mc8emu.testing import Bench
-from tests.test_clock import (BY_1, BY_16, CRYSTAL, MAIN, MAIN_CR, PLL, START, SUB_CR, US,
+from tests.test_clock import (BY_1, BY_16, CRYSTAL, FEED, MAIN, MAIN_CR, PLL, START, SUB_CR, US,
                               crystal_bench, program)
+from tests.test_devices import Follower
 
 RUNS_PORTS = 0xC3  # SYSC after a power-on, p. 606
 PINS = 46  # the assumption about a crystal without its pins
@@ -354,6 +355,232 @@ done:   JMP done
         self.assertEqual((bench.read("PDRF"), bench.read("PDRF", rmw=True)), (0, 3))
         bench.write("DDRF", 0x03)
         self.assertEqual((bench.read("PDRF"), bench.pin("PF0").output), (3, None))
+
+
+class ResetOutputTest(unittest.TestCase):
+    """PF2 is low from the reset, which acts at the end of an instruction, to the end of the waits.
+
+    P. 63 and 607. These are 256 µs, or 576 µs after a power-on or without the sub-CR clock. The 7
+    cycles of the reset itself come after them.
+    """
+
+    def moves(self, machine):
+        return [(change.time_ps, change.level) for change in machine.log if change.pin == "PF2"]
+
+    def do(self, bench, cause):
+        """Makes a reset. Gives the time at which it acts."""
+        if cause == "watchdog":
+            bench.write("SYCC", MAIN_CR | BY_1)
+            bench.write("WDTC", FEED)
+            bench.idle(ms=600, allow="reset")
+            return bench.machine.reset_ps
+        now = bench.time_ps
+        if cause == "software":
+            bench.write("STBC", 0x10, cycles=4, allow="reset")
+            return now + 4 * 4 * US
+        bench.reset(cause)
+        return now
+
+    def test_which_resets_and_which_bits(self):
+        for chip in ("mb95f636k", "mb95f636h"):
+            for bits in range(4):
+                for cause in ("power-on", "pin", "software", "watchdog"):
+                    with self.subTest(chip=chip, bits=bits, cause=cause):
+                        bench = Bench(chip)
+                        bench.write("PDRF", 0x04)  # p. 607: before bit 0 changes
+                        bench.write("SYSC", 0xC0 | bits)
+                        bench.machine.record_pins("PF2")
+                        begin = self.do(bench, cause)
+                        end = begin + (576 if cause == "power-on" else 256) * US
+                        self.assertEqual(bench.time_ps, end + 28 * US)
+                        # Only a power-on sets the two bits, and before it pulls the pin low.
+                        self.assertEqual(bench.read("SYSC"),
+                                         0xC3 if cause == "power-on" else 0xC0 | bits)
+                        is_reset_pin = bits & 1 or chip.endswith("h")
+                        low = cause == "power-on" or cause != "pin" and bits & 2 and is_reset_pin
+                        self.assertEqual(self.moves(bench.machine),
+                                         [(begin, 0), (end, None)] if low else [])
+                        self.assertIsNone(bench.pin("PF2").output)
+                        self.assertEqual(bench.machine.assumed.get(45, 0), 1 if low else 0)
+                        self.assertEqual(bench.machine.assumed.get(47, 0),
+                                         1 if low and cause != "power-on" and bits == 2 else 0)
+
+    def test_as_long_as_the_waits(self):
+        # p. 25 and 63
+        for main, sub, off in ((3_920_000, 100_000, False), (4_200_000, 50_000, True),
+                               (4_000_000, 150_000, True)):
+            bench = Bench(main_cr_hz=main, sub_cr_hz=sub)
+            bench.machine.record_pins("PF2")
+            if off:
+                bench.write("SYCC2", 0x01)
+            begin = bench.time_ps
+            bench.write("STBC", 0x10, allow="reset")
+            waits = 1024 * 10**12 // main + (32 * 10**12 // sub if off else 0)
+            self.assertEqual(self.moves(bench.machine), [(begin, 0), (begin + waits, None)])
+
+    def test_a_program_that_resets_itself(self):
+        m = Machine(image=program("NOP\nMOV 0x08,#0x10\nNOP"))
+        m.record_pins("PF2")
+        for _ in range(3):  # its bits are still there, so it goes low each time
+            m.log.clear()
+            begin = m.time_ps + 5 * 4 * US
+            self.assertEqual(m.run(max_cycles=100).reason, "reset")
+            self.assertEqual(self.moves(m), [(begin, 0), (begin + 256 * US, None)])
+
+    def test_a_watchdog_inside_an_instruction(self):
+        # The pin goes low when all others are released: at the end of the instruction.
+        late = set()
+        for shift in range(5):
+            m = Machine(image=program("MOV 0x01,#1\nMOV 0x0c,#5\n" + "NOP\n" * shift + """
+loop:   MOV 0x90,#1
+        JMP loop
+"""))
+            m.record_pins("PF2", "P00")
+            stop = m.run(max_ms=600)
+            self.assertEqual((stop.reason, stop.detail), ("reset", 2))
+            (_, driven), (released, none) = [(change.time_ps, change.level) for change in m.log
+                                             if change.pin == "P00"]
+            self.assertEqual((driven, none), (0, None))
+            self.assertEqual(self.moves(m), [(released, 0), (released + 256 * US, None)])
+            self.assertEqual(m.time_ps, released + 284 * US)
+            late.add(released - m.reset_ps)
+        self.assertGreater(len(late), 1)
+        self.assertTrue(all(0 <= time < 4 * 4 * US for time in late))
+
+    def test_a_device_is_told(self):
+        m = Machine(image=program("MOV 0x08,#0x10"))
+        both, listed = Follower(), Follower()
+        m.attach(both, "PF2")
+        m.attach(listed, recorded=["PF2"])
+        begin = m.time_ps + 4 * 4 * US
+        self.assertEqual(m.run(max_cycles=100).reason, "reset")
+        wanted = [(begin, "PF2", 0), (begin + 256 * US, "PF2", None)]
+        for device in (both, listed):
+            self.assertEqual([(c.time_ps, c.pin, c.level) for c in device.changes], wanted)
+        m.reset()
+        self.assertEqual([c.level for c in both.changes], [0, None, 0, None])
+
+    def test_a_board_that_holds_it_high(self):
+        m = Machine(image=program("MOV 0x08,#0x10"))
+        m.pin("PF2").drive(1)
+        self.assertEqual(m.run(max_cycles=100).reason, "reset")
+        stop = m.run(max_cycles=100)
+        self.assertEqual((stop.reason, stop.pin), ("pin-conflict", "PF2"))
+        for cause, bad in (("power-on", True), ("pin", False)):
+            bench = Bench()
+            bench.pin("PF2").drive(1)
+            bench.reset(cause)
+            if bad:
+                with self.assertRaises(StopError) as caught:
+                    bench.idle(1)
+                self.assertEqual(caught.exception.stop.reason, "pin-conflict")
+            bench.idle(1)  # it is over, and told once
+
+    def test_a_board_that_meets_it_in_the_middle(self):
+        # A driver to the supply that comes and goes during the waits. (from, to, short)
+        for on, off, short in ((0, 256, True), (10, 11, True), (255, 300, True), (256, 300, False),
+                               (-50, 0, False), (-50, 1, True)):
+            for by_program in (True, False):
+                with self.subTest(on=on, off=off, by_program=by_program):
+                    bench = Bench(image=program("NOP\n" * 20 + "MOV 0x08,#0x10"))
+                    m = bench.machine
+                    begin = m.time_ps + 24 * 4 * US
+                    m.pin("PF2").drive(1, at=begin + on * US)
+                    m.pin("PF2").release(at=begin + off * US)
+                    if by_program:
+                        self.assertEqual(m.run(max_cycles=100).reason, "reset")
+                        self.assertEqual(m.run(max_cycles=15).reason,
+                                         "pin-conflict" if short else "cycle-limit")
+                        continue
+                    bench.idle(20)
+                    bench.write("STBC", 0x10, cycles=4, allow="reset")
+                    if short:
+                        with self.assertRaises(StopError) as caught:
+                            bench.idle(15)
+                        self.assertEqual(caught.exception.stop.pin, "PF2")
+                    bench.idle(15)
+
+    def test_a_board_that_agrees(self):
+        # A resistor, or a driver to ground: no trouble, and afterwards the level is the board's.
+        for how, level in (("pull", 1), ("pull", 0), ("drive", 0)):
+            bench = Bench()
+            getattr(bench.pin("PF2"), how)(level)
+            for cause in ("power-on", "software"):
+                self.do(bench, cause)
+                bench.idle(1)
+                self.assertEqual((bench.pin("PF2").output, bench.pin("PF2").level), (None, level))
+            self.assertEqual(bench.machine.assumed[45], 2)
+
+    def test_it_is_marked_only_if_somebody_can_see_it(self):
+        def marks(prepare):
+            bench = Bench()
+            prepare(bench)
+            bench.reset("power-on")
+            return bench.machine.assumed.get(45, 0)
+
+        self.assertEqual(marks(lambda bench: None), 0)
+        self.assertEqual(marks(lambda bench: bench.machine.record_pins("PF1")), 0)
+        self.assertEqual(marks(lambda bench: bench.machine.record_pins("PF2")), 1)
+        self.assertEqual(marks(lambda bench: bench.machine.attach(Follower(), "PF2")), 1)
+        self.assertEqual(marks(lambda bench: bench.pin("PF2").pull(1)), 1)
+        self.assertEqual(marks(lambda bench: bench.wire("PF2", "P00")), 1)
+
+    def test_what_the_port_did_before(self):
+        # The port drives PF2 low. A power-on makes it the reset pin, and it stays low; another
+        # reset leaves it a port pin, which is released as all others.
+        for cause, stays in (("power-on", True), ("software", False)):
+            bench = Bench()
+            bench.machine.record_pins("PF2")
+            bench.write("PDRF", 0x04)
+            bench.write("SYSC", 0xC2)
+            bench.write("PDRF", 0x00)
+            bench.write("DDRF", 0x04)
+            now = bench.time_ps
+            begin = self.do(bench, cause)
+            self.assertEqual(self.moves(bench.machine),
+                             [(now, 0), (begin + 576 * US if stays else begin, None)])
+            # And during a reset the data and direction of the port don't matter, 002-04627 p. 52.
+            for data, direction in ((0, 0), (0, 4), (4, 0), (4, 4)):
+                bench = Bench()
+                bench.write("PDRF", data)
+                bench.write("DDRF", direction)
+                bench.machine.record_pins("PF2")
+                begin = self.do(bench, "software")
+                self.assertEqual(self.moves(bench.machine), [(begin, 0), (begin + 256 * US, None)])
+
+    def test_snapshots_around_a_reset(self):
+        # With trouble that isn't told yet, and a change of the board that comes in the waits.
+        image = program("""
+        MOV 0x01,#0x01
+        MOV R0,#3
+more:   MOV 0x00,#0x01
+        MOV 0x00,#0x00
+        DEC R0
+        BNZ more
+        MOV 0x08,#0x10
+""")
+        def go(m):
+            return m.run(max_instructions=1).reason
+
+        straight = Machine(image=image)
+        straight.record_pins("PF2", "P00")
+        straight.pin("PF2").pull(1)
+        for n in range(4):
+            straight.pin("PF2").drive(1, at=straight.time_ps + (300 * n + 250) * US)
+            straight.pin("PF2").release(at=straight.time_ps + (300 * n + 290) * US)
+        taken, ways = [], []
+        for _ in range(60):
+            taken.append(straight.snapshot())
+            ways.append(go(straight))
+        self.assertIn("reset", ways)
+        self.assertIn("pin-conflict", ways)
+        self.assertGreater(len(self.moves(straight)), 3)
+        for number, snapshot in enumerate(taken):
+            other = Machine(image=image)
+            other.restore(snapshot)
+            self.assertEqual([go(other) for _ in ways[number:]], ways[number:])
+            self.assertEqual(other.log, straight.log)
+            self.assertEqual(other.snapshot().core, straight.snapshot().core)
 
 
 if __name__ == "__main__":
