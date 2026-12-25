@@ -556,7 +556,7 @@ class Machine:
             raise ValueError(f"{reason} can't be passed over") from None
 
     def stop_on(self, reason) -> None:
-        """Stop at this kind of trouble from now on. All but "unbuilt-read" do so already."""
+        """Stop at this kind of trouble from now on. By default all but "unbuilt-read" do."""
         number = self._reason(reason)
         if number < lib.STOP_UNDEFINED_OPCODE:
             raise ValueError(f"{reason} isn't trouble, so it can't be set")

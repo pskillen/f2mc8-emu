@@ -17,7 +17,8 @@ its cycles, the pins it moved and the registers it wrote.
 There are no timers, serial ports, interrupts from peripherals or pin inputs. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`
-counts it; `stop_on("unbuilt-read")` makes it stop as well. [What is modelled](docs/blocks.md) has the list.
+counts it; `stop_on("unbuilt-read")` makes it stop as well.
+[What is modelled](docs/blocks.md) has the list.
 
 The core is C99 with no dependencies. The Python package that drives it uses only
 the standard library.
