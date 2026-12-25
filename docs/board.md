@@ -131,6 +131,9 @@ for level in (0, 1):
 - Another machine can take a snapshot too. It has to be the same chip, with devices of the same
   classes on the same pins, attached in the same order; and no function given to `at` may be
   waiting.
+- What a function given to `at` keeps for itself, such as a counter outside it, isn't in the
+  snapshot, and `restore` doesn't take it back. A device with `save` and `load` is the way to
+  have that.
 - What doesn't fit, or was damaged, raises `ValueError` and changes nothing.
 - A snapshot takes about 330 KB and the log's entries. It is for use within one session: another
   version of the library refuses it.

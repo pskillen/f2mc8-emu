@@ -94,9 +94,10 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-87 faults are in the parts that those two can't see: the run loop, stops, registers,
-memory areas, ports, the log, time, events, requests, sleep, pins, snapshots and the bench. The other tests must
-catch these.
+101 faults are in the parts that those two can't see: the run loop, stops, registers,
+memory areas, ports, the log, time, events, requests, sleep, pins, snapshots and the bench.
+The other tests must catch these. The last 8 break a rule for blocks or a table of the chip,
+which only the C tests see.
 
 ```sh
 make -j2 faults                             # all, in two halves
