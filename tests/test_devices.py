@@ -321,6 +321,31 @@ class ErrorTest(unittest.TestCase):
         self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
         self.assertIn("pin-floating", str(m.report().unusual))
 
+    def test_trouble_with_a_pin_and_an_error_in_a_function(self):
+        def fail(machine):
+            raise KeyError("lost")
+
+        for over in (False, True):
+            m = chip(TurnTest.PROGRAM)
+            pin, now = m.pin("P01"), m.time_ps
+            pin.drive(0)
+            if over:
+                m.at(now + 11 * CYCLE, lambda m: pin.release())
+            m.at(now + 11 * CYCLE, fail)
+            with self.assertRaises(KeyError) as caught:
+                m.run(max_instructions=5)
+            self.assertEqual(
+                caught.exception.__notes__[1:],
+                ["there was trouble with P01 too: if it isn't over, the next run tells"])
+            stop = m.run(max_instructions=2)
+            self.assertEqual(stop.reason, "instruction-limit" if over else "pin-conflict")
+        # Without trouble there is nothing to add.
+        m = chip(TurnTest.PROGRAM)
+        m.at(m.time_ps + 11 * CYCLE, fail)
+        with self.assertRaises(KeyError) as caught:
+            m.run(max_instructions=5)
+        self.assertEqual(len(caught.exception.__notes__), 1)
+
     def test_a_snapshot_between_the_error_and_the_next_run(self):
         m, bad, good = chip("MOV 0x01,#3\nNOP\nNOP"), self.Faulty(1), Follower()
         m.attach(bad, "P00")
