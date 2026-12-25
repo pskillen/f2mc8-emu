@@ -1,0 +1,240 @@
+"""The bench: accesses to registers without a program."""
+
+import random
+import re
+import unittest
+from pathlib import Path
+
+from f2mc8emu import StopError
+from f2mc8emu.testing import Bench
+from tests.test_pins import Echo
+from tests.test_time import CYCLE, chip
+
+# Registers of the test blocks with values that they take, and one of port 0's.
+STORES = (
+    [(base + 1, value) for base in (0x10, 0x20) for value in (1, 2, 3, 7, 40)]
+    + [(base + 2 + slot, 0x80 | action << 4 | more) for base in (0x10, 0x20) for slot in range(4)
+       for action in (0, 1, 2, 3, 5) for more in (0, 1, 8, 9)]
+    + [(0x19, 0x80), (0x19, 0x81), (0x19, 0x02), (0x1A, 1), (0x1A, 7), (0x2A, 3), (0x2A, 0x83)]
+    + [(0x1E, 5), (0x2E, 3), (0x16, 3), (0x26, 1), (0x00, 0x41), (0x01, 0x03), (0x7A, 0x9C)]
+)
+READS = [base + n for base in (0x10, 0x20) for n in range(15)] + [0x01, 0x7A]
+STATE = [addr for addr in READS if addr not in (0x17, 0x27)]  # reading those changes them
+
+
+class SameAsAProgramTest(unittest.TestCase):
+    def one(self, seed):
+        """Random stores, loads and NOPs, by a program and on the bench."""
+        rand = random.Random(seed)
+        source, steps = ["MOV 0x11,#3", "MOV 0x21,#2"], [("w", 0x11, 3), ("w", 0x21, 2)]
+        for _ in range(60):
+            match rand.randrange(4):
+                case 0:
+                    addr = rand.choice(READS)
+                    source.append(f"MOV A,{addr:#x}")
+                    steps.append(("r", addr, None))
+                case 1:
+                    source += ["NOP"] * (cycles := rand.randint(1, 9))
+                    steps.append(("idle", cycles, None))
+                case _:
+                    addr, value = rand.choice(STORES)
+                    source.append(f"MOV {addr:#x},#{value}")
+                    steps.append(("w", addr, value))
+        m, bench = chip("\n".join(source + ["NOP"] * 3), seed=seed), Bench("test", seed=seed)
+        for machine in (m, bench.machine):
+            machine.note("pin-floating")
+            machine.record_pins("PA0", "PA3", "PB0", "PB3", "P07", "P00")
+            machine.attach(Echo("P06"), "PA1")
+            machine.log_register(0x1A)
+            start = machine.time_ps
+            for n in range(20):
+                machine.pin("PB2").pull(n & 1, at=start + n * 11 * CYCLE + n)
+        counts = [0, 0]
+        for step, first, value in steps:
+            if step == "idle":
+                m.run(max_instructions=first)
+                bench.idle(first)
+            elif step == "r":
+                self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+                self.assertEqual(bench.read(first, cycles=3), m.reg.a & 0xFF, f"{first:x}")
+            else:
+                stop = m.run(max_instructions=1)
+                if stop.trouble:
+                    # Refused by both, and time stands still.
+                    with self.assertRaises(StopError) as caught:
+                        bench.write(first, value, cycles=4)
+                    theirs = caught.exception.stop
+                    self.assertEqual((theirs.reason, theirs.detail), (stop.reason, stop.detail))
+                    m.reg.pc += 3
+                    counts[0] += 1
+                else:
+                    bench.write(first, value, cycles=4)
+                    counts[1] += 1
+            self.assertEqual(m.time_ps, bench.time_ps)
+        states = [
+            ([(e.time_ps, *(getattr(e, n, None) for n in ("pin", "level", "addr", "value")))
+              for e in b.machine.log],
+             [b.read(addr) for addr in STATE], b.read("COUNTA"), b.read("COUNTB"), b.requests,
+             [b.pin(n).level for n in ("PA0", "PA1", "PA2", "PB1", "PB2", "PB3", "P07", "P06")])
+            for b in (self.as_bench(m), bench)
+        ]
+        self.assertEqual(*states)
+        return counts[1], len(states[0][0])
+
+    def as_bench(self, m):
+        bench = Bench("test")
+        bench.machine = m
+        return bench
+
+    def test_the_same_state(self):
+        made, logged = 0, 0
+        for seed in range(150):
+            with self.subTest(seed=seed):
+                writes, entries = self.one(seed)
+                made += writes
+                logged += entries
+        self.assertGreater(made, 2000)
+        self.assertGreater(logged, 2000)
+
+
+class BenchTest(unittest.TestCase):
+    def test_when_things_happen(self):
+        bench = Bench("test")
+        start = bench.time_ps
+        bench.write("DLYLA", 4)
+        bench.write("SLOT0A", 0xA0)
+        self.assertEqual((bench.time_ps, bench.read("SLOT0A")), (start, 0xA0))
+        bench.idle(3)
+        self.assertEqual((bench.requests, bench.time_ps), (set(), start + 3 * CYCLE))
+        bench.idle(1)
+        self.assertEqual((bench.requests, bench.read("SLOT0A")), ({9}, 0x20))
+        self.assertEqual(bench.read("COUNTA"), 1)
+        self.assertEqual(bench.read("COUNTA"), 0)
+
+    def test_an_access_that_takes_time(self):
+        # The event at the end of the write comes after it, as with a program: docs/time.md.
+        for cycles, count in ((3, 5), (4, 6), (5, 5)):
+            bench = Bench("test")
+            bench.write("DLYLA", 4)
+            bench.write("SLOT0A", 0x80)
+            bench.write("COUNTA", 5, cycles=cycles)
+            self.assertEqual(bench.read("COUNTA"), count, cycles)
+        # A read shows what was there when it began.
+        bench = Bench("test")
+        bench.write("DLYLA", 4)
+        bench.write("SLOT0A", 0x80)
+        self.assertEqual(bench.read("COUNTA", cycles=5), 0)
+        self.assertEqual(bench.read("COUNTA"), 1)
+
+    def test_running_to_a_time(self):
+        bench = Bench("test")
+        start = bench.time_ps
+        bench.run_to(start)
+        self.assertEqual(bench.time_ps, start)
+        bench.run_to(start + 1)
+        self.assertEqual(bench.time_ps, start + CYCLE)
+        bench.run_to(start + 10 * CYCLE)
+        self.assertEqual(bench.time_ps, start + 10 * CYCLE)
+        bench.idle(ms=1)
+        self.assertEqual(bench.time_ps, start + 260 * CYCLE)
+        with self.assertRaisesRegex(ValueError, "time_ps must be"):
+            bench.run_to(start)
+
+    def test_a_refused_access_changes_nothing(self):
+        bench = Bench("test")
+        for register, value, reason in (
+            ("SLOT0A", 0x81, "reserved-setting"), ("LINESA", 0x07, "unbuilt-mode"),
+            (0x0050, 0x00, "no-memory"), (0x9000, 0x00, "unbuilt"),
+        ):
+            with self.assertRaises(StopError) as caught:
+                bench.write(register, value, cycles=7)
+            stop = caught.exception.stop
+            self.assertEqual((stop.reason, stop.access, stop.value), (reason, "write", value))
+            self.assertRegex(str(caught.exception), "instead of writing")
+        with self.assertRaisesRegex(StopError, "instead of reading PDR0"):
+            bench.read("PDR0")
+        self.assertEqual(bench.read("PDR0", rmw=True), 0)
+        self.assertEqual(bench.machine.cycles, 7)  # of the reset
+        self.assertEqual(bench.read("SLOT0A"), 0)
+        bench.write("LINESA", 0x07, allow="unbuilt-mode")
+        self.assertEqual(bench.read("LINESA"), 0)
+
+    def test_what_an_access_leads_to(self):
+        bench = Bench("test")
+        bench.write("DLYLA", 1)
+        with self.assertRaisesRegex(StopError, "reset.*instead of writing 02 to CMDA") as caught:
+            bench.write("CMDA", 2)
+        self.assertEqual(caught.exception.stop.reason, "reset")
+        self.assertEqual(bench.read("DLYLA"), 0)
+        bench.write("CMDA", 2, allow="reset")
+        bench.write("DLYLA", 5)
+        bench.write("SLOT0A", 0xC0)  # a reset by an event
+        with self.assertRaisesRegex(StopError, "watchdog"):
+            bench.idle(20)
+        bench.write("CMDA", 1)  # sleep is the processor's, which does nothing here
+        bench.idle(1)
+
+    def test_a_conflict_that_an_access_ends(self):
+        bench = Bench("test")
+        bench.pin("P07").drive(0)
+        with self.assertRaisesRegex(StopError, "pin-conflict"):
+            bench.write("OUTA", 0x81)
+        self.assertEqual(bench.read("OUTA", allow="pin-conflict"), 0x81)  # it was made
+        with self.assertRaisesRegex(StopError, "pin-conflict"):
+            bench.idle(1)
+        bench.write("OUTA", 0x80)
+        bench.idle(1)
+
+    def test_functions_and_devices(self):
+        bench, echo, times = Bench("test"), Echo(), []
+        bench.machine.attach(echo, "PA0")
+        start = bench.time_ps
+        bench.machine.at(start + 5 * CYCLE, lambda m: times.append(m.time_ps))
+        bench.write("DLYLA", 3)
+        bench.write("SLOT0A", 0xB0)
+        bench.idle(3)
+        self.assertEqual((len(echo.told), bench.pin("P06").level), (1, 1))
+        bench.idle(3)
+        self.assertEqual(times, [start + 5 * CYCLE])
+        bench.machine.at(bench.time_ps, lambda m: bench.write("DLYLA", 1))
+        with self.assertRaisesRegex(RuntimeError, "can't run"):
+            bench.idle(1)
+
+    def test_a_long_time_with_a_log(self):
+        bench = Bench("test")
+        bench.machine.record_pins("PA0")
+        bench.write("DLYLA", 1)
+        bench.write("SLOT0A", 0xB8)
+        bench.idle(20_000)
+        self.assertEqual(len(bench.machine.log), 20_000)
+        bench.machine.log_limit = 20_000
+        for call in (lambda: bench.idle(1), lambda: bench.read("DLYLA")):
+            with self.assertRaisesRegex(StopError, "log-limit"):
+                call()
+
+    def test_real_chip(self):
+        bench = Bench()
+        bench.write("DDR0", 0x01)
+        self.assertEqual((bench.pin("P00").output, bench.requests), (0, set()))
+        bench.write(0x0100, 7)
+        self.assertEqual(bench.read(0x0100), 7)
+        bench.reset("pin")
+        self.assertEqual(bench.pin("P00").output, None)
+
+    def test_arguments(self):
+        bench = Bench("test")
+        for call, text in (
+            (lambda: bench.write("NONE", 0), "no register 'NONE'"),
+            (lambda: bench.write(-1, 0), "no register -1"),
+            (lambda: bench.write("DLYLA", 256), "0 to 255"),
+            (lambda: bench.read("DLYLA", cycles=33), "0 to 32"),
+            (lambda: bench.read("DLYLA", allow="nonsense"), "no stop reason"),
+            (lambda: bench.idle(), "either"),
+            (lambda: bench.idle(1, ms=1), "either"),
+            (lambda: bench.idle(0), "at least 1"),
+            (lambda: bench.idle(ms=-1), "above 0"),
+        ):
+            with self.assertRaisesRegex(ValueError, text):
+                call()
+        with self.assertRaisesRegex(ValueError, "keeps no time"):
+            Bench("cpu")
