@@ -253,7 +253,7 @@ class Bench:
 
     @property
     def time_ps(self) -> int:
-        """Picoseconds since the bench was made."""
+        """Picoseconds since the first power-on; making the bench has waited for it."""
         return self.machine.time_ps
 
     @property

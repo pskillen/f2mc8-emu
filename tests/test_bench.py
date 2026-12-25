@@ -361,7 +361,7 @@ class PageTest(unittest.TestCase):
 
     def test_its_numbers(self):
         bench = Bench("test")
-        self.assertEqual(bench.time_ps, 604_000_000)
+        self.assertEqual(bench.time_ps, 604_000_000)  # since the power-on, and not since now
         # "The first edge of the machine clock divided by 8 comes one cycle after": slot 0 with
         # the clock over 8 and a delay of 1.
         bench.write("DLYLA", 1)
@@ -419,6 +419,33 @@ class PageTest(unittest.TestCase):
         bench.write("LINESA", 0, cycles=4)
         bench.write("COUNTA", 7)
         self.assertEqual((by_program.read("COUNTA"), bench.read("COUNTA")), (8, 7))
+
+    def test_a_word_whose_second_byte_is_refused(self):
+        # Slot 0 takes a 1, but slot 1 no 7 with the clock divided by more than 32.
+        m = chip("MOVW A,#0x0107\nMOVW 0x12,A")
+        m.run(max_instructions=1)
+        by_program, bench = Bench("test"), Bench("test")
+        by_program.machine = m
+        before = m.time_ps
+        self.assertEqual(m.run(max_instructions=1).reason, "reserved-setting")
+        self.assertEqual((by_program.read("SLOT0A"), m.time_ps - before), (0, 0))
+        before = bench.time_ps
+        bench.write("SLOT0A", 0x01, cycles=4)
+        with self.assertRaises(StopError) as caught:
+            bench.write("SLOT1A", 0x07)
+        self.assertEqual(caught.exception.stop.access, "write")
+        self.assertEqual((bench.read("SLOT0A"), bench.time_ps - before), (1, 4 * CYCLE))
+
+    def test_a_wired_output_that_is_released(self):
+        # It floats, unless its pull-up in the chip is on.
+        bench = Bench("test")
+        bench.wire("P07", "PA0")
+        bench.write("OUTA", 0x80)
+        self.assertEqual(bench.pin("PA0").level, 0)
+        bench.write("OUTA", 0x82)
+        self.assertEqual(bench.pin("PA0").level, None)
+        bench.write("PULLA", 0x01)
+        self.assertEqual((bench.pin("P07").output, bench.pin("P07").level), (None, 1))
 
     def test_a_bit_instruction_with_an_event_inside(self):
         # The page's way, against a program: one repeat of slot 0 ends inside SETB.

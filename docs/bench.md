@@ -118,8 +118,11 @@ bench.write(0x0100, 0x12, cycles=4)      # MOVW dir,A: 4 cycles
 bench.write(0x0101, 0x34)
 ```
 
-One thing differs from a program: what is due exactly at the end comes between the two writes
-here, and after both of them there.
+Two things differ from a program:
+
+- What is due exactly at the end comes between the two writes here, and after both of them there.
+- If the second byte is refused, the first has been written here already, or read with its side
+  effects, and a write's cycles have passed. There the whole instruction does nothing.
 
 **A bit instruction** is `read(..., rmw=True)`, then `write` with the changed value. SETB and CLRB
 take 4 cycles, and they go with the write:
@@ -143,7 +146,7 @@ RAM can be read and written too, by address. Reading RAM that nothing has writte
 - **`bench.run_to(time_ps, *, allow=())`** passes cycles until `bench.time_ps` is `time_ps`, or
   later by less than a cycle. A time that is over raises `ValueError`; the present one does
   nothing.
-- **`bench.time_ps`** is the time since the bench was made.
+- **`bench.time_ps`** is the time since the first power-on, so it doesn't begin at 0.
 
 Everything that a peripheral does by itself happens at its own exact time, in order. When the call
 returns, everything has happened that was due up to and including `bench.time_ps`. So if a flag
@@ -205,8 +208,8 @@ made, `bench.reset` with either cause, and one that a peripheral or a program's 
   - A pull-up in the chip shows only in `level`: 1 while `output` is `None` and the board does
     nothing. If the board pulls such a pin to ground, `level` is `None`.
 - **`bench.wire(name, other)`** connects two pins for good. A wire takes no time: both pins
-  always have one level. If neither side drives it, as when a wired output is released, it
-  floats: give it a resistor with `pull`.
+  always have one level. If nothing drives or pulls it, as when a wired output is released
+  whose pull-up in the chip is off, it floats: give it a resistor with `pull`.
 - **`bench.reset(cause)`** resets the chip, by `"power-on"` or by `"pin"`, the reset pin. Time
   goes on, through the oscillator's wait of 256 µs, or 576 µs after a power-on, and 7 cycles.
   What the board does to the pins stays.
@@ -271,9 +274,9 @@ self.assertEqual((stop.reason, stop.register), ("unbuilt", "TBTC"))
 A register that isn't modelled can still be read as long as nothing has written it: it gives its
 reset value. Those with bits that no document gives a reset value for can't, and stop with
 `unbuilt`: PLLC, SYCC, SYCC2, RSRR, WDTC, ECCR, CRTH, CRTL, CRTDA, WDTH, WDTL, FSR, FSR3, and
-OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the dictionary `bench.machine.notes` counts that under `"unbuilt-read"`. So a test
-of a register's reset value passes even without a peripheral behind it. To exclude that, assert
-`bench.machine.notes == {}`.
+OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the dictionary
+`bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset value
+passes even without a peripheral behind it. To exclude that, assert `bench.machine.notes == {}`.
 
 **`allow`** names one reason, or several in a tuple, for which no error is raised:
 `bench.idle(100, allow="reset")`. The call then returns where it was stopped. A refused read
