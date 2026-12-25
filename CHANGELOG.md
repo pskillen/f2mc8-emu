@@ -19,5 +19,7 @@
 - A second model of the processor, `ref/refcpu.py`, written by an AI model of another vendor
   from the documents without sight of the core. `make check` compares some random steps,
   `make compare` 10 million. `make faults` plants faults to see that the checks notice.
+- `make f2mc8dasm` compares the disassembler with f2mc8dasm, a separate program, on every
+  opcode.
 - A numbered list of assumptions, each marked by the core when a run relies on it.
 - Build, test and packaging skeleton.

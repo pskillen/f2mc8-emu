@@ -38,3 +38,15 @@ jobs:
         with:
           persist-credentials: false
       - run: make sanitize
+
+  # The only job that installs anything: another disassembler, at the commit in the file.
+  f2mc8dasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m venv build/venv
+      - run: build/venv/bin/pip install --no-cache-dir -r tests/f2mc8dasm.txt
+      - run: make f2mc8dasm F2MC8DASM=build/venv/bin/f2mc8dasm

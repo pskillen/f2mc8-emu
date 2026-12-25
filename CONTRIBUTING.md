@@ -43,6 +43,19 @@ make check
 make sanitize
 ```
 
+After a change to `isa/f2mc8fx.toml` or to the disassembler, also compare it with
+[f2mc8dasm](docs/accuracy.md#another-disassembler), a separate program. A job in CI does
+the same. This downloads it, at the commit that `tests/f2mc8dasm.txt` names:
+
+```sh
+python3 -m venv build/venv
+build/venv/bin/pip install -r tests/f2mc8dasm.txt
+make f2mc8dasm F2MC8DASM=build/venv/bin/f2mc8dasm
+```
+
+If the two differ, find the page that says which is right. Don't look the answer up in
+the other program's source, and don't change our table only to agree with it.
+
 C code is C99 and must compile without warnings under the flags in the
 `Makefile`. Python code uses only the standard library and supports Python 3.11.
 

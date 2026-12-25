@@ -158,5 +158,6 @@ The text of a `StopError` has the instruction at PC, from the same function.
 The assembler, the disassembler and the processor all use
 [`isa/f2mc8fx.toml`](../isa/f2mc8fx.toml), so an error there would be in all three, and going
 from one to another wouldn't show it. `tests/test_asm.py` therefore also has bytes written by
-hand from the manual. The package has a copy of the names in `f2mc8emu/_opcodes.py`; run
+hand from the manual, and `make f2mc8dasm` compares the disassembler with
+[another one](accuracy.md#another-disassembler). The package has a copy of the names in `f2mc8emu/_opcodes.py`; run
 `make opcodes` after a change to the table.
