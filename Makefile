@@ -19,7 +19,7 @@ SANITIZED_C_TEST = build/sanitize/test_interface
 SETTINGS = build/settings
 TEST = $(PYTHON) -m unittest discover -s tests -t .
 
-.PHONY: all check sanitize clean FORCE
+.PHONY: all check sanitize opcodes clean FORCE
 
 all: $(LIBRARY)
 
@@ -66,6 +66,9 @@ sanitize: $(SANITIZED) $(SANITIZED_C_TEST)
 	LD_PRELOAD="$$runtime" ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1 F2MC8_EXPECT_SANITIZERS=1 \
 	F2MC8_LIBRARY=$(SANITIZED) $(TEST)
+
+opcodes:
+	$(PYTHON) -m tools.gen_opcodes
 
 clean:
 	rm -rf build

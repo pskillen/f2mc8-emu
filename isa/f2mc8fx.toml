@@ -1,6 +1,8 @@
 # The F2MC-8FX instruction set, one row for each of the 256 opcodes.
 #
 # tools/gen_decoder.py checks this file and turns it into the C decoder.
+# tools/gen_opcodes.py puts the names into the Python package, for f2mc8emu.asm: run
+# `make opcodes` after a change here.
 #
 # A row is: opcode, name, operand form, length in bytes, table cycles, flags,
 # T, AH, data accesses, operation.
@@ -426,3 +428,8 @@ pages = [261]
 rows = [
   [0x44, "undefined", "-", 1, 1, "-----", "-", "-", "-", "undefined"],
 ]
+
+[[alias]]
+title = "Second names of branches, for the assembler."
+pages = [65, 73, 75, 79, 234]
+names = { BEQ = "BZ", BNE = "BNZ", BLO = "BC", BHS = "BNC" }
