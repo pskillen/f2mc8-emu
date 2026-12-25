@@ -73,11 +73,11 @@ self.assertNotIn(15, m.assumed)
 
 It also says nothing about an image without a mode byte (13), which wouldn't start on a chip.
 
-**Code that reads PS**, to save it or to change a bank, relies on 1 or 2 each time, unless H
-comes straight from ADDC, SUBC (not ADDCW or SUBCW) or MOVW PS,A, or the read is the first
-instruction of a call. A test of such code expects that, with `[1]` or `[2]` in the place of
-`[5]` above. It then no longer notices a DAA or DAS that relies on the same assumption, so
-test decimal sums on a machine of their own.
+**Code that reads PS**, to save it or to change a bank, relies on 1 or 2 nearly each time. It
+doesn't when H comes straight from ADDC, SUBC (not ADDCW or SUBCW) or MOVW PS,A, or when the
+read is the first instruction of a call. A test of such code expects the assumption, with
+`[1]` or `[2]` in the place of `[5]` above. It then no longer notices a DAA or DAS that relies
+on the same one, so test decimal sums on a machine of their own.
 
 `what` is one of these:
 
@@ -129,8 +129,9 @@ Four of these were close:
 - **13** keeps a program from starting, but only until the test calls a routine or sets a
   register. From then on `run` runs the program as if it had started. So a wrong byte in an
   image must be seen: the report shows it as soon as the image is loaded, and goes on when
-  another is loaded on top. A `.bin` file that is filled up with FF has a wrong one too, even
-  if it holds a single routine: leave the filling out.
+  another is loaded on top. Its count is that of the resets that read such a byte; while
+  there are none, the line says "no reset has read one yet". A `.bin` file that is filled up
+  with FF has a wrong one too, even if it holds a single routine: leave the filling out.
 - **15 can change a result**, unlike the others in the first half: on a chip with a delay,
   the instruction would use the old bank. But a warning in most real programs would teach
   people to ignore the second half. So the report always shows how often it was relied on,

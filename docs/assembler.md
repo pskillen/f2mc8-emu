@@ -120,6 +120,7 @@ to be worked out to the last:
 
 The F2MC-8 assembler of ASxxxx takes much the same source, and most of what differs is an
 error in one of the two. Four things are not: both accept them, and read them differently.
+This was found by running version V06.10, not by reading its source.
 
 | Source | Here | ASxxxx |
 |---|---|---|
