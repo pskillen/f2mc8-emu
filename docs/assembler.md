@@ -116,6 +116,26 @@ to be worked out to the last:
 | `^` | |
 | `\|` | |
 
+## If you know ASxxxx
+
+The F2MC-8 assembler of ASxxxx takes much the same source, and most of what differs is an
+error in one of the two. Four things are not: both accept them, and read them differently.
+
+| Source | Here | ASxxxx |
+|---|---|---|
+| `MOV A,x` or `MOVW A,x`, with `x = 5` further **down** | `ext`, 3 bytes | `dir`, 2 bytes |
+| the same with a **label** `x:` further up, at an address up to `0xFF` | `dir`, 2 bytes | `ext`, 3 bytes |
+| `6 & 3 ^ 1` | `&` first: 3 | `^` first: 2 |
+| `.dw -7/2`, also with `%` and `>>` | with the sign, rounded down: `0xFFFC` | as 16 bits without a sign: `0x7FFC` |
+
+The first two change the length and the cycles, and from `0x80` up also the address if DP
+isn't 0. Storing with `MOV x,A` or `MOVW x,A` is the same. A plain number, and a constant
+defined further up, are `dir` in both. Parentheses settle the third.
+
+ASxxxx wants a negative offset as `@IX+-5`. That works here too, so write it for source that
+goes through both. ASxxxx also cuts a number that is too big without a word, where this
+assembler gives an error.
+
 ## Errors
 
 `assemble` raises `AssemblyError` at the first mistake it finds. Its `line`, `text` and `reason`
@@ -158,5 +178,6 @@ The text of a `StopError` has the instruction at PC, from the same function.
 The assembler, the disassembler and the processor all use
 [`isa/f2mc8fx.toml`](../isa/f2mc8fx.toml), so an error there would be in all three, and going
 from one to another wouldn't show it. `tests/test_asm.py` therefore also has bytes written by
-hand from the manual. The package has a copy of the names in `f2mc8emu/_opcodes.py`; run
-`make opcodes` after a change to the table.
+hand from the manual, and `make f2mc8dasm` compares the disassembler with [another
+one](accuracy.md#another-disassembler). The package has a copy of the names in
+`f2mc8emu/_opcodes.py`; run `make opcodes` after a change to the table.

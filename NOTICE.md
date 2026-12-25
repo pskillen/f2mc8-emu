@@ -19,9 +19,12 @@ above, and are the numbers printed on the pages, not the ones a PDF viewer shows
 
 ## Tools
 
-None yet. The disassembler f2mc8dasm is planned as a test-time tool only, to
-compare its output with this project's. It would be run as a separate program;
-none of its code would be included.
+One, for a test only: [f2mc8dasm](https://github.com/mnaberez/f2mc8dasm), a
+disassembler for F2MC-8 chips by Mike Naberezny, under the BSD 3-Clause licence.
+Thank you: it is a second opinion on every opcode. `make f2mc8dasm` runs it as a
+separate program and compares what it prints with this project's disassembler. None
+of its code or tables is included or was read to write this project, and nothing
+here needs it to build, run or pass `make check`.
 
 ## Trademarks
 

@@ -27,7 +27,10 @@ COMPARE = $(COMPARE_PARTS:%=compare-%)
 FAULT_PARTS = 1 2
 FAULTS = $(FAULT_PARTS:%=faults-%)
 
-.PHONY: all check compare $(COMPARE) faults $(FAULTS) sanitize opcodes clean FORCE
+# The command that runs f2mc8dasm, which isn't part of this project.
+F2MC8DASM = f2mc8dasm
+
+.PHONY: all check compare $(COMPARE) faults $(FAULTS) f2mc8dasm sanitize opcodes clean FORCE
 
 all: $(LIBRARY)
 
@@ -68,11 +71,16 @@ $(COMPARE): compare-%: $(LIBRARY)
 	F2MC8_LIBRARY=$(LIBRARY) $(PYTHON) -m tests.compare \
 		--steps $(COMPARE_STEPS) --part $*/$(words $(COMPARE_PARTS))
 
-# Plants faults in copies of the library, which it builds itself.
+# Plants faults in copies of the library, which it builds itself. The package it
+# uses needs the library as well.
 faults: $(FAULTS)
 
-$(FAULTS): faults-%:
+$(FAULTS): faults-%: $(LIBRARY)
 	$(PYTHON) -m tests.faults --part $*/$(words $(FAULT_PARTS))
+
+# Not part of check, which needs nothing from outside. CONTRIBUTING.md says how to install it.
+f2mc8dasm: $(LIBRARY)
+	F2MC8_LIBRARY=$(LIBRARY) $(PYTHON) -m tests.f2mc8dasm --tool "$(F2MC8DASM)"
 
 # Python itself isn't instrumented, so the AddressSanitizer runtime has to be
 # preloaded. Leak checking is off there because it would report Python's own

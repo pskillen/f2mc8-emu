@@ -11,6 +11,7 @@ around the processor is in [`blocks.md`](blocks.md).
 |---|---|---|---|
 | [Instruction cases](test-cases.md): 1,026 single steps with their expected results, written from the documents without sight of the emulator | `make check` | slips in the emulator | a misreading that the emulator and the cases share; whatever no case touches |
 | Comparison with a second model: random steps on both | `make check`, some seconds; `make compare`, 10 million steps | slips and misreadings that only one of the two has, in combinations nobody thought of | what both read wrongly in the same way, and errors in the documents |
+| [Another disassembler](#another-disassembler), f2mc8dasm, on every opcode | `make f2mc8dasm`, which needs that program | a wrong name, operand or length in the instruction table | what an instruction does, its flags and its cycles |
 | Arithmetic: all products, quotients multiplied back, sums taken back, decimal sums | `make check` | wrong results and carries, whatever a document says | which register or flag a result belongs in |
 | Planted faults: 82 faults in the processor, one at a time | `make faults` | checks that can't see | kinds of fault that aren't on the list |
 
@@ -93,6 +94,33 @@ memory areas, ports and the log. The other tests must catch these.
 make -j2 faults                             # all, in two halves
 python3 -m tests.faults --only 7            # one, with what it was caught by
 ```
+
+## Another disassembler
+
+The processor, the assembler and the disassembler here share one instruction table, so they
+would all agree on a wrong row. [f2mc8dasm](https://github.com/mnaberez/f2mc8dasm) was
+written by somebody else, for real firmware. It was made for the older F2MC-8L family and
+labels its output so, though its author lists the F2MC-8FX as well.
+[`tests/f2mc8dasm.py`](../tests/f2mc8dasm.py) gives both the same bytes: each of the 256
+opcodes, and a second time, with other values, the 99 that have operand bytes behind them.
+All branches are tried forwards and backwards. These must agree for each:
+
+- the length;
+- the instruction;
+- the kind and value of each operand, with labels and symbols resolved to addresses.
+
+For the undefined opcode 44, both must show one byte of data.
+
+It shows that two programs read the same bytes as the same instructions. It shows nothing
+about what an instruction does, its flags or its cycles. Both tables may rest on the same
+manual, so a mistake in it could be in both. And f2mc8dasm prints an offset from IX as a
+plain byte: that it has a sign is taken from the manual (002-07004 p. 41).
+
+An opcode that f2mc8dasm didn't reach, or printed as data, is an error, and so is a line of
+its output that the script can't read. The few differences in spelling that are allowed are
+in one list at the top of the script, each with its reason. `make check` runs the comparison
+against made-up output, with wrong rows in the table, to see that it notices them.
+[CONTRIBUTING](../CONTRIBUTING.md#tests) says how to install f2mc8dasm and run it.
 
 ## The chip around the processor
 
