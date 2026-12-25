@@ -154,6 +154,11 @@ the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 | 22 How much a trim step changes | second | everything after it runs at a speed that a chip hardly has exactly, serial ports too |
 | 23 A watchdog whose sub-CR clock is switched off | second | whether a watchdog still works at all; no sound program does this |
 | 24 How soon a sleep begins and ends | first | the program goes on earlier or later by a part of a millisecond |
+| 25 A pin that a peripheral drives, read while its direction bit is 1 | second | the program sees another level |
+| 26 The level of an input that is switched off | second | the program or a peripheral sees another level, and most likely AIDRL was forgotten |
+| 27 Port register bits without a pin | second | the program sees bits that may not be there |
+| 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
+| 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
 
 Some of these were close:
 

@@ -375,7 +375,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(bench.time_ps - before, 256_000_000 + 7 * CYCLE)
         bench.reset("power-on")
         self.assertEqual(bench.time_ps - before, (256 + 576) * 10**6 + 14 * CYCLE)
-        self.assertEqual(bench.read("PDR0", allow="unbuilt-mode"), 0)
+        self.assertEqual(bench.read("PDR0", allow="pin-floating"), 0)
 
     def test_a_register_that_isnt_modelled(self):
         bench = Bench()
@@ -386,7 +386,7 @@ class PageTest(unittest.TestCase):
         stopped = set()
         for name in bench._addresses:
             try:
-                bench.read(name, allow="unbuilt-mode")
+                bench.read(name, allow="pin-floating")
             except StopError as error:
                 self.assertEqual(error.stop.reason, "unbuilt")
                 stopped.add(name)

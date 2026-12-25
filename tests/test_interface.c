@@ -168,7 +168,7 @@ static void test_errors(void)
     args.max_cycles = 1;
     args.flags = F2MC8_RUN_STOP_SP;
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_ARG);
-    args.flags = 16;
+    args.flags = 32;
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_ARG);
     args.flags = 0;
     args.until_ps = 1;
@@ -669,6 +669,46 @@ static void test_two_watched_pins(void)
     f2mc8_destroy(m);
 }
 
+/* Trouble with a pin comes after a change and before a limit, and can be announced first. */
+static void test_announced_trouble(void)
+{
+    static const uint8_t code[] = {0x85, 0x01, 0x01, 0x00, 0x00};    /* MOV 0x01,#1; NOP; NOP */
+    int turns;
+
+    for (turns = 0; turns < 4; turns++) {
+        const uint32_t lets_go = turns & 1, announces = turns >> 1;
+        f2mc8_run_args args = {.size = sizeof args, .max_instructions = 1,
+                               .flags = announces ? F2MC8_RUN_ANNOUNCES : 0};
+        f2mc8_stop stop = {.size = sizeof stop};
+        f2mc8_counts counts = {.size = sizeof counts};
+        f2mc8 *m = NULL;
+        uint32_t pin, turn;
+
+        CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+        start_at(m, 0x100, 0x400, code, sizeof code);
+        pin = pin_named(m, "P00");
+        CHECK(f2mc8_pin_watch(m, pin, 1) == F2MC8_OK);
+        CHECK(f2mc8_pin_drive(m, pin, F2MC8_HIGH, 0) == F2MC8_OK);
+        CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK);
+        CHECK(stop.reason == F2MC8_STOP_PIN && stop.detail == pin && stop.value == 0);
+        /* The trouble is still there, and no step is made. */
+        for (turn = 0; announces && turn < 2; turn++) {
+            CHECK((turn ? f2mc8_run : f2mc8_idle)(
+                      m, &(f2mc8_run_args){.size = sizeof args, .max_cycles = 1,
+                                           .flags = F2MC8_RUN_ANNOUNCES}, &stop) == F2MC8_OK);
+            CHECK(stop.reason == F2MC8_STOP_PIN && stop.detail == pin && stop.value == 1);
+        }
+        CHECK(f2mc8_get_counts(m, &counts) == F2MC8_OK && counts.instructions == 1);
+        if (lets_go)
+            CHECK(f2mc8_pin_drive(m, pin, F2MC8_RELEASED, 0) == F2MC8_OK);
+        args.flags = 0;
+        CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK);
+        CHECK(stop.reason == (lets_go ? F2MC8_STOP_INSTRUCTIONS : F2MC8_STOP_PIN_CONFLICT));
+        CHECK(stop.pc == 0x103 + lets_go);
+        f2mc8_destroy(m);
+    }
+}
+
 /* A run goes on after a stop for a pin, and counts its stop address where it starts. */
 static void test_a_stop_address_after_a_pin(void)
 {
@@ -944,10 +984,11 @@ int main(void)
     test_a_reset_with_a_full_log();
     test_watched_pins();
     test_two_watched_pins();
+    test_announced_trouble();
     test_a_stop_address_after_a_pin();
     test_pin_and_bench_arguments();
     test_log_entry_sizes();
-    test_random_code_on("mb95f636k", 0x17D);   /* all but division, unbuilt-read and two more */
+    test_random_code_on("mb95f636k", 0x107D);  /* no block has a mode that this version lacks */
     test_random_code_on("test", 0x13D);
     test_struct_sizes();
     test_seed_decides_memory();

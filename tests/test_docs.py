@@ -96,7 +96,7 @@ class DocsTest(unittest.TestCase):
                     exec(code, names)
                     if "class Inverter" in code:
                         inverted = names["m"]
-        self.assertEqual([("text", output.getvalue())], [b for b in blocks if b[0] == "text"])
+        self.assertEqual(output.getvalue(), "".join(b[1] for b in blocks if b[0] == "text"))
         inverted.ram[0x100:0x106] = bytes((0x85, 0x01, 0x01, 0x85, 0x00, 0x01))
         inverted.reg.pc = 0x100
         for output in (1, 0):

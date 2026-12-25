@@ -32,12 +32,16 @@ class PortTest(unittest.TestCase):
         bench.pin("P05").drive(0)
         self.assertEqual(bench.read("PDR0", rmw=True), 0x20)
 
-    def test_what_is_not_modelled(self):
-        """A plain read shows the pins, which this version can't do yet."""
+    def test_a_plain_read_shows_the_pins(self):
+        """P. 84. Nothing decides the level of a pin that is left open."""
         bench = Bench()
+        bench.write("DDR1", 0xDF)                  # all but P15 are outputs
+        bench.pin("P15").pull(1)
+        self.assertEqual(bench.read("PDR1"), 0x20)
+        bench.pin("P15").pull(None)
         with self.assertRaises(StopError) as caught:
-            bench.read("PDR0")
-        self.assertEqual(caught.exception.stop.reason, "unbuilt-mode")
+            bench.read("PDR1")
+        self.assertEqual(caught.exception.stop.reason, "pin-floating")
 
 
 if __name__ == "__main__":
@@ -212,6 +216,11 @@ made, `bench.reset` with either cause, and one that a peripheral or a program's 
   A driver beats a resistor. Without `at` this happens at once; `at` is a time like
   `bench.time_ps`, not before the present, and may be in the middle of a cycle. Up to 1,024 such
   changes can wait.
+  - `level` is that of the pin itself. A program or a peripheral can see another one: the inputs of
+    P00 to P07 are switched off until their bits in AIDRL are 1, and are low until then for both.
+    Set them before a test uses an input there, such as the LIN-UART's on P04.
+  - A plain read of a port asks all its inputs, and one that floats is trouble. Give the others a
+    level with `pull` or make them outputs. [`board.md`](board.md#what-a-program-reads) has more.
   - An open-drain pin is never driven high: with data 1 its `output` is `None`. These are P12,
     P60, P61 and PF2 (002-04627 p. 9 and 11).
   - A pull-up in the chip shows only in `level`: 1 while `output` is `None` and the board does
@@ -312,9 +321,10 @@ are over:
 - `bench.time_ps` and `stop.time_ps` are later: the end of the cycle in which the reset happened,
   and then 256 µs and 7 cycles. That is so for every reset but a power-on, whether a peripheral, a
   write or the reset pin made it.
-- The chip lets go of its pins at the end of that cycle, before the waits.
-- PF2 stays as it is: the reset output, which a chip pulls low during such a reset, isn't modelled
-  ([clocks.md](clocks.md#the-watchdog)). Don't wait for that pulse in a test.
+- The chip lets go of its pins at the end of that cycle, before the waits. That includes PF2: the
+  [reset output](blocks.md#pins), which can hold it low on a chip, is missing. `output` stays
+  `None`, `level` is what the board makes of it, and neither the log nor a device gets a change.
+  Don't wait for that pulse in a test.
 - The cause is in `stop.detail`. With `allow="reset"` there is no error and no `stop`, but
   `reset_ps` is there all the same.
 

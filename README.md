@@ -11,14 +11,15 @@ It was written to test firmware for an MB95F636K-based handset.
 **Single routines can be tested; whole firmware can't yet.** Every F2MC-8FX
 instruction works, with its cycle count, flags and memory accesses, and so do
 interrupt entry and reset. The chip has its memory map, all its registers by name,
-and port outputs. You can load an image, call a routine in it, and see its result,
+and its ports. You can load an image, call a routine in it, and see its result,
 its cycles, the pins it moved and the registers it wrote.
 
 Time passes with the cycles, and a test can do something [at a given time](docs/time.md).
 [Devices](docs/board.md) written in Python can watch what the chip does to its pins and
-answer. A machine can go back to a snapshot.
+answer, and a program reads the answer: [`examples/keypad.py`](examples/keypad.py) has a keypad
+and a program that scans it. A machine can go back to a snapshot.
 The [clocks](docs/clocks.md), the time-base timer, sleep, resets and the watchdog work.
-There are no other timers, serial ports, interrupts from pins or pin inputs yet. A
+There are no other timers, serial ports or interrupts from pins yet. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`
 counts it; `stop_on("unbuilt-read")` makes it stop as well.

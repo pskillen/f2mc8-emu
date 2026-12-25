@@ -629,7 +629,7 @@ class DeviceTest(unittest.TestCase):
             library.__dict__.update({name: getattr(m._library, name) for name in (
                 "f2mc8_poke", "f2mc8_get_counts", "f2mc8_log_take", "f2mc8_reason_name",
                 "f2mc8_mem_info", "f2mc8_get_regs", "f2mc8_pin_name", "f2mc8_pin_find",
-                "f2mc8_pin_drive")})
+                "f2mc8_pin_drive", "f2mc8_idle")})
             library.f2mc8_run = lambda *args: (calls.append(1), run(*args))
             m._library = library
             m.run_for(cycles=1000)

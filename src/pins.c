@@ -33,19 +33,48 @@ static void put(uint8_t *side, uint32_t pin, bool on)
 static uint32_t level_of(const f2mc8 *m, uint32_t pin)
 {
     const struct pins *p = &m->pins;
-    bool low = false, high = false, down = false, up = false;
+    uint32_t low = 0, high = 0, down = 0, up = 0;
     uint32_t at = pin;
 
     do {
-        low |= is_set(p->low, at) || is_set(p->board_low, at);
-        high |= is_set(p->high, at) || is_set(p->board_high, at);
-        down |= is_set(p->board_down, at);
-        up |= is_set(p->pull_up, at) || is_set(p->board_up, at);
+        const uint32_t port = at / 8, bit = BIT(at);
+
+        low |= (p->low[port] | p->board_low[port]) & bit;
+        high |= (p->high[port] | p->board_high[port]) & bit;
+        down |= p->board_down[port] & bit;
+        up |= (p->pull_up[port] | p->board_up[port]) & bit;
         at = p->wired[at];
     } while (at != pin);
     if (low || high)
         return low && high ? F2MC8_CONFLICT : high ? F2MC8_HIGH : F2MC8_LOW;
-    return up == down ? F2MC8_FLOATING : up ? F2MC8_HIGH : F2MC8_LOW;
+    return !up == !down ? F2MC8_FLOATING : up ? F2MC8_HIGH : F2MC8_LOW;
+}
+
+/*
+ * The same for all pins of a port at once: the high ones, and those that nothing decides,
+ * conflicts included.
+ */
+static uint8_t high_pins(const f2mc8 *m, uint32_t port, uint8_t *undecided)
+{
+    const struct pins *p = &m->pins;
+    const uint32_t low = p->low[port] | p->board_low[port];
+    const uint32_t high = p->high[port] | p->board_high[port];
+    const uint32_t up = p->pull_up[port] | p->board_up[port], down = p->board_down[port];
+    uint32_t is_high = (high & ~low) | (up & ~down & ~low);
+    uint32_t is_neither = (high & low) | (~(high | low) & ~(up ^ down));
+    uint32_t wired = p->on_wires[port], pin;
+
+    for (pin = 8 * port; wired != 0; pin++, wired >>= 1) {
+        if (wired & 1) {
+            const uint32_t level = level_of(m, pin);
+
+            is_high = (is_high & ~BIT(pin)) | (level == F2MC8_HIGH ? BIT(pin) : 0);
+            is_neither = (is_neither & ~BIT(pin)) |
+                         (level == F2MC8_HIGH || level == F2MC8_LOW ? 0 : BIT(pin));
+        }
+    }
+    *undecided = (uint8_t)is_neither;
+    return (uint8_t)is_high;
 }
 
 static uint32_t output_of(const f2mc8 *m, uint32_t pin)
@@ -109,20 +138,25 @@ static uint32_t lowest(uint64_t pins)
     return pin;
 }
 
+uint32_t f2mc8_pin_in_trouble(const f2mc8 *m)
+{
+    const struct pins *p = &m->pins;
+
+    return p->clashed != 0 ? lowest(p->clashed) : p->doubled != 0 ? lowest(p->doubled) : p->floated;
+}
+
 uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w)
 {
     struct pins *p = &m->pins;
 
+    w->detail = f2mc8_pin_in_trouble(m);
     if (p->clashed != 0) {
         w->reason = F2MC8_STOP_PIN_CONFLICT;
-        w->detail = lowest(p->clashed);
         renew_conflicts(m);
     } else if (p->doubled != 0) {
         w->reason = F2MC8_STOP_RESERVED_SETTING;
-        w->detail = lowest(p->doubled);
     } else {
         w->reason = F2MC8_STOP_PIN_FLOATING;
-        w->detail = p->floated;
         p->floated = NO_PIN;
         review(p);
     }
@@ -133,16 +167,20 @@ uint32_t f2mc8_tell_moved(f2mc8 *m, struct work *w)
 {
     w->reason = F2MC8_STOP_PIN;
     w->detail = m->pins.moved_first;
+    w->value = 0;
     m->pins.moved_first = NO_PIN;
     return w->reason;
 }
 
 /* ---- Changes ---- */
 
-/* What a block is told: it can't tell a conflict from a floating pin. */
-static uint32_t heard(uint32_t level)
+/*
+ * What a block is told: it can't tell a conflict from a floating pin, and hears nothing but
+ * a low one while the input is switched off.
+ */
+static uint32_t heard(uint32_t level, bool closed)
 {
-    return level == F2MC8_CONFLICT ? F2MC8_FLOATING : level;
+    return closed ? F2MC8_LOW : level == F2MC8_CONFLICT ? F2MC8_FLOATING : level;
 }
 
 static void tell_blocks(f2mc8 *m, uint32_t pin, uint32_t level)
@@ -166,6 +204,14 @@ static void tell_blocks(f2mc8 *m, uint32_t pin, uint32_t level)
     m->pins.telling = false;
 }
 
+/* A peripheral waits for edges of a pin that is high, and can't see that: assumption 26. */
+static void note_closed(f2mc8 *m, uint32_t pin)
+{
+    if (is_set(m->pins.closed, pin) && m->pins.listeners[pin] != 0 &&
+        m->pins.level[pin] == F2MC8_HIGH)
+        m->assumed[ASSUME_CLOSED_INPUT]++;
+}
+
 /* Something about this pin has changed, and with it perhaps the level of its wire. */
 static void look(f2mc8 *m, uint32_t pin)
 {
@@ -181,8 +227,13 @@ static void look(f2mc8 *m, uint32_t pin)
             if (m->event_ps != NEVER)
                 p->moved |= MARK(at);
             follow_conflict(m, at, before, level);
-            if (heard(level) != heard(before))
-                tell_blocks(m, at, heard(level));
+            if (p->listeners[at] != 0) {
+                const bool closed = is_set(p->closed, at);
+
+                if (heard(level, closed) != heard(before, closed))
+                    tell_blocks(m, at, heard(level, closed));
+                note_closed(m, at);
+            }
         }
         at = p->wired[at];
     } while (at != pin);
@@ -206,9 +257,8 @@ __attribute__((noinline)) static void follow(f2mc8 *m, uint32_t n, uint32_t move
     uint32_t pin;
 
     assert(!p->telling);
-    for (pin = 8 * n; moved != 0; pin++, moved >>= 1) {
-        if (!(moved & 1))
-            continue;
+    for (; moved != 0; moved &= moved - 1) {
+        pin = 8 * n + (uint32_t)__builtin_ctz(moved);
         if (is_set(p->recorded, pin) || is_set(p->watched, pin))
             f2mc8_log(m, F2MC8_LOG_PIN, pin, 0, output_of(m, pin));
         if (is_set(p->watched, pin) && p->moved_first == NO_PIN)
@@ -262,6 +312,28 @@ void f2mc8_pull_up(f2mc8 *m, uint32_t port, uint8_t pins)
     for (pin = 8 * port; moved != 0; pin++, moved >>= 1)
         if (moved & 1)
             look(m, pin);
+}
+
+void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins)
+{
+    struct pins *p = &m->pins;
+    uint32_t moved = p->closed[port] ^ pins, pin;
+
+    if (m->rehearsal)
+        return;
+    assert(!p->telling && m->event_ps == NEVER);
+    p->closed[port] = pins;
+    for (pin = 8 * port; moved != 0; pin++, moved >>= 1) {
+        const bool closed = is_set(p->closed, pin);
+        const uint32_t level = p->level[pin];
+
+        /* Without a listener the level may be an old one. */
+        if (!(moved & 1) || p->listeners[pin] == 0)
+            continue;
+        note_closed(m, pin);
+        if (heard(level, closed) != heard(level, !closed))
+            tell_blocks(m, pin, heard(level, closed));
+    }
 }
 
 void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
@@ -323,6 +395,8 @@ void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on)
     assert(role < u->block->roles && u->block->pin != NULL);
     attend(m, pin);
     m->pins.listeners[pin] = (uint16_t)(on ? others | bit : others);
+    if (on)
+        note_closed(m, pin);
 }
 
 /* The same for the same pin at the same time, however often somebody looks. */
@@ -333,20 +407,45 @@ static bool any_bit(const f2mc8 *m, uint32_t pin)
     return f2mc8_next_random(&x) >> 63;
 }
 
+uint8_t f2mc8_peek_pins(const f2mc8 *m, uint32_t port, uint8_t pins)
+{
+    uint8_t undecided;
+    uint8_t value = high_pins(m, port, &undecided);
+    uint32_t pin;
+
+    pins &= (uint8_t)~m->pins.closed[port];
+    undecided &= pins;
+    for (pin = 8 * port; undecided != 0; pin++, undecided >>= 1)
+        if ((undecided & 1) && any_bit(m, pin))
+            value |= (uint8_t)BIT(pin);
+    return value & pins;
+}
+
+bool f2mc8_admit_pins(const f2mc8 *m, struct work *w, uint32_t port, uint8_t pins)
+{
+    const uint8_t closed = m->pins.closed[port];
+    uint8_t undecided;
+    const uint8_t high = high_pins(m, port, &undecided);
+
+    if (high & closed & pins)
+        f2mc8_rests_on(w, ASSUME_CLOSED_INPUT);
+    pins &= (uint8_t)~closed;
+    w->sampled |= (uint64_t)pins << 8 * port;
+    if ((undecided & pins) == 0 || !f2mc8_stops(m, w, F2MC8_STOP_PIN_FLOATING))
+        return true;
+    w->value = undecided & pins;
+    w->detail = 8 * port + lowest(w->value);
+    return false;
+}
+
 bool f2mc8_peek_pin(const f2mc8 *m, uint32_t pin)
 {
-    const uint32_t level = level_of(m, pin);
-
-    return heard(level) == F2MC8_FLOATING ? any_bit(m, pin) : level == F2MC8_HIGH;
+    return f2mc8_peek_pins(m, pin / 8, (uint8_t)BIT(pin)) != 0;
 }
 
 bool f2mc8_admit_pin(const f2mc8 *m, struct work *w, uint32_t pin)
 {
-    w->sampled |= MARK(pin);
-    if (heard(level_of(m, pin)) != F2MC8_FLOATING || !f2mc8_stops(m, w, F2MC8_STOP_PIN_FLOATING))
-        return true;
-    w->detail = pin;
-    return false;
+    return f2mc8_admit_pins(m, w, pin / 8, (uint8_t)BIT(pin));
 }
 
 bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role)
@@ -354,7 +453,11 @@ bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role)
     const uint32_t pin = u->pins[role];
 
     assert(role < u->block->roles);
-    if (!m->rehearsal && level_of(m, pin) == F2MC8_FLOATING) {
+    if (m->rehearsal)
+        return f2mc8_peek_pin(m, pin);
+    if (is_set(m->pins.closed, pin)) {
+        m->assumed[ASSUME_CLOSED_INPUT] += level_of(m, pin) == F2MC8_HIGH;
+    } else if (level_of(m, pin) == F2MC8_FLOATING) {
         if (m->policy[F2MC8_STOP_PIN_FLOATING] == F2MC8_POLICY_NOTE)
             m->notes[F2MC8_STOP_PIN_FLOATING]++;
         else if (m->pins.floated == NO_PIN)
@@ -552,6 +655,8 @@ int f2mc8_pin_wire(f2mc8 *m, uint32_t pin, uint32_t other)
     next = m->pins.wired[pin];
     m->pins.wired[pin] = m->pins.wired[other];
     m->pins.wired[other] = next;
+    put(m->pins.on_wires, pin, true);
+    put(m->pins.on_wires, other, true);
     look(m, pin);
     return F2MC8_OK;
 }

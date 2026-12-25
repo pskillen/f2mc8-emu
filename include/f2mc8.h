@@ -146,7 +146,8 @@ uint8_t *f2mc8_memory(f2mc8 *m);
 #define F2MC8_STOP_RESET             7u    /* the program or a watchdog reset the chip: detail has the cause. The
                                               reset has happened, and the next run starts from the vector */
 #define F2MC8_STOP_ASLEEP            8u    /* the processor sleeps, and nothing will wake it */
-#define F2MC8_STOP_PIN               9u    /* a watched pin has changed: detail is the first one. Run on after it */
+#define F2MC8_STOP_PIN               9u    /* a watched pin has changed: detail is the first one. Run on after it. See
+                                              F2MC8_RUN_ANNOUNCES too */
 
 /* From 32: trouble. */
 #define F2MC8_STOP_UNDEFINED_OPCODE 32u
@@ -179,7 +180,7 @@ typedef struct f2mc8_stop {
     uint16_t addr;                         /* the address in question */
     uint8_t opcode;                        /* the byte at pc, if that is memory */
     uint8_t access;                        /* F2MC8_READ, _WRITE or _FETCH; 0 if none */
-    uint8_t value;                         /* what was to be written */
+    uint8_t value;                         /* what was to be written; of a read of floating pins: their bits in the port */
     uint8_t reserved[5];
     uint64_t cycles;
     uint64_t cycles_with_extras;
@@ -225,12 +226,16 @@ typedef struct f2mc8_run_args {
                                               sleep as long as it has been */
 #define F2MC8_RUN_PAUSES   8u              /* until_ps is only a pause, after which the caller goes on: it is no limit
                                               that lets a processor sleep for more than 10 seconds */
+#define F2MC8_RUN_ANNOUNCES 16u            /* trouble with a pin isn't told, but ends the run with F2MC8_STOP_PIN and 1 in
+                                              value; detail is the pin. The caller can move pins at that moment, and the
+                                              next run without this flag tells what is left */
 
 /*
  * What happens between two steps, in this order:
- * 1. A run ends if it has to: not started, a reset by a block, log full, trouble with a pin, max_cycles,
- *    max_instructions, until_ps, a watched pin that has changed. So the run in which a block reset the chip says so,
- *    whatever else it meets, and no other run does.
+ * 1. A run ends if it has to: not started, a reset by a block, log full, a watched pin that has changed, trouble with
+ *    a pin, max_cycles, max_instructions, until_ps. So the run in which a block reset the chip says so, whatever else
+ *    it meets, and no other run does. A conflict that the caller ends before the next run, at the moment at which it
+ *    began, is none.
  * 2. One step: an interrupt entry if one is due, otherwise the end of the run at stop_pc, otherwise one instruction.
  *    While the processor sleeps, time goes on to the next event instead. Reads see the chip as it was when the step
  *    began, and what a read does besides, such as clearing a flag, is done with it.

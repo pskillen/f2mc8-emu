@@ -94,11 +94,11 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-149 faults are in the parts that those two can't see: the run loop, stops, registers,
+184 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45. The other tests must catch these.
-Another 9 are about a full log in C, a rule for blocks or a table of the chip, which only the C
-tests see.
+Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
+the C tests see.
 
 ```sh
 make -j2 faults                             # all, in two halves
@@ -156,14 +156,25 @@ Python's fractions.
 
 `tests/test_clock_from_the_manual.py` has 53 more tests of the same. A model of another maker than
 the emulator's wrote them from the manuals alone, without sight of the code. They found one mistake
-in the emulator, which is corrected. Where a page leaves a point open, or a time is rounded, some
-of their expected values were widened since; comments there say why.
+in the emulator, which is corrected. They were changed since, in four ways that comments there
+explain. Where a page leaves a point open, or a time is rounded, some expected values are wider.
+What CRTH, CRTL and CRTDA hold without bytes in flash is now this emulator's own choice, so it
+isn't checked against anything. One test has another image, whose trim leaves the clock above 0 Hz.
+And the test of the reset output is left out until [that](blocks.md#pins) is modelled.
 
-`make speed` measures how fast three programs run. It fails if one of them runs slower than
+`make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
 
 ## The chip around the processor
 
-Its registers, ports and memory areas have one source, the manuals, and no second
+`tests/test_ports.py` puts each of the 29 pins through all combinations of its direction, data
+and pull-up bits, AIDRL, settings of SYSC and seven things that the board can do, and
+compares output, level and both kinds of reads with a small model written from the pages. It
+also writes all 256 values to every port register. `tests/test_ports_from_the_manual.py` was
+written from the manuals by another maker's model, which hadn't seen the code.
+`tests/test_clocks_and_pins.py` has what the ports and the clocks do together: pins that move while
+the clock changes, a watchdog reset in the middle of a keypad scan, and snapshots of both.
+
+The registers, ports and memory areas have one source, the manuals, and no other second
 model. Tests in `tests/test_machine.py` follow the pages, so a page that was misread
 once can be wrong in both the emulator and its test.

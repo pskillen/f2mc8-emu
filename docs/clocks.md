@@ -73,7 +73,9 @@ on the sub-CR clock. Give the bench `main_cr_hz=4_200_000` or `sub_cr_hz=150_000
 
 - The first write of 5 to the low four bits starts it, each later one clears it. With any other
   value there, a write selects the clock as long as no watchdog runs, and does nothing once one
-  does (p. 105-109). The clock in the write that starts it is the one that counts.
+  does (p. 105-109). The clock in the write that starts it is the one that counts. P. 108 can also
+  be read as saying that only the very first write after a reset can start it; the steps on p. 105,
+  which select the clock before that, speak against it.
 - Clearing the time-base timer clears a watchdog that counts from it, and the clock too, so the
   reset then comes two whole periods later (p. 98). One on the sub-CR clock isn't touched.
 - While the processor sleeps it is cleared and stands still, unless the hardware started it with
@@ -91,10 +93,8 @@ A reset by the watchdog, or by the program through STBC, ends the run with the r
 After a power-on, EXTS and WDTR are undefined on a chip (p. 68), and the seed sets them here. So
 WDTR may be 1 then without any reset by a watchdog.
 
-**The reset output isn't modelled.** On a chip a reset by the watchdog or by the program pulls PF2
-low for a while (p. 63 and 104), as that pin is the reset output after a power-on (p. 606-607). Here
-PF2 doesn't move, and nothing in the log, the notes or the report says so. How long the pulse is
-isn't clear either: p. 33 has 3 machine cycles, p. 63 and 104 the whole reset.
+On a chip such a reset also pulls PF2 low for a while. Here it doesn't: that
+[reset output](blocks.md#pins) is missing.
 
 ## Sleep
 

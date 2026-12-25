@@ -2,7 +2,7 @@
 
 | Page | Status | Covers |
 |---|---|---|
-| [`assumptions.md`](assumptions.md) | written, for the processor | points the documents leave open, and the choice made for each |
+| [`assumptions.md`](assumptions.md) | written | points the documents leave open, and the choice made for each |
 | [`report.md`](report.md) | written | what a test result rests on: `Machine.report()`, and what in it is unusual |
 | [`time.md`](time.md) | written | time, events, the order of things between two instructions, interrupts, sleep |
 | [`clocks.md`](clocks.md) | written | the machine clock, its waits and trim, the time-base timer, the watchdog, sleep |
@@ -10,7 +10,7 @@
 | [`test-cases.md`](test-cases.md) | written | the format of the instruction test cases, and how to run them |
 | [`accuracy.md`](accuracy.md) | written, for the processor | how the emulator is checked, and what that can't show |
 | [`blocks.md`](blocks.md) | written | which on-chip peripherals and registers are modelled, and how far |
-| [`board.md`](board.md) | written; programs can't read pins yet | the two sides of a pin, devices that answer the chip, snapshots |
+| [`board.md`](board.md) | written | the two sides of a pin, what a program reads, devices that answer the chip, a keypad, snapshots |
 | [`bench.md`](bench.md) | written | testing a peripheral without a program: all calls, times and stops |
 | `peers.md` | planned | how to connect something to the chip's serial lines |
 

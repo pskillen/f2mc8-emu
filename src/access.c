@@ -32,11 +32,16 @@ static const struct use *use_of(const f2mc8 *m, const struct io_register *reg)
     return &m->chip->uses[reg->use];
 }
 
+static bool has_built(const struct block *block, const struct io_register *reg)
+{
+    return block->built >> reg->reg & 1;
+}
+
 static bool is_built(const f2mc8 *m, uint16_t addr)
 {
     const struct io_register *reg = register_at(m, addr);
 
-    return addr == PSH_ADDRESS || (use_of(m, reg)->block->built >> reg->reg & 1);
+    return addr == PSH_ADDRESS || has_built(use_of(m, reg)->block, reg);
 }
 
 /*
@@ -82,25 +87,22 @@ __attribute__((noinline)) static bool admits_after(f2mc8 *m, struct work *w,
     return yes;
 }
 
-static bool admits(f2mc8 *m, struct work *w, uint16_t addr, uint8_t kind, uint8_t value,
-                   bool rmw)
+static bool admits(f2mc8 *m, struct work *w, const struct use *use, uint32_t reg, uint16_t addr,
+                   uint8_t kind, uint8_t value, bool rmw)
 {
-    const struct io_register *reg = register_at(m, addr);
-    const struct use *use = use_of(m, reg);
     const f2mc8_access access = {.addr = addr, .value = value, .kind = kind, .rmw = rmw};
 
     if (use->block->admit == NULL)
         return true;
     if (w->earlier_count != 0)
-        return admits_after(m, w, use, reg->reg, &access);
-    return use->block->admit(m, use, w, reg->reg, &access);
+        return admits_after(m, w, use, reg, &access);
+    return use->block->admit(m, use, w, reg, &access);
 }
 
 /* An access that may happen, for those after it in the same step. */
-static bool remember(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t kind, uint8_t value)
+static bool remember(const struct block *block, struct work *w, uint16_t addr, uint8_t kind,
+                     uint8_t value)
 {
-    const struct block *block = use_of(m, register_at(m, addr))->block;
-
     if (kind == F2MC8_WRITE ? block->write != NULL : block->read != NULL) {
         f2mc8_access *access = &w->earlier[w->earlier_count++];
 
@@ -114,6 +116,7 @@ static bool remember(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t kind
 bool f2mc8_admit_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 {
     const struct io_register *reg;
+    const struct block *block;
 
     w->addr = addr;
     w->access = F2MC8_READ;
@@ -131,9 +134,11 @@ bool f2mc8_admit_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
         return false;
     }
 
-    if (is_built(m, addr))
-        return admits(m, w, addr, F2MC8_READ, 0, rmw) && remember(m, w, addr, F2MC8_READ, 0);
     reg = register_at(m, addr);
+    block = use_of(m, reg)->block;
+    if (has_built(block, reg))
+        return admits(m, w, use_of(m, reg), reg->reg, addr, F2MC8_READ, 0, rmw) &&
+               remember(block, w, addr, F2MC8_READ, 0);
     if (m->reads[SLOT(addr)] != F2MC8_READS_STOP)
         return true;
     if (reg->unknown == 0 && !m->changed[SLOT(addr)])
@@ -145,6 +150,7 @@ bool f2mc8_admit_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 bool f2mc8_admit_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 {
     const struct io_register *reg;
+    const struct block *block;
 
     w->addr = addr;
     w->access = F2MC8_WRITE;
@@ -165,14 +171,15 @@ bool f2mc8_admit_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
         return false;
     }
 
-    if (is_built(m, addr))
-        return admits(m, w, addr, F2MC8_WRITE, value, false) &&
-               remember(m, w, addr, F2MC8_WRITE, value);
-    if (m->logged[SLOT(addr)])
-        return remember(m, w, addr, F2MC8_WRITE, value);
     reg = register_at(m, addr);
+    block = use_of(m, reg)->block;
+    if (has_built(block, reg))
+        return admits(m, w, use_of(m, reg), reg->reg, addr, F2MC8_WRITE, value, false) &&
+               remember(block, w, addr, F2MC8_WRITE, value);
+    if (m->logged[SLOT(addr)])
+        return remember(block, w, addr, F2MC8_WRITE, value);
     if (value == reg->reset && reg->unknown == 0 && !m->changed[SLOT(addr)])
-        return remember(m, w, addr, F2MC8_WRITE, value);
+        return remember(block, w, addr, F2MC8_WRITE, value);
     w->reason = F2MC8_STOP_UNBUILT;
     return false;
 }
@@ -189,11 +196,6 @@ void f2mc8_check_admitted(f2mc8 *m, uint16_t addr, uint8_t value)
 }
 
 /* ---- The log ---- */
-
-bool f2mc8_log_is_full(const f2mc8 *m)
-{
-    return LOG_ROOM - LOG_MARGIN < m->log_count;
-}
 
 void f2mc8_log(f2mc8 *m, uint32_t kind, uint32_t id, uint16_t addr, uint32_t value)
 {
@@ -290,17 +292,19 @@ uint8_t f2mc8_peek_special(const f2mc8 *m, uint16_t addr, bool rmw)
 
 uint8_t f2mc8_read_special(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 {
-    uint8_t value = f2mc8_peek_special(m, addr, rmw);
+    const struct io_register *reg;
+    const struct use *use;
+    uint8_t value;
 
-    if (addr != PSH_ADDRESS && (m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_IO &&
-        is_built(m, addr)) {
-        const struct io_register *reg = register_at(m, addr);
-        const struct use *use = use_of(m, reg);
-
-        w->touched |= 1u << reg->use;
-        if (use->block->read != NULL)
-            use->block->read(m, use, w, reg->reg);
-    }
+    if (addr == PSH_ADDRESS || (m->info[addr] & F2MC8_MEM_KIND) != F2MC8_MEM_IO ||
+        !is_built(m, addr))
+        return f2mc8_peek_special(m, addr, rmw);
+    reg = register_at(m, addr);
+    use = use_of(m, reg);
+    w->touched |= 1u << reg->use;
+    value = use->block->peek(m, use, reg->reg, rmw);
+    if (use->block->read != NULL)
+        use->block->read(m, use, w, reg->reg);
     return value;
 }
 
@@ -319,7 +323,7 @@ void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
     m->info[addr] |= F2MC8_MEM_WRITTEN;
     reg = register_at(m, addr);
     use = use_of(m, reg);
-    if (!is_built(m, addr)) {
+    if (!has_built(use->block, reg)) {
         if (value != reg->reset || reg->unknown != 0)
             m->changed[SLOT(addr)] = true;
         m->mem[addr] = value;

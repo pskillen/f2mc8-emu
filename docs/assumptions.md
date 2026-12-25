@@ -339,6 +339,65 @@ and titles below, and says which of them a test should worry about.
 - **Chip test:** time rows of pairs of instructions, and of accesses to RAM and to
   I/O, with a timer.
 
+## Ports
+
+### 25. A pin that a peripheral drives, read while its direction bit is 1
+
+- **Open:** what a plain read of the port's data register shows. MN702-00009 p. 84 says that
+  the output of a peripheral can be read there, without a word on the direction bit. In the
+  drawings of the ports (002-04627 p. 34-54) a direction bit of 1 selects the stored data bit,
+  whoever drives the pin.
+- **Choice:** the stored bit. With the direction bit at 0 the read shows the pin.
+- **Why:** then both documents can be right, as the direction bits are 0 after a reset and a
+  peripheral's output doesn't need them. With the pin's level the drawings would be wrong.
+- **Marked when:** the stored bit differs from the pin's level in such a read.
+- **Chip test:** have a timer toggle its output with the direction bit at 1 and the data bit at
+  0, and read the port in a loop.
+
+### 26. The level of an input that is switched off
+
+- **Open:** what a program and a peripheral see of a pin whose analogue input is on, with
+  its bit in AIDRL at 0, or of an oscillator pin. MN702-00009 p. 85 only calls such an input
+  disabled, and 002-04627 p. 60 blocked.
+- **Choice:** both see a low level, whatever the pin does, even if it floats.
+- **Why:** in the drawings (002-04627 p. 12 and 34-36) the switch is an AND gate between the pin
+  and everything that reads it. For an input that stop mode blocks, p. 38 says outright that it is
+  held low.
+- **Marked when:** a program or a peripheral reads such a pin, or a peripheral waits for its
+  edges, while the pin is high.
+- **Chip test:** hold a pin of port 0 high after a reset and read the port.
+
+### 27. Port register bits without a pin
+
+- **Open:** what the bits read that have no pin or no pull-up behind them, such as bits 3 to 7
+  of PDRF. 002-04627 p. 49, 52 and 54 only have a dash there.
+- **Choice:** what was last written to them.
+- **Why:** so a program finds what it wrote, as with the bits next to them.
+- **Marked when:** a plain read shows a 1 in such a bit. A bit instruction writes back what it
+  has read and depends on nothing.
+- **Chip test:** write FF to each of these registers and read it.
+
+### 28. Data 0 for the reset pin while it can't output a reset
+
+- **Open:** whether the port drives PF2 low while the pin is the reset input, its
+  direction bit is 1 and the reset output is off. MN702-00009 p. 607 has no port function there;
+  the drawing in 002-04627 p. 52 doesn't show what would keep the port away.
+- **Choice:** the port has no effect on the pin.
+- **Why:** the chip would hold itself in reset otherwise.
+- **Marked when:** a program makes that setting.
+- **Chip test:** make it, and see whether the program goes on.
+
+### 29. The reset pin changes its function while its data bit is 0
+
+- **Open:** what happens when a program changes bit 0 of SYSC while bit 2 of PDRF is 0.
+  MN702-00009 p. 607 asks for a 1 there first, and doesn't say what comes of a 0.
+- **Choice:** the new function counts at once, as with a 1.
+- **Why:** the page gives an order of work, not a value that is forbidden, and the drawing in
+  002-04627 p. 52 has nothing that would hold the change back.
+- **Marked when:** a program makes that change.
+- **Chip test:** clear bit 0 of SYSC right after a reset, and read PDRF and SYSC then. Do the
+  same with the direction bit at 1, which drives the pin low.
+
 ## Slips in the documents
 
 These differ from other pages in a way that leaves no real doubt. They aren't

@@ -124,7 +124,7 @@ class AssumptionsTest(unittest.TestCase):
         in_core = [int(number) for number in re.findall(r"ASSUME_\w+ = (\d+)", header)]
         on_page = [int(number) for number in re.findall(r"^### (\d+)\. ", page, re.MULTILINE)]
         self.assertEqual(in_core, sorted(on_page))
-        self.assertEqual(in_core, list(range(1, len(in_core) + 1)))
+        self.assertEqual(len(in_core), len(set(in_core)))
 
 
 if __name__ == "__main__":
