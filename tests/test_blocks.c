@@ -123,12 +123,14 @@ static void stir(f2mc8 *m, uint32_t *random)
     for (i = 0; i < 400; i++) {
         const uint32_t r = *random = *random * 1664525u + 1013904223u;
         const uint32_t slot = r >> 8 & 0xFF;
+        /* Any byte in half of the cases, as no short list has every mode of a block. */
+        const uint8_t value = r >> 31 ? (uint8_t)(r >> 16) : values[(r >> 16) % VALUES];
         struct work w;
 
         memset(&w, 0, sizeof w);
         if (is_built(m, slot) &&
-            f2mc8_admit_write(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]))
-            f2mc8_write_special(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]);
+            f2mc8_admit_write(m, &w, (uint16_t)SLOT_ADDRESS(slot), value))
+            f2mc8_write_special(m, &w, (uint16_t)SLOT_ADDRESS(slot), value);
         if (i < 200 && i % 8 == 0 && m->next_due != NEVER)
             f2mc8_doze(m, &w, NEVER, UINT64_MAX);      /* to the next one */
         m->reset_asked = NO_RESET;     /* it would keep all later events back */
