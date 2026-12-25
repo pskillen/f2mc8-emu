@@ -314,11 +314,11 @@ class RegisterTest(unittest.TestCase):
         self.assertEqual(m.notes, {"unbuilt-read": 3})
 
     def test_writing_the_reset_value_is_allowed_without_a_note(self):
-        m = machine(store(0x0079, 0xFF), store(0x0056, 0), load(0x0079))
+        m = machine(store(0x0FEF, 0x40), store(0x0056, 0), load(0x0FEF))
         self.assertEqual(m.run(max_instructions=4).reason, "instruction-limit")
         self.assertEqual(m.notes, {})
         m.run(max_instructions=1)
-        self.assertEqual((m.reg.a & 0xFF, m.notes), (0xFF, {"unbuilt-read": 1}))
+        self.assertEqual((m.reg.a & 0xFF, m.notes), (0x40, {"unbuilt-read": 1}))
 
     def test_a_register_that_was_changed_through_the_log_isnt_known_any_more(self):
         m = machine(store(0x56, 1), store(0x56, 0), load(0x56), store(0x56, 0))
@@ -476,7 +476,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(m.cycles, 7)
         stop = m.run(max_cycles=9)
         self.assertEqual((stop.reason, stop.trouble, stop.cycles, stop.time_ps),
-                         ("cycle-limit", False, 23, None))
+                         ("cycle-limit", False, 23, 668_000_000))
         self.assertEqual(m.run(max_instructions=3).reason, "instruction-limit")
         self.assertEqual(m.instructions, 5)
         self.assertEqual(m.run_for(cycles=8).pc, CODE + 6)
@@ -635,9 +635,9 @@ class LogTest(unittest.TestCase):
         m.log_register(0x57)
         m.run(max_instructions=5)
         self.assertEqual(m.log, [
-            RegisterWrite(12, 15, None, CODE + 1, 0x56, "SMC10", 0x21),
-            RegisterWrite(19, 26, None, CODE + 7, 0x56, "SMC10", 0x12),
-            RegisterWrite(19, 26, None, CODE + 7, 0x57, "SMC20", 0x34),
+            RegisterWrite(12, 15, 624_000_000, CODE + 1, 0x56, "SMC10", 0x21),
+            RegisterWrite(19, 26, 652_000_000, CODE + 7, 0x56, "SMC10", 0x12),
+            RegisterWrite(19, 26, 652_000_000, CODE + 7, 0x57, "SMC20", 0x34),
         ])
         self.assertEqual((m.reg.a & 0xFF, m.notes), (0x99, {}))
 
@@ -1064,7 +1064,7 @@ class PinTest(unittest.TestCase):
         self.assertEqual(
             self.levels(m), [("P00", 1), ("P01", 0), ("P01", 1), ("P00", 0), ("P00", None)]
         )
-        self.assertEqual(m.log[0], PinChange(15, 19, None, CODE + 3, "P00", 1))
+        self.assertEqual(m.log[0], PinChange(15, 19, 636_000_000, CODE + 3, "P00", 1))
         # A bit instruction works on the stored data, not on the pins.
         self.assertEqual(m.notes, {})
 
@@ -1093,7 +1093,8 @@ class PinTest(unittest.TestCase):
         m.log_register(0x01)
         m.run(max_instructions=1)
         m.reset("pin")
-        self.assertEqual(m.log[-1], PinChange(18, 20, None, CODE + 3, "P00", None))
+        # It happens as the reset begins, before the wait for the clocks.
+        self.assertEqual(m.log[-1], PinChange(18, 20, 620_000_000, CODE + 3, "P00", None))
         self.assertEqual(len(m.log), 3)  # no program wrote DDR0 back
 
     def test_pins_that_sysc_gives_away(self):

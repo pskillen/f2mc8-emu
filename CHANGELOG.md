@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+The chip keeps time, and has everything around its peripherals that they need to do things by
+themselves. No peripheral uses that yet.
+
+- `Machine.time_ps`, `run_for(ms=...)`, `run(max_ms=...)`, and `Machine.at(time_ps, function)`,
+  which calls a function at a time. [`docs/time.md`](docs/time.md) has the rules, also for what
+  comes first when a block does something while an instruction runs.
+- `Machine(time_from=..., main_cr_hz=..., sub_cr_hz=...)`: which count of cycles drives time,
+  and how fast the chip's oscillators are.
+- The interrupt level registers ILR0 to ILR5 work.
+- `Machine.cycles_asleep`, and in the report the time and the new settings.
+- In C: `until_ps` in the arguments of a run, `cycles_asleep` in the counts, three options,
+  `F2MC8_RUN_GOES_ON`, `F2MC8_RUN_PAUSES`, `F2MC8_STEP_SLEPT`, `f2mc8_get_asleep` and
+  `f2mc8_set_asleep`. The version of the interface is still 1.
+- `make speed` measures how fast the emulator is.
+
+What changes for users of 0.1.0:
+
+- `time_ps` in a `Stop`, a `RegisterWrite` and a `PinChange` is a number, where it was `None`.
+  On the chip `cpu` it stays `None`.
+- Writing ILR0 to ILR5 no longer stops a run, reading one is no longer counted as
+  `unbuilt-read`, and `log_register` takes no `reads` for them.
+- A run can end with the new reasons `time`, `reset` and `asleep`. The last two need a
+  peripheral, so none of the real chips gives them yet.
+- Assumption 3 now covers ILR0 to ILR5 too, and has a new title. It and 12 moved to the first
+  half of the report, so they are no longer in `unusual`. Look at `Machine.assumed` for them.
+- An interrupt entry no longer counts as a use of H, so it doesn't mark assumptions 1 and 2.
+  A DAA, DAS or read of PS after the RETI does, where 0.1.0 had forgotten the doubt.
+- Assumptions 16 and 17 are new. Both are in the first half.
+- The report's text has more lines, and `Report.settings` more entries.
+
 ## 0.1.0 (2026-12-25)
 
 The first version. It is good for testing single routines of F2MC-8FX firmware on a PC: their

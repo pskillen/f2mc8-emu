@@ -14,6 +14,7 @@ from f2mc8emu.report import ASSUMPTIONS, NOTES
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE = 0x9000
+CLOCKS = ("time from table", "main CR clock 4,000,000 Hz", "sub-CR clock 100,000 Hz")
 START = "\n.org 0xFFFD\n.db 0\n.dw 0x9000"
 
 
@@ -281,10 +282,18 @@ class TextTest(unittest.TestCase):
             self.assertIn("assumption 5: DAA where its table has no line", str(caught.exception))
             self.assertIn("read-unwritten", str(caught.exception))
 
+    def test_a_reset_by_the_program_and_a_sleep_for_good(self):
+        for command, reason in ((1, "asleep"), (2, "reset")):
+            m = Machine("test", assemble(f".org {CODE}\nMOV 0x18,#{command}\nNOP{START}"))
+            self.assertEqual(m.run(max_cycles=100).reason, reason)
+            self.assertEqual(whats(m), ["ending"])
+            self.assertIn(f"a run ended with {reason}", str(m.report()))
+
     def test_settings(self):
         m = Machine("mb95f632h", seed=7, log_limit=None)
         self.assertEqual(m.report().settings, (
-            "seed 7", "no stack floor", "no log limit", "this member of the series is untested"))
+            "seed 7", "no stack floor", "no log limit", *CLOCKS,
+            "this member of the series is untested"))
         m = Machine(seed=7)
         m.stack_floor = 0x0200
         m.note("read-unwritten")
@@ -293,7 +302,8 @@ class TextTest(unittest.TestCase):
         m.log_register(0x0002)
         m.log_register(0x0056, reads=0x40)
         self.assertEqual(m.report().settings, (
-            "seed 7", "stack floor 0200", "log limit 1,000,000 entries", "read-unwritten stops",
+            "seed 7", "stack floor 0200", "log limit 1,000,000 entries", *CLOCKS,
+            "read-unwritten stops",
             "unbuilt-read stops", "writes to PDR1 logged",
             "writes to SMC10 logged, reads give 40"))
         # A setting that was refused isn't one.

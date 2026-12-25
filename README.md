@@ -14,7 +14,8 @@ interrupt entry and reset. The chip has its memory map, all its registers by nam
 and port outputs. You can load an image, call a routine in it, and see its result,
 its cycles, the pins it moved and the registers it wrote.
 
-There are no timers, serial ports, interrupts from peripherals or pin inputs. A
+Time passes with the cycles, and a test can do something [at a given time](docs/time.md).
+There are no timers, serial ports, interrupts from peripherals or pin inputs yet. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`
 counts it; `stop_on("unbuilt-read")` makes it stop as well.
@@ -88,7 +89,8 @@ For a test program of your own, `f2mc8emu.asm` has a small
 
 Neither cycle count is exact. The manual leaves open when some instructions take
 longer: `cycles` leaves those extras out, `cycles_with_extras` takes each at one
-cycle ([assumption 14](docs/assumptions.md)). There is no time in seconds yet.
+cycle ([assumption 14](docs/assumptions.md)).
+`Machine.time_ps` follows the first one unless told otherwise; [time](docs/time.md) has more.
 
 `print(m.report())` says what a result rests on, and whether the run did something a tester
 should look at. A test can end with `assert not m.report().unusual, m.report()`; the

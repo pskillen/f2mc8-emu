@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - run: make && make check
+      - run: make speed
 
   oldest-python:
     runs-on: ubuntu-latest

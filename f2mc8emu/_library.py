@@ -23,6 +23,9 @@ STOP_INSTRUCTIONS = 2
 STOP_PC = 3
 STOP_LOG_FULL = 4
 STOP_NOT_STARTED = 5
+STOP_TIME = 6
+STOP_RESET = 7
+STOP_ASLEEP = 8
 STOP_UNDEFINED_OPCODE = 32
 STOP_DIVIDE_BY_ZERO = 33
 STOP_FETCH_UNWRITTEN = 34
@@ -39,12 +42,21 @@ POLICY_STOP = 0
 POLICY_NOTE = 1
 
 OPT_STACK_FLOOR = 1
+OPT_TIME_FROM = 2
+TIME_TABLE = 0
+TIME_EXTRAS = 1
+OPT_MAIN_CR_HZ = 3
+OPT_SUB_CR_HZ = 4
 
 RESET_POWER_ON = 0
 RESET_PIN = 1
+RESET_WATCHDOG = 2
+RESET_SOFTWARE = 3
 
 RUN_STOP_PC = 1
 RUN_STOP_SP = 2
+RUN_GOES_ON = 4
+RUN_PAUSES = 8
 
 READ = 1
 WRITE = 2
@@ -68,6 +80,7 @@ STEP_STOPPED = 0
 STEP_INSTRUCTION = 1
 STEP_INTERRUPT = 2
 STEP_RESET = 3
+STEP_SLEPT = 4
 
 DO_NEXT = 0
 DO_INSTRUCTION = 1
@@ -106,6 +119,7 @@ class Counts(_Sized):
         ("interrupts", c_uint64),
         ("resets", c_uint64),
         ("time_ps", c_uint64),
+        ("cycles_asleep", c_uint64),
     ]
 
 
@@ -118,6 +132,7 @@ class RunArgs(_Sized):
         ("stop_pc", c_uint16),
         ("stop_sp", c_uint16),
         ("reserved", c_uint32),
+        ("until_ps", c_uint64),
     ]
 
 
@@ -203,6 +218,8 @@ _CHECKED = {
     "f2mc8_get_option": (_Machine, c_uint32, POINTER(c_int64)),
     "f2mc8_get_regs": (_Machine, POINTER(Regs)),
     "f2mc8_set_regs": (_Machine, POINTER(Regs)),
+    "f2mc8_get_asleep": (_Machine, POINTER(c_uint32)),
+    "f2mc8_set_asleep": (_Machine, c_uint32),
     "f2mc8_forget": (_Machine,),
     "f2mc8_get_counts": (_Machine, POINTER(Counts)),
     "f2mc8_restart_lowest_sp": (_Machine,),

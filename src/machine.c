@@ -63,6 +63,43 @@ void f2mc8_scramble_ram(f2mc8 *m)
     }
 }
 
+bool f2mc8_stack_doubt(f2mc8 *m, uint16_t addr, uint8_t doubt)
+{
+    if (m->stacked == STACK_DOUBTS || (m->info[addr] & RAM_WRITTEN) != RAM_WRITTEN)
+        return false;
+    m->stack_doubt[m->stacked].addr = addr;
+    m->stack_doubt[m->stacked].doubt = doubt;
+    m->stacked++;
+    m->info[addr] &= (uint8_t)~(MAY_READ | MAY_WRITE);
+    return true;
+}
+
+uint8_t f2mc8_doubt_at(const f2mc8 *m, uint16_t addr)
+{
+    uint32_t i;
+
+    for (i = 0; i < m->stacked; i++)
+        if (m->stack_doubt[i].addr == addr)
+            return m->stack_doubt[i].doubt;
+    return 0;
+}
+
+void f2mc8_drop_doubts(f2mc8 *m, uint32_t addr, size_t n)
+{
+    uint32_t i = 0;
+
+    while (i < m->stacked) {
+        const uint16_t at = m->stack_doubt[i].addr;
+
+        if (at >= addr && at - addr < n) {
+            m->info[at] |= MAY_READ | MAY_WRITE;
+            m->stack_doubt[i] = m->stack_doubt[--m->stacked];
+        } else {
+            i++;
+        }
+    }
+}
+
 static void build_processor(f2mc8 *m)
 {
     size_t i;
@@ -76,7 +113,7 @@ static void build_processor(f2mc8 *m)
 static void build_chip(f2mc8 *m)
 {
     const struct chip *chip = m->chip;
-    uint32_t slot, i;
+    uint32_t slot, i, used = 0;
 
     for (i = 0; i < 2; i++) {
         size_t size = chip->flash[i].last - chip->flash[i].first + 1;
@@ -85,6 +122,12 @@ static void build_chip(f2mc8 *m)
         memset(m->info + chip->flash[i].first, F2MC8_MEM_FLASH | MAY_READ, size);
     }
     f2mc8_scramble_ram(m);
+    m->main_cr_hz = 4000000;       /* 002-04627 p. 67 */
+    m->sub_cr_hz = 100000;         /* p. 67 */
+    for (i = 0; i < chip->use_count; i++) {
+        m->state_at[i] = (uint16_t)used;
+        used += (chip->uses[i].block->state_size + 7u) & ~7u;
+    }
     for (slot = 0; slot < REGISTERS; slot++) {
         m->reads[slot] = F2MC8_READS_STOP;
         if (chip->registers[slot].name != NULL) {
@@ -92,6 +135,9 @@ static void build_chip(f2mc8 *m)
             m->info[SLOT_ADDRESS(slot)] = F2MC8_MEM_IO;
         }
     }
+    /* A caller can start a program without a reset, and finds the chip as after one. */
+    f2mc8_start_clocks(m);
+    f2mc8_reset_blocks(m, F2MC8_RESET_POWER_ON);
 }
 
 int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
@@ -113,6 +159,12 @@ int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
     m->ccr = m->ccr_before = CCR_RESET;
     m->lowest_sp = NO_PUSH;
     memset(m->levels, 3, sizeof m->levels);
+    m->at_level[3] = (1u << REQUESTS) - 1;
+    m->parts = 1;
+    m->event_ps = NEVER;
+    memset(m->due, 0xFF, sizeof m->due);
+    m->next_due = NEVER;
+    m->reset_asked = m->reset_untold = NO_RESET;
     m->policy[F2MC8_STOP_UNBUILT_READ] = F2MC8_POLICY_NOTE;
     if (found != NULL)
         build_chip(m);
@@ -130,17 +182,53 @@ void f2mc8_destroy(f2mc8 *m)
 
 int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
 {
-    if (m == NULL || option != F2MC8_OPT_STACK_FLOOR || value < 0 || value > 0xFFFF)
+    static const struct {
+        int64_t lowest, highest;
+    } ranges[] = {
+        [F2MC8_OPT_STACK_FLOOR] = {0, 0xFFFF},
+        [F2MC8_OPT_TIME_FROM] = {F2MC8_TIME_TABLE, F2MC8_TIME_EXTRAS},
+        [F2MC8_OPT_MAIN_CR_HZ] = {1000000, 100000000},
+        [F2MC8_OPT_SUB_CR_HZ] = {10000, 1000000},
+    };
+
+    if (m == NULL || option == 0 || option >= sizeof ranges / sizeof ranges[0] ||
+        value < ranges[option].lowest || value > ranges[option].highest)
         return F2MC8_E_ARG;
-    m->stack_floor = (uint32_t)value;
+    if (option != F2MC8_OPT_STACK_FLOOR && (m->chip == NULL || m->time_ps != 0))
+        return F2MC8_E_UNSUPPORTED;
+    switch (option) {
+    case F2MC8_OPT_STACK_FLOOR:
+        m->stack_floor = (uint32_t)value;
+        break;
+    case F2MC8_OPT_TIME_FROM:
+        m->time_with_extras = value == F2MC8_TIME_EXTRAS;
+        break;
+    case F2MC8_OPT_MAIN_CR_HZ:
+        m->main_cr_hz = (uint32_t)value;
+        f2mc8_start_clocks(m);
+        break;
+    case F2MC8_OPT_SUB_CR_HZ:
+        m->sub_cr_hz = (uint32_t)value;
+        break;
+    }
     return F2MC8_OK;
 }
 
 int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value)
 {
-    if (m == NULL || value == NULL || option != F2MC8_OPT_STACK_FLOOR)
+    if (m == NULL || value == NULL)
         return F2MC8_E_ARG;
-    *value = m->stack_floor;
+    if (option == F2MC8_OPT_STACK_FLOOR) {
+        *value = m->stack_floor;
+        return F2MC8_OK;
+    }
+    if (option < F2MC8_OPT_TIME_FROM || option > F2MC8_OPT_SUB_CR_HZ)
+        return F2MC8_E_ARG;
+    if (m->chip == NULL)
+        return F2MC8_E_UNSUPPORTED;
+    *value = option == F2MC8_OPT_TIME_FROM    ? m->time_with_extras
+             : option == F2MC8_OPT_MAIN_CR_HZ ? m->main_cr_hz
+                                              : m->sub_cr_hz;
     return F2MC8_OK;
 }
 
@@ -201,7 +289,30 @@ int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs)
     m->ccr = ccr;
     m->h_doubt = 0;
     m->log_was_full = false;
+    m->asleep = false;
     m->state = STARTED;
+    return F2MC8_OK;
+}
+
+int f2mc8_get_asleep(const f2mc8 *m, uint32_t *asleep)
+{
+    if (m == NULL || asleep == NULL)
+        return F2MC8_E_ARG;
+    *asleep = m->asleep;
+    return F2MC8_OK;
+}
+
+int f2mc8_set_asleep(f2mc8 *m, uint32_t asleep)
+{
+    if (m == NULL || asleep > 1)
+        return F2MC8_E_ARG;
+    if (asleep && (m->chip == NULL || m->state != STARTED))
+        return F2MC8_E_UNSUPPORTED;
+    if (asleep)
+        f2mc8_sleep(m);
+    else
+        m->asleep = false;
+    m->log_was_full = false;
     return F2MC8_OK;
 }
 
@@ -210,9 +321,11 @@ int f2mc8_forget(f2mc8 *m)
     if (m == NULL)
         return F2MC8_E_ARG;
     m->h_doubt = 0;
+    f2mc8_drop_doubts(m, 0, sizeof m->mem);
     m->ccr_before = m->ccr;
     m->psh_before = m->psh;
     m->entered = 0;
+    m->levels_moved = false;
     m->log_was_full = false;
     return F2MC8_OK;
 }
@@ -230,7 +343,8 @@ int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts)
     c.instructions = m->instructions;
     c.interrupts = m->interrupts;
     c.resets = m->resets;
-    c.time_ps = F2MC8_NO_TIME;
+    c.time_ps = m->chip == NULL ? F2MC8_NO_TIME : m->time_ps;
+    c.cycles_asleep = m->slept;
     f2mc8_give(counts, &c, sizeof c);
     return F2MC8_OK;
 }
@@ -298,6 +412,7 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
     if (!is_all(m, addr, n, 1u << F2MC8_MEM_RAM))
         return F2MC8_E_MEMORY;
     m->log_was_full = false;
+    f2mc8_drop_doubts(m, addr, n);
     for (i = 0; i < n; i++) {
         if (addr + i == PSH_ADDRESS) {
             m->psh = m->psh_before = data[i];
@@ -336,6 +451,9 @@ const char *f2mc8_reason_name(uint32_t reason)
         [F2MC8_STOP_PC] = "pc",
         [F2MC8_STOP_LOG_FULL] = "log-full",
         [F2MC8_STOP_NOT_STARTED] = "not-started",
+        [F2MC8_STOP_TIME] = "time",
+        [F2MC8_STOP_RESET] = "reset",
+        [F2MC8_STOP_ASLEEP] = "asleep",
         [F2MC8_STOP_UNDEFINED_OPCODE] = "undefined-opcode",
         [F2MC8_STOP_DIVIDE_BY_ZERO] = "divide-by-zero",
         [F2MC8_STOP_FETCH_UNWRITTEN] = "fetch-unwritten",

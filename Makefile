@@ -14,8 +14,8 @@ INPUTS = $(SOURCES) $(HEADERS) $(DECODER) Makefile $(SETTINGS)
 
 LIBRARY = build/libf2mc8.so
 SANITIZED = build/sanitize/libf2mc8.so
-C_TEST = build/test_interface
-SANITIZED_C_TEST = build/sanitize/test_interface
+C_TESTS = build/test_interface build/test_blocks
+SANITIZED_C_TESTS = $(C_TESTS:build/%=build/sanitize/%)
 SETTINGS = build/settings
 TEST = $(PYTHON) -m unittest discover -s tests -t .
 
@@ -30,7 +30,7 @@ FAULTS = $(FAULT_PARTS:%=faults-%)
 # The command that runs f2mc8dasm, which isn't part of this project.
 F2MC8DASM = f2mc8dasm
 
-.PHONY: all check compare $(COMPARE) faults $(FAULTS) f2mc8dasm sanitize opcodes clean FORCE
+.PHONY: all check compare $(COMPARE) faults $(FAULTS) speed f2mc8dasm sanitize opcodes clean FORCE
 
 all: $(LIBRARY)
 
@@ -53,16 +53,17 @@ $(SANITIZED): $(INPUTS)
 	@mkdir -p $(@D)
 	$(CC) $(REQUIRED) $(SANITIZE) -shared -o $@ $(SOURCES) $(LDFLAGS)
 
-$(C_TEST): tests/test_interface.c $(INPUTS)
+$(C_TESTS): build/%: tests/%.c $(INPUTS)
 	@mkdir -p $(@D)
-	$(CC) $(REQUIRED) $(CFLAGS) -o $@ tests/test_interface.c $(SOURCES) $(LDFLAGS)
+	$(CC) $(REQUIRED) $(CFLAGS) -o $@ $< $(SOURCES) $(LDFLAGS)
 
-$(SANITIZED_C_TEST): tests/test_interface.c $(INPUTS)
+$(SANITIZED_C_TESTS): build/sanitize/%: tests/%.c $(INPUTS)
 	@mkdir -p $(@D)
-	$(CC) $(REQUIRED) $(SANITIZE) -o $@ tests/test_interface.c $(SOURCES) $(LDFLAGS)
+	$(CC) $(REQUIRED) $(SANITIZE) -o $@ $< $(SOURCES) $(LDFLAGS)
 
-check: $(LIBRARY) $(C_TEST)
-	$(C_TEST)
+check: $(LIBRARY) $(C_TESTS)
+	build/test_interface
+	build/test_blocks
 	F2MC8_LIBRARY=$(LIBRARY) $(TEST)
 
 compare: $(COMPARE)
@@ -78,6 +79,10 @@ faults: $(FAULTS)
 $(FAULTS): faults-%: $(LIBRARY)
 	$(PYTHON) -m tests.faults --part $*/$(words $(FAULT_PARTS))
 
+# Emulated seconds per second at 16 MHz. The limit is low because CI's computers vary.
+speed: $(LIBRARY)
+	F2MC8_LIBRARY=$(LIBRARY) $(PYTHON) -m tests.speed --at-least 1
+
 # Not part of check, which needs nothing from outside. CONTRIBUTING.md says how to install it.
 f2mc8dasm: $(LIBRARY)
 	F2MC8_LIBRARY=$(LIBRARY) $(PYTHON) -m tests.f2mc8dasm --tool "$(F2MC8DASM)"
@@ -85,8 +90,10 @@ f2mc8dasm: $(LIBRARY)
 # Python itself isn't instrumented, so the AddressSanitizer runtime has to be
 # preloaded. Leak checking is off there because it would report Python's own
 # memory; the C test program runs with it on.
-sanitize: $(SANITIZED) $(SANITIZED_C_TEST)
-	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 $(SANITIZED_C_TEST)
+sanitize: $(SANITIZED) $(SANITIZED_C_TESTS)
+	for test in $(SANITIZED_C_TESTS); do \
+		ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 $$test || exit 1; \
+	done
 	@runtime=$$($(CC) -print-file-name=libasan.so); \
 	test -f "$$runtime" || { \
 		echo "make sanitize needs GCC and its libasan" >&2; exit 1; }; \

@@ -36,7 +36,7 @@ size_t f2mc8_sizeof(uint32_t which);
 #define F2MC8_E_UNSUPPORTED  (-3)          /* a valid request that this version, or this chip, doesn't offer */
 #define F2MC8_E_NOMEM        (-4)
 
-#define F2MC8_NO_TIME        UINT64_MAX    /* time_ps while the machine keeps no time */
+#define F2MC8_NO_TIME        UINT64_MAX    /* time_ps on chip "cpu", which keeps no time */
 #define F2MC8_NO_REQUEST     UINT32_MAX
 
 /*
@@ -50,12 +50,19 @@ typedef struct f2mc8 f2mc8;
 
 /*
  * chip: "mb95f636k" and its siblings, or "cpu": the bare processor with 64 KB of plain memory, for tests.
- * The new machine has had no reset: flash is blank, RAM and undefined values come from the seed.
+ * The new machine has had no reset: flash is blank, RAM and undefined values come from the seed. Registers and clocks
+ * are as after one.
  */
 int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out);
 void f2mc8_destroy(f2mc8 *m);              /* null is allowed */
 
 #define F2MC8_OPT_STACK_FLOOR 1u           /* a push below this address is trouble; 0, the default: no floor */
+/* Chips only, and only before the first reset or run: after that they give F2MC8_E_UNSUPPORTED. */
+#define F2MC8_OPT_TIME_FROM   2u           /* the count that drives time: one of these two */
+#define F2MC8_TIME_TABLE      0            /* cycles, the default */
+#define F2MC8_TIME_EXTRAS     1            /* cycles_with_extras */
+#define F2MC8_OPT_MAIN_CR_HZ  3u           /* 1,000,000 to 100,000,000; 4,000,000 by default */
+#define F2MC8_OPT_SUB_CR_HZ   4u           /* 10,000 to 1,000,000; 100,000 by default */
 int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value);
 int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value);
 
@@ -69,8 +76,14 @@ typedef struct f2mc8_regs {
 } f2mc8_regs;
 
 int f2mc8_get_regs(const f2mc8 *m, f2mc8_regs *regs);
-/* Also makes a machine runnable that hasn't started. Keeps what is known about the previous instruction. */
+/* Also makes a machine runnable that hasn't started, and wakes one that sleeps. Keeps what is known about the previous
+   instruction. */
 int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs);
+/* Whether the processor sleeps, 0 or 1. To set 1 puts it back to sleep, for a caller that has set its registers in
+   between. A request that is there still wakes it; one that has come and gone in between doesn't, so look whether
+   `interrupts` has moved. Setting 1 gives F2MC8_E_UNSUPPORTED on chip "cpu" and before a start. */
+int f2mc8_get_asleep(const f2mc8 *m, uint32_t *asleep);
+int f2mc8_set_asleep(f2mc8 *m, uint32_t asleep);
 /* Forgets the previous instruction, as if the present state had been there for long. */
 int f2mc8_forget(f2mc8 *m);
 
@@ -83,7 +96,9 @@ typedef struct f2mc8_counts {
     uint64_t instructions;
     uint64_t interrupts;
     uint64_t resets;
-    uint64_t time_ps;
+    uint64_t time_ps;                      /* picoseconds since creation, the waits of resets included; after
+                                              213 days it starts again at 0 */
+    uint64_t cycles_asleep;                /* of the machine clock, while the processor slept; not in cycles */
 } f2mc8_counts;
 
 int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts);
@@ -106,7 +121,8 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /
 int f2mc8_mem_info(const f2mc8 *m, uint32_t addr, uint8_t *info, size_t n);
 
 /* Chip "cpu" only: its 65,536 bytes, to read and write directly between calls; null for other chips.
-   The byte at 0x0078 is unused here: use f2mc8_peek and f2mc8_poke, or rp and dp. */
+   The byte at 0x0078 is unused here: use f2mc8_peek and f2mc8_poke, or rp and dp. A write here goes past what is known
+   about a stacked H, so assumption 1 or 2 can be marked for a byte that was replaced; f2mc8_forget ends that. */
 uint8_t *f2mc8_memory(f2mc8 *m);
 
 /* ---- Reasons to stop ------------------------------------------------------------------------------------------- */
@@ -118,6 +134,10 @@ uint8_t *f2mc8_memory(f2mc8 *m);
 #define F2MC8_STOP_PC                3u    /* the instruction at stop_pc is about to run */
 #define F2MC8_STOP_LOG_FULL          4u    /* take the log, then run on */
 #define F2MC8_STOP_NOT_STARTED       5u    /* no reset yet, or the last one found no valid start */
+#define F2MC8_STOP_TIME              6u    /* until_ps reached */
+#define F2MC8_STOP_RESET             7u    /* the program or a watchdog reset the chip: detail has the cause. The
+                                              reset has happened, and the next run starts from the vector */
+#define F2MC8_STOP_ASLEEP            8u    /* the processor sleeps, and nothing will wake it */
 
 /* From 32: trouble. */
 #define F2MC8_STOP_UNDEFINED_OPCODE 32u
@@ -166,26 +186,47 @@ int f2mc8_assumed_count(const f2mc8 *m, uint32_t number, uint64_t *count);
 
 #define F2MC8_RESET_POWER_ON  0u
 #define F2MC8_RESET_PIN       1u
+#define F2MC8_RESET_WATCHDOG  2u           /* these two only as the detail of F2MC8_STOP_RESET */
+#define F2MC8_RESET_SOFTWARE  3u
 
 typedef struct f2mc8_run_args {
     uint32_t size;
     uint32_t flags;
-    uint64_t max_cycles;                   /* table count, from this call on; 0: no limit */
+    uint64_t max_cycles;                   /* table count, from this call on; cycles asleep count too; 0: no limit */
     uint64_t max_instructions;             /* 0: no limit */
     uint16_t stop_pc;                      /* used with F2MC8_RUN_STOP_PC */
     uint16_t stop_sp;                      /* used with F2MC8_RUN_STOP_SP: stop_pc counts only with this SP */
     uint32_t reserved;
+    uint64_t until_ps;                     /* stop at the first boundary at or after this time_ps; 0: no limit */
 } f2mc8_run_args;
 
 #define F2MC8_RUN_STOP_PC  1u
 #define F2MC8_RUN_STOP_SP  2u
+#define F2MC8_RUN_GOES_ON  4u              /* goes on with an earlier run: stop_pc also counts where it starts, and a
+                                              sleep as long as it has been */
+#define F2MC8_RUN_PAUSES   8u              /* until_ps is only a pause, after which the caller goes on: it is no limit
+                                              that lets a processor sleep for more than 10 seconds */
 
-/* max_cycles or max_instructions must be given. F2MC8_OK whenever the machine ran, whatever the reason in `stop`. */
+/*
+ * What happens between two steps, in this order:
+ * 1. A run ends if it has to: not started, log full, max_cycles, max_instructions, until_ps, a reset by a block.
+ * 2. One step: an interrupt entry if one is due, otherwise the end of the run at stop_pc, otherwise one instruction.
+ *    While the processor sleeps, time goes on to the next event instead. Reads see the chip as it was when the step
+ *    began, and what a read does besides, such as clearing a flag, is done with it.
+ * 3. All events of the blocks that are due before the step ends, the earliest first. Each acts at its own time.
+ * 4. The step's writes to registers. A bit instruction sets or clears its bit in what the register holds by now. If an
+ *    event of 3 has reset the chip, these writes are lost.
+ * 5. The events that are due when the step ends.
+ */
+
+/* One of max_cycles, max_instructions and until_ps must be given; until_ps is refused with F2MC8_E_UNSUPPORTED on chip
+   "cpu". A processor that sleeps for 10 seconds of a run under max_instructions alone counts as F2MC8_STOP_ASLEEP.
+   F2MC8_OK whenever the machine ran, whatever the reason in `stop`. */
 int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop);
 
 typedef struct f2mc8_access {
     uint16_t addr;
-    uint8_t value;
+    uint8_t value;                         /* of a write that a reset forestalls: what would have been written */
     uint8_t kind;                          /* F2MC8_READ or F2MC8_WRITE */
     uint8_t rmw;                           /* 0 or 1, from the bus list's row */
     uint8_t reserved[3];
@@ -195,6 +236,7 @@ typedef struct f2mc8_access {
 #define F2MC8_STEP_INSTRUCTION  1u
 #define F2MC8_STEP_INTERRUPT    2u
 #define F2MC8_STEP_RESET        3u
+#define F2MC8_STEP_SLEPT        4u         /* time went on to the next event */
 
 #define F2MC8_BUS_MAX 8u
 
@@ -212,13 +254,13 @@ typedef struct f2mc8_step_info {
     uint64_t assumed[2];                   /* bit n of the 128: relied on point n of the list of assumptions */
 } f2mc8_step_info;
 
-#define F2MC8_DO_NEXT         0u           /* take a due request, otherwise run one instruction */
-#define F2MC8_DO_INSTRUCTION  1u           /* run one instruction, whatever is due */
+#define F2MC8_DO_NEXT         0u           /* take a due request, otherwise run one instruction, or sleep on */
+#define F2MC8_DO_INSTRUCTION  1u           /* run one instruction, whatever is due; this and the next wake it */
 #define F2MC8_DO_INTERRUPT    2u           /* enter the interrupt `request`, whatever is due */
 
 /* info and stop may be null. */
-/* A step that meets trouble doesn't happen: kind is STOPPED, and stop says why. Nor does one while the log is full:
-   the reason is then F2MC8_STOP_LOG_FULL. */
+/* A step that meets trouble doesn't happen: kind is STOPPED, and stop says why. Nor does one while the log is full,
+   or the first one after a reset that a block caused: the reasons are F2MC8_STOP_LOG_FULL and F2MC8_STOP_RESET. */
 int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop);
 /* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. */
 int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop);
@@ -236,10 +278,11 @@ int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels);
 typedef struct f2mc8_log_entry {
     uint32_t kind;
     uint32_t id;
-    uint64_t cycles;                       /* all three stamps: at the end of the instruction */
+    uint64_t cycles;                       /* both counts: at the end of the instruction */
     uint64_t cycles_with_extras;
-    uint64_t time_ps;
-    uint16_t pc;                           /* the instruction that did it */
+    uint64_t time_ps;                      /* the same, but for what a block did by itself: when it did it. Pins that
+                                              a reset releases: when it began */
+    uint16_t pc;                           /* the instruction that did it; for a block or a reset, the next one */
     uint16_t addr;
     uint32_t value;
 } f2mc8_log_entry;
