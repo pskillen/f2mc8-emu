@@ -227,8 +227,8 @@ IN_THE_PROCESSOR = [
 ]
 
 AROUND_IT = [
-    Fault("a run goes one step past its cycle limit", CPU,
-          "m->cycles + m->slept >= last_cycle", "m->cycles + m->slept > last_cycle"),
+    Fault("a run goes one cycle past its limit", CPU, "m->slept + limits.max_cycles;",
+          "m->slept + limits.max_cycles + 1;"),
     Fault("a breakpoint ignores the stack pointer", CPU,
           "(!(limits.flags & F2MC8_RUN_STOP_SP) || m->sp == limits.stop_sp)", "true"),
     Fault("a push at the stack floor stops", CPU, "if (addr < m->stack_floor)",
@@ -324,14 +324,17 @@ def build(folder, fault=None):
 
 def catches(method, library):
     """What `method` says against the library, or None if it has no objection."""
-    result = subprocess.run(
-        [sys.executable, "-B", *METHODS[method]],
-        cwd=ROOT,
-        env={**os.environ, "F2MC8_LIBRARY": str(library)},
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-B", *METHODS[method]],
+            cwd=ROOT,
+            env={**os.environ, "F2MC8_LIBRARY": str(library)},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        raise Broken(f"{method} didn't end: plant a fault that doesn't hang") from None
     if result.returncode == 0:
         return None
     text = result.stdout + result.stderr
