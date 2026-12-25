@@ -13,9 +13,11 @@ python3 tests/cases/tools/check_cases.py   # checks their format
 
 ## Where the values come from
 
-The author worked from the three documents only and hadn't seen this emulator. Each
-rule in `tools/rules.py` was read from its own pages, which are named beside it. A
-second reader then checked the cases against the documents.
+The author, an AI model, worked from the three documents only and hadn't seen this
+emulator. Each rule in `tools/rules.py` was read from its own pages, which are named
+beside it. A second AI model then checked the cases against the documents. Both are of the
+same family as the one that wrote the emulator, so all three could misread a page in the
+same way.
 
 The rules are written once per instruction, so a misread page would be repeated in all
 cases of that instruction.

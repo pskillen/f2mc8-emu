@@ -9,7 +9,7 @@ around the processor is in [`blocks.md`](blocks.md).
 
 | Check | Run by | Finds | Can't find |
 |---|---|---|---|
-| [Instruction cases](test-cases.md): 1,026 single steps with their expected results, written from the documents without sight of the emulator | `make check` | slips in the emulator | a misreading that the emulator and the cases share; whatever no case touches |
+| [Instruction cases](test-cases.md): 1,026 single steps with their expected results, written from the documents without sight of the emulator | `make check` | slips in the emulator | a misreading that the emulator and the cases share, which is likelier because AI models of the same family wrote both; whatever no case touches |
 | Comparison with a second model: random steps on both | `make check`, some seconds; `make compare`, 10 million steps | slips and misreadings that only one of the two has, in combinations nobody thought of | what both read wrongly in the same way, and errors in the documents |
 | [Another disassembler](#another-disassembler), f2mc8dasm, on every opcode | `make f2mc8dasm`, which needs that program | a wrong name, operand or length in the instruction table | what an instruction does, its flags and its cycles |
 | Arithmetic: all products, quotients multiplied back, sums taken back, decimal sums | `make check` | wrong results and carries, whatever a document says | which register or flag a result belongs in |
@@ -35,6 +35,10 @@ most cases, instead of choosing quietly. It names no doubt about H after CMP, CM
 ADDCW, SUBCW, INC Ri, DEC Ri, INCW A and DECW A (assumption 2), about a direct word at
 the edge of a bank (10), a store into the next instruction (4), or new bank pointers
 (15), nor about RETI with SP = 0077 (9).
+
+It numbers its open points P001 and on. These numbers are its own: in
+[`open-points.json`](../tests/cases/open-points.json), which belongs to the instruction
+cases, the same ones mean other points.
 
 [`tests/compare.py`](../tests/compare.py) puts both in the same random state, takes the
 same step on both, and wants everything to be equal:

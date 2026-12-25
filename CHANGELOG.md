@@ -35,7 +35,7 @@ How far to trust it:
 - A numbered list of assumptions, for what the documents leave open. The core marks each one
   that a run relies on, and `Machine.assumed` counts them.
 - 1,026 instruction test cases in `tests/cases`, written from the documents alone by an AI
-  model that hadn't seen the emulator.
+  model that hadn't seen the emulator, but is of the same family as the one that wrote it.
 - A second model of the processor, `ref/refcpu.py`, written by an AI model of another vendor
   from the documents without sight of the core. `make check` compares some random steps,
   `make compare` 10 million. `make faults` plants faults to see that the checks notice.
