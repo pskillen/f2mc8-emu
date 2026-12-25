@@ -25,6 +25,9 @@ no code or table with the emulator. The emulator's core was written by one AI mo
 and the second model by one of another vendor. It had the published documents and a
 description of the interface, and never saw the core. It was revised once by the same
 model, after a check against the documents that sent back questions with page numbers.
+Two small things in it were changed later, not by its author: an undefined opcode right
+after an interrupt entry no longer ends the doubt about the next request (assumption 12),
+and a comment about 0078 no longer takes a side on a point that is open.
 
 Where the documents don't settle something, the second model says so in its result in
 most cases, instead of choosing quietly. It names no doubt about H after CMP, CMPW,
