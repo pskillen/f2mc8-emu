@@ -30,7 +30,7 @@ FAULTS = $(FAULT_PARTS:%=faults-%)
 # The command that runs f2mc8dasm, which isn't part of this project.
 F2MC8DASM = f2mc8dasm
 
-.PHONY: all check compare $(COMPARE) faults $(FAULTS) f2mc8dasm sanitize opcodes clean FORCE
+.PHONY: all check compare $(COMPARE) faults $(FAULTS) speed f2mc8dasm sanitize opcodes clean FORCE
 
 all: $(LIBRARY)
 
@@ -77,6 +77,10 @@ faults: $(FAULTS)
 
 $(FAULTS): faults-%: $(LIBRARY)
 	$(PYTHON) -m tests.faults --part $*/$(words $(FAULT_PARTS))
+
+# Emulated seconds per second at 16 MHz. The limit is low because CI's computers vary.
+speed: $(LIBRARY)
+	F2MC8_LIBRARY=$(LIBRARY) $(PYTHON) -m tests.speed --at-least 1
 
 # Not part of check, which needs nothing from outside. CONTRIBUTING.md says how to install it.
 f2mc8dasm: $(LIBRARY)
