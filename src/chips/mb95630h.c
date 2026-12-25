@@ -30,7 +30,7 @@ enum {
 /* Request numbers: 002-04627 p. 56. */
 static const struct use uses[] = {
     [UNMODELLED] = {&f2mc8_unmodelled, {NO_LINE, NO_LINE}},
-    [INTERRUPTS] = {&f2mc8_unmodelled, {NO_LINE, NO_LINE}},
+    [INTERRUPTS] = {&f2mc8_interrupts, {NO_LINE, NO_LINE}},
     [PORT] = {&f2mc8_port, {NO_LINE, NO_LINE}},
     [CLOCK] = {&f2mc8_clock, {NO_LINE, NO_LINE}},
     [RESET] = {&f2mc8_reset_source, {NO_LINE, NO_LINE}},
@@ -74,8 +74,9 @@ static const struct io_register registers[REGISTERS] = {
     ROW(0x0009, "RSRR", 0x00, 0x1F, 0x00, RESET, RESET_RSRR),
 
     /* Interrupt levels, p. 73 */
-    R(0x0079, "ILR0", 0xFF), R(0x007A, "ILR1", 0xFF), R(0x007B, "ILR2", 0xFF),
-    R(0x007C, "ILR3", 0xFF), R(0x007D, "ILR4", 0xFF), R(0x007E, "ILR5", 0xFF),
+    B(0x0079, "ILR0", 0xFF, INTERRUPTS, 0), B(0x007A, "ILR1", 0xFF, INTERRUPTS, 1),
+    B(0x007B, "ILR2", 0xFF, INTERRUPTS, 2), B(0x007C, "ILR3", 0xFF, INTERRUPTS, 3),
+    B(0x007D, "ILR4", 0xFF, INTERRUPTS, 4), B(0x007E, "ILR5", 0xFF, INTERRUPTS, 5),
 
     /* Time-base timer, p. 96; watchdog, p. 107; watch prescaler, p. 120 */
     B(0x000A, "TBTC", 0x00, TBT, TBT_TBTC), ROW(0x000C, "WDTC", 0x00, 0x30, 0x00, WDT, WDT_WDTC),
@@ -242,5 +243,5 @@ const struct chip *f2mc8_find_chip(const char *name)
     for (i = 0; i < sizeof chips / sizeof chips[0]; i++)
         if (strcmp(name, chips[i].name) == 0)
             return &chips[i];
-    return NULL;
+    return strcmp(name, f2mc8_test_chip.name) == 0 ? &f2mc8_test_chip : NULL;
 }

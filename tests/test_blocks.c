@@ -1,0 +1,155 @@
+/*
+ * The rules of src/machine.h for blocks, tried on every register of every chip that a
+ * block has built, with every value. This test sees the inside of the library.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/machine.h"
+
+static uint32_t failures;
+
+#define CHECK(ok, reg, value) \
+    do { \
+        if (!(ok) && failures++ < 20) \
+            fprintf(stderr, "%s:%d: %s, %s, value %02x: %s\n", __FILE__, __LINE__, chip, \
+                    (reg), (unsigned)(value), #ok); \
+    } while (0)
+
+static f2mc8 *made(const char *chip)
+{
+    f2mc8 *m;
+
+    if (f2mc8_create(chip, 1, &m) != F2MC8_OK || f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL)) {
+        fprintf(stderr, "no machine for %s\n", chip);
+        exit(1);
+    }
+    return m;
+}
+
+static bool same(const f2mc8 *a, const f2mc8 *b)
+{
+    return memcmp(a, b, sizeof *a) == 0;
+}
+
+/* A refusal says what is wrong, and an answer of either kind leaves the machine alone. */
+static bool admits(const char *chip, const f2mc8 *m, struct work *w, uint16_t addr, int value)
+{
+    static f2mc8 before;
+    const char *name = f2mc8_register_name(m, addr);
+    bool yes;
+
+    memset(w, 0, sizeof *w);
+    before = *m;
+    yes = value < 0 ? f2mc8_admit_read(m, w, addr, false)
+                    : f2mc8_admit_write(m, w, addr, (uint8_t)value);
+    CHECK(same(&before, m), name, value);
+    if (yes) {
+        CHECK(w->reason == F2MC8_STOP_NONE, name, value);
+    } else {
+        CHECK(w->reason == F2MC8_STOP_UNBUILT_MODE || w->reason == F2MC8_STOP_RESERVED_SETTING,
+              name, value);
+        CHECK(w->detail != 0, name, value);
+        CHECK(w->reason != F2MC8_STOP_UNBUILT_MODE || value < 0 || (w->detail & ~value) == 0,
+              name, value);
+    }
+    return yes;
+}
+
+/*
+ * Whatever a block keeps is in the machine and has no addresses in it: the same access to
+ * a copy leaves another copy of the same.
+ */
+static void try_register(const char *chip, const f2mc8 *start, uint16_t addr)
+{
+    static f2mc8 one, two;
+    const char *name = f2mc8_register_name(start, addr);
+    struct work w;
+    int value;
+
+    for (value = 0; value <= 0xFF; value++) {
+        one = two = *start;
+        if (!admits(chip, &one, &w, addr, value))
+            continue;
+        f2mc8_write_special(&one, &w, addr, (uint8_t)value);
+        f2mc8_write_special(&two, &w, addr, (uint8_t)value);
+        CHECK(same(&one, &two), name, value);
+
+        two = one;
+        (void)f2mc8_peek_special(&one, addr, false);
+        (void)f2mc8_peek_special(&one, addr, true);
+        CHECK(same(&one, &two), name, value);
+        if (admits(chip, &one, &w, addr, -1)) {
+            CHECK(f2mc8_read_special(&one, &w, addr, false) ==
+                  f2mc8_read_special(&two, &w, addr, false), name, value);
+            CHECK(same(&one, &two), name, value);
+        }
+    }
+}
+
+/* A power-on sets every byte of the state, whatever was there. */
+static void try_reset(const char *chip, const f2mc8 *start, const struct use *use)
+{
+    static f2mc8 one, two;
+
+    one = two = *start;
+    memset(f2mc8_state(&one, use), 0xAA, use->block->state_size);
+    memset(f2mc8_state(&two, use), 0x55, use->block->state_size);
+    memset(one.low, 0, sizeof one.low);
+    memset(two.low, 0, sizeof two.low);
+    use->block->reset(&one, use, F2MC8_RESET_POWER_ON);
+    use->block->reset(&two, use, F2MC8_RESET_POWER_ON);
+    CHECK(same(&one, &two), use->block->name, 0);
+}
+
+static void try_chip(const char *chip)
+{
+    f2mc8 *m = made(chip);
+    uint32_t used = 0, slot, n;
+
+    for (n = 0; n < m->chip->use_count; n++) {
+        const struct use *use = &m->chip->uses[n];
+        const struct block *block = use->block;
+
+        CHECK(m->state_at[n] % 8 == 0 && m->state_at[n] >= used, block->name, n);
+        used = m->state_at[n] + block->state_size;
+        CHECK(block->slots <= SLOTS && (block->slots == 0 || block->event != NULL), block->name, n);
+        CHECK(block->built == 0 || block->peek != NULL, block->name, n);
+        CHECK(block->state_size == 0 || block->reset != NULL, block->name, n);
+        if (block->reset != NULL)
+            try_reset(chip, m, use);
+    }
+    CHECK(used <= sizeof m->arena && m->chip->use_count <= USES, "all blocks", 0);
+
+    for (slot = 0; slot < REGISTERS; slot++) {
+        const struct io_register *reg = &m->chip->registers[slot];
+
+        if (reg->name == NULL)
+            continue;
+        CHECK(reg->use < m->chip->use_count, reg->name, 0);
+        if (m->chip->uses[reg->use].block->built >> reg->reg & 1) {
+            struct work w;
+
+            /* Where a block may be read at all, a reset gives the value in the table. */
+            if (admits(chip, m, &w, (uint16_t)SLOT_ADDRESS(slot), -1))
+                CHECK(f2mc8_peek_special(m, (uint16_t)SLOT_ADDRESS(slot), false) == reg->reset,
+                      reg->name, reg->reset);
+            try_register(chip, m, (uint16_t)SLOT_ADDRESS(slot));
+        }
+    }
+    f2mc8_destroy(m);
+}
+
+int main(void)
+{
+    try_chip("mb95f636k");
+    try_chip("mb95f632h");
+    try_chip("test");
+    if (failures != 0) {
+        fprintf(stderr, "test_blocks: %u failures\n", (unsigned)failures);
+        return 1;
+    }
+    puts("test_blocks: ok");
+    return 0;
+}

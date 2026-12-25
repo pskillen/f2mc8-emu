@@ -60,7 +60,7 @@ bool f2mc8_admit_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
         return true;
     switch (m->info[addr] & F2MC8_MEM_KIND) {
     case F2MC8_MEM_RAM:
-        return !f2mc8_stops(m, w, F2MC8_STOP_READ_UNWRITTEN);
+        return (m->info[addr] & F2MC8_MEM_WRITTEN) || !f2mc8_stops(m, w, F2MC8_STOP_READ_UNWRITTEN);
     case F2MC8_MEM_IO:
         break;
     default:
@@ -92,6 +92,8 @@ bool f2mc8_admit_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t va
     switch (m->info[addr] & F2MC8_MEM_KIND) {
     case F2MC8_MEM_IO:
         break;
+    case F2MC8_MEM_RAM:            /* a byte of f2mc8_stack_doubt */
+        return true;
     case F2MC8_MEM_FLASH:
         w->reason = F2MC8_STOP_UNBUILT;
         return false;
@@ -127,7 +129,7 @@ void f2mc8_log(f2mc8 *m, uint32_t kind, uint32_t id, uint16_t addr, uint32_t val
     entry->id = id;
     entry->cycles = m->cycles;
     entry->cycles_with_extras = m->cycles_with_extras;
-    entry->time_ps = F2MC8_NO_TIME;
+    entry->time_ps = f2mc8_now(m);
     entry->pc = m->step_pc;
     entry->addr = addr;
     entry->value = value;
@@ -220,6 +222,7 @@ uint8_t f2mc8_read_special(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
         const struct io_register *reg = register_at(m, addr);
         const struct use *use = use_of(m, reg);
 
+        w->touched |= 1u << reg->use;
         if (use->block->read != NULL)
             use->block->read(m, use, w, reg->reg);
     }
@@ -246,6 +249,7 @@ void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
             m->changed[SLOT(addr)] = true;
         m->mem[addr] = value;
     }
+    w->touched |= 1u << reg->use;
     if (use->block->write != NULL)
         use->block->write(m, use, w, reg->reg, value);
 }
@@ -268,6 +272,10 @@ void f2mc8_reset_chip(f2mc8 *m, uint32_t cause)
     }
     if (power_on)
         f2mc8_scramble_ram(m);
+    /* The pins are released at once, p. 62; the clocks take their time. */
+    for (n = 0; n < PORTS; n++)
+        f2mc8_drive(m, n, 0, 0);
+    f2mc8_start_clocks(m, cause);
     for (n = 0; n < m->chip->use_count; n++) {
         const struct use *use = &m->chip->uses[n];
 

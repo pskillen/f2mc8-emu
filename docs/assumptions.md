@@ -25,10 +25,13 @@ and titles below, and says which of them a test should worry about.
 - **Why:** nothing describes a change, and a program that adjusts a sum after
   storing something in between can only work this way. The examples of CLRI (p. 90) and
   SETI (p. 201) support it a little: H is 0 before and after. None starts with H = 1.
-- **Marked when:** such an H is used: by DAA or DAS, or when PS is read or
-  stacked whole. Two cases are free of doubt, because worked examples show them:
-  DAA with H = 0 (p. 100 and 101) and DAS with H = 1 (p. 103). No example starts
-  DAA with H = 1 or DAS with H = 0, so H is marked after those.
+- **Marked when:** such an H is used: by DAA or DAS, or when an instruction reads or
+  stacks PS. An interrupt entry stacks it too, but doesn't use it, and RETI brings it
+  back with its doubt; only a program that reads the stacked byte itself uses it. (The
+  core follows eight such bytes at a time, and marks further entries.) Two cases are free
+  of doubt, because worked examples show them: DAA with H = 0 (p. 100 and 101) and DAS
+  with H = 1 (p. 103). No example starts DAA with H = 1 or DAS with H = 0, so H is marked
+  after those.
 - **Chip test:** set H through MOVW PS,A, run one instruction of each kind, read
   PS back. Repeat with H clear.
 
@@ -128,16 +131,17 @@ and titles below, and says which of them a test should worry about.
 
 ## Time and order
 
-### 3. A request right after I or IL changed
+### 3. A request right after I, IL or its level changed
 
 - **Open:** whether the change already counts when the processor decides whether to
   take a request at the end of that instruction. Requests are sampled in an
   instruction's last cycle (MN702-00009 p. 78, also p. 35 here), and SETI, CLRI
-  and MOVW PS,A have only one.
+  and MOVW PS,A have only one. The same question comes with a write to the level
+  registers ILR0 to ILR5.
 - **Choice:** it counts at once.
 - **Why:** no delay is mentioned anywhere.
-- **Marked when:** the old I and IL would have led to another decision than the
-  new ones.
+- **Marked when:** the old I, IL and levels would have led to another decision than
+  the new ones.
 - **Chip test:** with a request waiting, run SETI followed by several INCW A, and
   look at A in the interrupt routine. The same for CLRI after SETI.
 
@@ -154,6 +158,34 @@ and titles below, and says which of them a test should worry about.
   the doubt.
 - **Chip test:** give R0 different values in two banks, change RP and load R0 in
   the next instruction. The same for DP, and with a NOP in between.
+
+### 16. An event inside an instruction that uses its block
+
+- **Open:** in which of its cycles an instruction reads or writes a register, compared
+  with something that the block does by itself in the same instruction. The bus list
+  (p. 245-259) gives an order, but no page says at which point of a cycle a block
+  changes its registers.
+- **Choice:** the instruction reads the block as it was before the instruction began, and
+  writes at its end. The event is handed out after that, with its own time. If the
+  write takes the event back, it doesn't happen.
+- **Why:** an instruction either happens as a whole or not at all, which keeps a stopped
+  machine whole. The difference is one instruction.
+- **Marked when:** an event falls into an instruction, up to its last cycle, that read or
+  wrote a register of the same block.
+- **Chip test:** read a timer's flag in a loop of known length while the timer runs, and
+  compare how often each pass sees it first with what the cycles allow.
+
+### 17. When a new clock setting takes effect
+
+- **Open:** at which moment the machine clock changes after a write to a clock or trim
+  register, and what becomes of the cycle that has begun. MN702-00009 p. 28-36 and 585 name
+  the registers, but no moment.
+- **Choice:** at the end of the instruction that writes it, or of the wait that belongs to
+  the change.
+- **Why:** it is the simplest rule.
+- **Marked when:** a program changes a clock. No clock register is modelled yet, so nothing
+  marks it.
+- **Chip test:** change the divider while a timer drives a pin, and measure the pulses.
 
 ### 4. A store into the next instruction
 
@@ -253,4 +285,6 @@ Two more points need a second look at the pages, but are settled there:
   before anything is stacked (p. 255 and 259).
 - **Length of a reset.** The 7 cycles (p. 258) are those of the reset sequence. The
   waiting time for the clocks comes before it and depends on the cause of the reset
-  (MN702-00009 p. 63 and 64). It isn't part of `cycles`.
+  (MN702-00009 p. 63 and 64). It isn't part of `cycles`, but [time](time.md) has it. Page 44
+  there says that every reset waits for both oscillators, p. 63 that one other than a
+  power-on waits for the sub-CR clock only if that was off. Page 63 is used.

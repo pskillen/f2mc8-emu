@@ -13,7 +13,7 @@
 
 #include "decoder.h"
 
-static void begin(struct work *w)
+static void begin(const f2mc8 *m, struct work *w)
 {
     w->info.kind = F2MC8_STEP_STOPPED;
     w->info.request = F2MC8_NO_REQUEST;
@@ -24,6 +24,8 @@ static void begin(struct work *w)
     w->info.bus_count = 0;
     w->info.assumed[0] = w->info.assumed[1] = 0;
     w->noted = 0;
+    w->touched = 0;
+    w->log_start = m->log_count;
     w->late = 0;
     w->reason = F2MC8_STOP_NONE;
     w->detail = 0;
@@ -75,6 +77,11 @@ static uint16_t general_register(const f2mc8 *m, struct work *w, uint8_t opcode)
     return (uint16_t)(0x0100 + 8 * (m->psh >> PSH_RP_SHIFT) + (opcode & 7));
 }
 
+static bool is_ram(const f2mc8 *m, uint16_t addr)
+{
+    return (m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_RAM;
+}
+
 /* ---- Data accesses ---- */
 
 static bool may_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
@@ -97,9 +104,17 @@ static void record(struct work *w, uint16_t addr, uint8_t value, uint8_t kind, b
     access->rmw = rmw;
 }
 
+/* The slow ways are functions of their own, so that the compiler builds in the fast ones. */
+static uint8_t read_slowly(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
+{
+    if (m->stacked != 0 && f2mc8_doubt_at(m, addr) != 0)
+        assume(w, f2mc8_doubt_at(m, addr));
+    return f2mc8_read_special(m, w, addr, rmw);
+}
+
 static uint8_t read_byte(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 {
-    uint8_t value = m->info[addr] & MAY_READ ? m->mem[addr] : f2mc8_read_special(m, w, addr, rmw);
+    uint8_t value = m->info[addr] & MAY_READ ? m->mem[addr] : read_slowly(m, w, addr, rmw);
 
     record(w, addr, value, F2MC8_READ, rmw);
     return value;
@@ -109,6 +124,18 @@ static uint8_t read_byte(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
  * A write to a register waits for the end of the step, when time has moved on. No
  * step reads anything after its first write.
  */
+static void write_slowly(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
+{
+    if (is_ram(m, addr)) {
+        f2mc8_drop_doubts(m, addr, 1);
+        m->mem[addr] = value;
+    } else {
+        if (addr == PSH_ADDRESS)
+            m->psh = value;
+        w->late++;
+    }
+}
+
 static void write_byte(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 {
     record(w, addr, value, F2MC8_WRITE, false);
@@ -116,9 +143,7 @@ static void write_byte(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
         m->mem[addr] = value;
         m->info[addr] |= RAM_WRITTEN;
     } else {
-        if (addr == PSH_ADDRESS)
-            m->psh = value;
-        w->late++;
+        write_slowly(m, w, addr, value);
     }
 }
 
@@ -129,7 +154,7 @@ static void make_late_writes(f2mc8 *m, struct work *w)
     for (i = 0; w->late != 0; i++) {
         const f2mc8_access *access = &w->info.bus[i];
 
-        if (access->kind == F2MC8_WRITE && !(m->info[access->addr] & MAY_WRITE)) {
+        if (access->kind == F2MC8_WRITE && !is_ram(m, access->addr)) {
             f2mc8_write_special(m, w, access->addr, access->value);
             w->late--;
         }
@@ -327,19 +352,37 @@ static void add_marks(uint64_t *counts, uint64_t marks, uint32_t first)
         counts[first] += marks & 1;
 }
 
-/* What is left to do once the processor has done its part. */
-static void finish(f2mc8 *m, struct work *w, uint32_t kind, uint32_t cycles)
+static void count(f2mc8 *m, struct work *w, uint32_t kind, uint32_t cycles)
 {
     w->info.kind = kind;
     w->info.cycles = cycles;
     m->cycles += cycles;
     m->cycles_with_extras += cycles + w->info.extras;
-    if (w->late != 0)
-        make_late_writes(m, w);
+}
+
+/* Once time has gone on: the events that are due by now, then the marks of it all. */
+static void settle(f2mc8 *m, struct work *w)
+{
+    if (m->next_due <= m->time_ps)
+        f2mc8_deliver(m, w);
     if (w->info.assumed[0] != 0)
         add_marks(m->assumed, w->info.assumed[0], 0);
     if (w->noted != 0)
         add_marks(m->notes, w->noted, 0);
+}
+
+/* What is left to do once the processor has done its part. */
+static void finish(f2mc8 *m, struct work *w, uint32_t kind, uint32_t cycles)
+{
+    count(m, w, kind, cycles);
+    f2mc8_pass(m, cycles + (m->time_with_extras ? w->info.extras : 0));
+    if (w->late != 0) {
+        make_late_writes(m, w);
+        if (m->overtaken)
+            assume(w, ASSUME_EVENT_INSIDE);
+        m->overtaken = false;
+    }
+    settle(m, w);
 }
 
 /* ---- One instruction ---- */
@@ -442,6 +485,7 @@ static bool instruction(f2mc8 *m, struct work *w)
     struct result r = {0, 0, false};
     uint32_t cycles;
     bool jump = false;                 /* a conditional branch is taken */
+    uint8_t doubt_back = 0;            /* of the H that RETI takes from the stack */
     bool rmw;
     int i;
 
@@ -850,8 +894,13 @@ static bool instruction(f2mc8 *m, struct work *w)
         break;
     case OP_RETURN_INTERRUPT: {        /* PS comes first, p. 257 */
         uint16_t sp = m->sp;
-        uint16_t ps = pop_word(m, w);
+        uint16_t ccr_at = (uint16_t)(sp + 1);
+        uint16_t ps;
 
+        /* H comes back with its doubt, but nothing has used it. */
+        doubt_back = f2mc8_doubt_at(m, ccr_at);
+        f2mc8_drop_doubts(m, ccr_at, 1);
+        ps = pop_word(m, w);
         pc = pop_word(m, w);
         if ((uint16_t)(PSH_ADDRESS - 1 - sp) < 3)
             assume(w, ASSUME_STACK_OVER_PSH);
@@ -878,6 +927,8 @@ static bool instruction(f2mc8 *m, struct work *w)
     /* What the row says about flags, T and A. */
     m->ccr = (uint8_t)((m->ccr & ~row->changed) | (r.flags & row->computed) | row->ones);
     settle_h(m, (enum h_rule)row->h, r.half);
+    if (doubt_back != 0)
+        m->h_doubt = doubt_back;
     if (row->t == T_FROM_AL)
         m->t = (uint16_t)((m->t & 0xFF00) | (old_a & 0x00FF));
     else if (row->t == T_FROM_A)
@@ -906,22 +957,30 @@ static bool instruction(f2mc8 *m, struct work *w)
 
 /* ---- Interrupts ---- */
 
-/* p. 27 and 33; between equal levels the lowest number wins, MN702-00009 p. 72. */
-static uint32_t request_taken(const f2mc8 *m, uint8_t ccr)
+static uint32_t lowest(uint32_t requests)
 {
-    uint32_t best = F2MC8_NO_REQUEST;
-    uint32_t limit = (ccr & CCR_IL) >> CCR_IL_SHIFT;
-    uint32_t n;
+    uint32_t n = 0;
 
-    if (m->requests == 0 || !(ccr & CCR_I))
-        return best;
-    for (n = 0; n < REQUESTS; n++) {
-        if ((m->requests >> n & 1) && m->levels[n] < limit) {
-            best = n;
-            limit = m->levels[n];
-        }
-    }
-    return best;
+    while (!(requests >> n & 1))
+        n++;
+    return n;
+}
+
+/*
+ * p. 27 and 33; between equal levels the lowest number wins, MN702-00009 p. 72. A
+ * request of level 3 is never below IL, p. 74 there.
+ */
+static uint32_t request_taken(const f2mc8 *m, const uint32_t *at_level, uint8_t ccr)
+{
+    const uint32_t limit = (ccr & CCR_IL) >> CCR_IL_SHIFT;
+    uint32_t level;
+
+    if (!(ccr & CCR_I))
+        return F2MC8_NO_REQUEST;
+    for (level = 0; level < limit; level++)
+        if (m->requests & at_level[level])
+            return lowest(m->requests & at_level[level]);
+    return F2MC8_NO_REQUEST;
 }
 
 static uint32_t next_request(const f2mc8 *m, struct work *w)
@@ -930,9 +989,10 @@ static uint32_t next_request(const f2mc8 *m, struct work *w)
 
     if (m->requests == 0)
         return F2MC8_NO_REQUEST;
-    request = request_taken(m, m->ccr);
-    if (((m->ccr ^ m->ccr_before) & (CCR_I | CCR_IL)) &&
-        request_taken(m, m->ccr_before) != request)
+    request = request_taken(m, m->at_level, m->ccr);
+    if ((((m->ccr ^ m->ccr_before) & (CCR_I | CCR_IL)) || m->levels_moved) &&
+        request_taken(m, m->levels_moved ? m->at_level_before : m->at_level, m->ccr_before) !=
+            request)
         assume(w, ASSUME_ACCEPT_AFTER_CHANGE);
     if (m->entered && request != F2MC8_NO_REQUEST)
         assume(w, ASSUME_ACCEPT_AFTER_ENTRY);
@@ -952,17 +1012,19 @@ static bool enter_interrupt(f2mc8 *m, struct work *w, uint32_t request)
     if (!may_read(m, w, vector, false) || !may_read(m, w, (uint16_t)(vector + 1), false) ||
         !may_push(m, w, pushed, 4))
         return false;
-    use_h(m, w);
     if ((uint16_t)(sp - 1 - PSH_ADDRESS) < 3)
         assume(w, ASSUME_STACK_OVER_PSH);
     pc = read_word(m, w, vector, (uint16_t)(vector + 1));
     push(m, w, pushed, 4);
+    if (m->h_doubt != 0 && !f2mc8_stack_doubt(m, (uint16_t)(m->sp + 1), m->h_doubt))
+        use_h(m, w);
     m->step_pc = m->pc;
     m->pc = pc;
     m->ccr = (uint8_t)((m->ccr & ~CCR_IL) | m->levels[request] << CCR_IL_SHIFT);
     m->ccr_before = m->ccr;
     m->psh_before = m->psh;
     m->entered = 1;
+    m->levels_moved = false;
     m->interrupts++;
     w->info.request = request;
     finish(m, w, F2MC8_STEP_INTERRUPT, 9);
@@ -973,9 +1035,13 @@ static bool next_instruction(f2mc8 *m, struct work *w)
 {
     const uint8_t ccr = m->ccr;
     const uint8_t psh = m->psh;
+    const bool levels_moved = m->levels_moved;
 
-    if (!instruction(m, w))
+    m->levels_moved = false;
+    if (!instruction(m, w)) {
+        m->levels_moved = levels_moved;
         return false;
+    }
     m->ccr_before = ccr;
     /* RETI brings back the interrupted program's PS, p. 37: that must count. */
     m->psh_before = rows[w->info.opcode].op == OP_RETURN_INTERRUPT ? m->psh : psh;
@@ -987,7 +1053,7 @@ int f2mc8_irq_due(const f2mc8 *m, uint32_t *request)
 {
     if (m == NULL || request == NULL)
         return F2MC8_E_ARG;
-    *request = request_taken(m, m->ccr);
+    *request = request_taken(m, m->at_level, m->ccr);
     return F2MC8_OK;
 }
 
@@ -1004,7 +1070,9 @@ int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels)
             return F2MC8_E_ARG;
     m->log_was_full = false;
     m->requests = requests;
-    memcpy(m->levels, levels, REQUESTS);
+    for (n = 0; n < REQUESTS; n++)
+        f2mc8_set_level(m, n, levels[n]);
+    m->levels_moved = false;
     return F2MC8_OK;
 }
 
@@ -1034,7 +1102,7 @@ static void tell_stop(const f2mc8 *m, const struct work *w, uint32_t reason, f2m
     }
     s.cycles = m->cycles;
     s.cycles_with_extras = m->cycles_with_extras;
-    s.time_ps = F2MC8_NO_TIME;
+    s.time_ps = m->chip == NULL ? F2MC8_NO_TIME : m->time_ps;
     f2mc8_give(stop, &s, sizeof s);
 }
 
@@ -1064,7 +1132,102 @@ static bool can_tell(const f2mc8_step_info *info, const f2mc8_stop *stop)
     return (info == NULL || f2mc8_can_give(info)) && (stop == NULL || f2mc8_can_give(stop));
 }
 
+/* ---- Resets ---- */
+
+/* Registers: p. 38. Sequence: p. 258. Mode byte: MN702-00009 p. 2. */
+static void reset(f2mc8 *m, struct work *w, uint32_t cause)
+{
+    begin(m, w);
+    if (m->chip != NULL)
+        f2mc8_drop_events(m);
+    m->mode = read_byte(m, w, MODE_ADDRESS, false);
+    m->step_pc = m->pc;
+    m->pc = read_word(m, w, 0xFFFE, 0xFFFF);
+    m->a = m->t = m->ix = m->ep = m->sp = 0;
+    m->psh = m->psh_before = 0;
+    m->ccr = m->ccr_before = CCR_RESET;
+    m->h_doubt = 0;
+    f2mc8_drop_doubts(m, 0, sizeof m->mem);
+    m->entered = 0;
+    m->log_was_full = false;
+    m->asleep = false;
+    m->reset_asked = m->reset_untold = NO_RESET;
+    m->lowest_sp = NO_PUSH;
+    m->state = STARTED;
+    if (m->mode != 0) {
+        m->state = NO_VALID_START;
+        w->reason = F2MC8_STOP_NOT_STARTED;
+        assume(w, ASSUME_MODE_BYTE);
+    }
+    m->resets++;
+    count(m, w, F2MC8_STEP_RESET, 7);
+    if (m->chip != NULL)
+        f2mc8_reset_chip(m, cause);
+    m->levels_moved = false;
+    f2mc8_pass(m, 7);
+    settle(m, w);
+}
+
+int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop)
+{
+    struct work w;
+
+    if (m == NULL || cause > F2MC8_RESET_PIN || !can_tell(info, stop))
+        return F2MC8_E_ARG;
+    memset(&w, 0, sizeof w);
+    reset(m, &w, cause);
+    tell_step(&w, info);
+    tell_stop(m, &w, w.reason, stop);
+    return F2MC8_OK;
+}
+
+/* The one that a block asked for in the step that has just ended. */
+static void reset_if_asked(f2mc8 *m)
+{
+    const uint8_t cause = m->reset_asked;
+    struct work w;
+
+    if (cause == NO_RESET)
+        return;
+    memset(&w, 0, sizeof w);
+    reset(m, &w, cause);
+    m->reset_untold = cause;
+}
+
+static uint32_t tell_reset(f2mc8 *m, struct work *w)
+{
+    w->reason = F2MC8_STOP_RESET;
+    w->detail = m->reset_untold;
+    m->reset_untold = NO_RESET;
+    return w->reason;
+}
+
 /* ---- Steps ---- */
+
+/* Events that had to wait because the log was full. */
+static void catch_up(f2mc8 *m, struct work *w)
+{
+    begin(m, w);
+    if (m->next_due <= m->time_ps && !f2mc8_log_is_full(m)) {
+        settle(m, w);
+        reset_if_asked(m);
+    }
+}
+
+/* Up to the next event, or as soon as something wakes it. */
+static void sleep_on(f2mc8 *m, struct work *w)
+{
+    const uint64_t due = m->next_due;
+
+    if (due == NEVER) {
+        w->reason = F2MC8_STOP_ASLEEP;
+        return;
+    }
+    while (m->time_ps < due)
+        f2mc8_doze(m, w, NEVER, UINT64_MAX);
+    w->info.kind = F2MC8_STEP_SLEPT;
+    settle(m, w);
+}
 
 int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop)
 {
@@ -1077,11 +1240,18 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
 
     m->log_was_full = false;
     memset(&w, 0, sizeof w);
-    begin(&w);
+    catch_up(m, &w);
+    begin(m, &w);
+    if (what != F2MC8_DO_NEXT || f2mc8_wakers(m) != 0)
+        m->asleep = false;
     if (m->state != STARTED) {
         w.reason = F2MC8_STOP_NOT_STARTED;
     } else if (f2mc8_log_is_full(m)) {
         w.reason = F2MC8_STOP_LOG_FULL;
+    } else if (m->reset_untold != NO_RESET) {
+        tell_reset(m, &w);
+    } else if (m->asleep) {
+        sleep_on(m, &w);
     } else {
         if (what == F2MC8_DO_NEXT)
             request = next_request(m, &w);
@@ -1092,40 +1262,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
         else
             next_instruction(m, &w);
     }
-    tell_step(&w, info);
-    tell_stop(m, &w, w.reason, stop);
-    return F2MC8_OK;
-}
-
-/* Registers: p. 38. Sequence: p. 258. Mode byte: MN702-00009 p. 2. */
-int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop)
-{
-    struct work w;
-
-    if (m == NULL || cause > F2MC8_RESET_PIN || !can_tell(info, stop))
-        return F2MC8_E_ARG;
-
-    memset(&w, 0, sizeof w);
-    begin(&w);
-    m->step_pc = m->pc;
-    m->mode = read_byte(m, &w, MODE_ADDRESS, false);
-    m->pc = read_word(m, &w, 0xFFFE, 0xFFFF);
-    m->a = m->t = m->ix = m->ep = m->sp = 0;
-    m->psh = m->psh_before = 0;
-    m->ccr = m->ccr_before = CCR_RESET;
-    m->h_doubt = 0;
-    m->entered = 0;
-    m->log_was_full = false;
-    m->lowest_sp = NO_PUSH;
-    m->state = STARTED;
-    if (m->mode != 0) {
-        m->state = NO_VALID_START;
-        w.reason = F2MC8_STOP_NOT_STARTED;
-        assume(&w, ASSUME_MODE_BYTE);
-    }
-    m->resets++;
-    finish(m, &w, F2MC8_STEP_RESET, 7);
-    f2mc8_reset_chip(m, cause);
+    reset_if_asked(m);
     tell_step(&w, info);
     tell_stop(m, &w, w.reason, stop);
     return F2MC8_OK;
@@ -1133,32 +1270,45 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
 
 /* ---- Running ---- */
 
+/* A run that has no limit but of instructions gives up on a sleeper after this. */
+#define LONGEST_SLEEP 10000000000000u          /* 10 s */
+
 int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
 {
     f2mc8_run_args limits;
     struct work w;
-    uint64_t first_cycle, first_instruction;
+    uint64_t last_cycle = NEVER, last_instruction = NEVER;
+    uint64_t asleep_since = NEVER;
     uint32_t reason;
     bool moved;                        /* false only at a boundary where stop_pc is passed */
 
     if (m == NULL || !f2mc8_can_give(stop) || !f2mc8_take(&limits, sizeof limits, args))
         return F2MC8_E_ARG;
-    if ((limits.flags & ~(F2MC8_RUN_STOP_PC | F2MC8_RUN_STOP_SP)) || limits.reserved != 0)
+    if ((limits.flags & ~(F2MC8_RUN_STOP_PC | F2MC8_RUN_STOP_SP | F2MC8_RUN_GOES_ON)) ||
+        limits.reserved != 0)
         return F2MC8_E_ARG;
     if ((limits.flags & F2MC8_RUN_STOP_SP) && !(limits.flags & F2MC8_RUN_STOP_PC))
         return F2MC8_E_ARG;
-    if (limits.max_cycles == 0 && limits.max_instructions == 0)
+    if (limits.max_cycles == 0 && limits.max_instructions == 0 && limits.until_ps == 0)
         return F2MC8_E_ARG;
+    if (limits.until_ps != 0 && m->chip == NULL)
+        return F2MC8_E_UNSUPPORTED;
+    if (limits.until_ps == 0)
+        limits.until_ps = NEVER;
 
     memset(&w, 0, sizeof w);
-    first_cycle = m->cycles;
-    first_instruction = m->instructions;
-    moved = m->log_was_full;
+    catch_up(m, &w);
+    if (limits.max_cycles != 0 && limits.max_cycles < NEVER - m->cycles - m->slept)
+        last_cycle = m->cycles + m->slept + limits.max_cycles;
+    if (limits.max_instructions != 0 && limits.max_instructions < NEVER - m->instructions)
+        last_instruction = m->instructions + limits.max_instructions;
+    moved = m->log_was_full || (limits.flags & F2MC8_RUN_GOES_ON);
     for (;;) {
         uint32_t request;
 
-        begin(&w);
+        begin(m, &w);
         if (m->state != STARTED) {
+            m->reset_untold = NO_RESET;
             reason = F2MC8_STOP_NOT_STARTED;
             break;
         }
@@ -1166,14 +1316,39 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
             reason = F2MC8_STOP_LOG_FULL;
             break;
         }
-        if (limits.max_cycles != 0 && m->cycles - first_cycle >= limits.max_cycles) {
+        if (m->cycles + m->slept >= last_cycle) {
             reason = F2MC8_STOP_CYCLES;
             break;
         }
-        if (limits.max_instructions != 0 &&
-            m->instructions - first_instruction >= limits.max_instructions) {
+        if (m->instructions >= last_instruction) {
             reason = F2MC8_STOP_INSTRUCTIONS;
             break;
+        }
+        if (m->time_ps >= limits.until_ps) {
+            reason = F2MC8_STOP_TIME;
+            break;
+        }
+        if (m->reset_untold != NO_RESET) {
+            reason = tell_reset(m, &w);
+            break;
+        }
+        if (m->asleep && f2mc8_wakers(m) != 0) {
+            m->asleep = false;
+            asleep_since = NEVER;
+        }
+        if (m->asleep) {
+            if (asleep_since == NEVER)
+                asleep_since = m->time_ps;
+            if ((m->next_due == NEVER && limits.until_ps == NEVER) ||
+                (limits.max_cycles == 0 && limits.until_ps == NEVER &&
+                 m->time_ps - asleep_since >= LONGEST_SLEEP)) {
+                reason = F2MC8_STOP_ASLEEP;
+                break;
+            }
+            f2mc8_doze(m, &w, limits.until_ps, last_cycle - m->cycles - m->slept);
+            settle(m, &w);
+            reset_if_asked(m);
+            continue;
         }
         request = next_request(m, &w);
         if (request != F2MC8_NO_REQUEST) {
@@ -1181,19 +1356,19 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
                 reason = w.reason;
                 break;
             }
-            moved = true;
-            continue;
-        }
-        if (moved && (limits.flags & F2MC8_RUN_STOP_PC) && m->pc == limits.stop_pc &&
-            (!(limits.flags & F2MC8_RUN_STOP_SP) || m->sp == limits.stop_sp)) {
-            reason = F2MC8_STOP_PC;
-            break;
-        }
-        if (!next_instruction(m, &w)) {
-            reason = w.reason;
-            break;
+        } else {
+            if (moved && (limits.flags & F2MC8_RUN_STOP_PC) && m->pc == limits.stop_pc &&
+                (!(limits.flags & F2MC8_RUN_STOP_SP) || m->sp == limits.stop_sp)) {
+                reason = F2MC8_STOP_PC;
+                break;
+            }
+            if (!next_instruction(m, &w)) {
+                reason = w.reason;
+                break;
+            }
         }
         moved = true;
+        reset_if_asked(m);
     }
     m->log_was_full = reason == F2MC8_STOP_LOG_FULL;
     tell_stop(m, &w, reason, stop);

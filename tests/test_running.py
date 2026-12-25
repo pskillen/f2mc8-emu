@@ -441,13 +441,27 @@ class AssumedTest(unittest.TestCase):
         cpu.forget()
         self.assertEqual(cpu.step().assumed, ())
         step = cpu.step()
-        self.assertEqual((step.kind, step.assumed), ("interrupt", (1, 3)))
+        self.assertEqual((step.kind, step.assumed), ("interrupt", (3,)))
         # Half steps don't decide, so they don't assume either.
         cpu.pc, cpu.i, cpu.il = 0x9000, 0, 3
         cpu.forget()
         cpu.step_instruction()
         self.assertNotIn(3, cpu.step_instruction().assumed)
         self.assertEqual(cpu.step().assumed, (3,))
+
+    def test_an_entry_and_reti_carry_the_doubt_about_h(self):
+        cpu = self.cpu
+        cpu.i, cpu.il, cpu.levels[0] = 1, 3, 1
+        cpu.forget()
+        cpu.mem[0x9000:0x9002] = bytes([0xC8, DAA])  # INC R0
+        self.assertEqual(cpu.step_instruction().assumed, ())
+        cpu.requests = 1
+        cpu.mem[0xFFFA:0xFFFC] = b"\xA0\x00"
+        cpu.mem[0xA000] = RETI
+        self.assertEqual((cpu.step().kind, cpu.pc), ("interrupt", 0xA000))
+        cpu.requests = 0
+        self.assertEqual(cpu.step().assumed, ())
+        self.assertEqual((cpu.pc, cpu.step().assumed), (0x9001, (2,)))
 
     def test_acceptance_right_after_an_entry(self):
         cpu = self.cpu

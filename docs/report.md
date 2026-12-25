@@ -26,13 +26,21 @@ Always true of this emulator:
   setting        seed 1
   setting        no stack floor
   setting        log limit 1,000,000 entries
+  setting        time from table
+  setting        main CR clock 4,000,000 Hz
+  setting        sub-CR clock 100,000 Hz
   cycles         19 by the manual's tables, 24 with extras
+  time           0.396 ms
   instructions   5
   lowest SP      047e
+  assumption 3   A request right after I, IL or its level changed (not relied on)
   assumption 11  One or two cycles for CMPW A and XCHW A,SP (not relied on)
+  assumption 12  A more urgent request right after an interrupt entry (not relied on)
   assumption 13  A mode byte other than 00 (relied on once)
   assumption 14  How many cycles the known extras take (in every count with extras)
   assumption 15  A new RP or DP in the very next instruction (not relied on)
+  assumption 16  An event inside an instruction that uses its block (not relied on)
+  assumption 17  When a new clock setting takes effect (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -64,12 +72,14 @@ and so still fails for anything else:
 self.assertEqual([item.what for item in m.report().unusual], [5])
 ```
 
-**What that line leaves out.** It says nothing about the first half, and one assumption there
-can change a result: 15. If the code under test changes RP or DP, add
+**What that line leaves out.** It says nothing about the first half, and some assumptions there
+can change a result. If the code under test changes RP or DP, add
 
 ```python
 self.assertNotIn(15, m.assumed)
 ```
+
+If it must not depend on when exactly an interrupt comes, do the same for 3, 12 and 16.
 
 It also says nothing about an image without a mode byte (13), which wouldn't start on a chip.
 
@@ -86,16 +96,17 @@ on the same one, so test decimal sums on a machine of their own.
 - the reason of a note, such as `"unbuilt-read"`: trouble that was counted instead of
   stopping the run, as in `Machine.notes`. A division by zero or an opcode 44 that is
   passed over comes twice, as a note and as assumption 6 or 7;
-- `"ending"`: a run ended in trouble, for want of a valid start, or at the limit of the
-  log. `Machine.run` returns that without raising an error, so it is easily missed, and the
+- `"ending"`: a run ended in trouble, for want of a valid start, with a reset by the program
+  or a watchdog, in a sleep that nothing ends, or at the limit of the log; or a function
+  given to [`Machine.at`](time.md) raised an error. `Machine.run` returns that without raising an error, so it is easily missed, and the
   report keeps it for good. The same ending at the same place is one line with a count. An
   ending that `allow` lets through is kept as well. One that was raised as a `StopError` is
   here only until the next run or call. So is the limit of the log, however it was met:
   nothing goes on before the log is cleared or the limit raised.
 
-A run that reaches its limit of cycles or instructions is not here, even if it was meant to
+A run that reaches its limit of cycles, instructions or time is not here, even if it was meant to
 get somewhere else. `run_until` and `call` raise an error then, but `run` with `until_pc`
-only returns the reason `cycle-limit` or `instruction-limit`: use `run_until`, or check that
+only returns the reason `cycle-limit`, `instruction-limit` or `time`: use `run_until`, or check that
 the reason is `pc`.
 
 ## Which assumption goes where
@@ -104,13 +115,14 @@ A warning that comes with nearly every program is soon read by nobody, but one t
 missing can let a wrong result pass. So an assumption is in the second half if it can change
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
-that was never meant to start by itself (13), and one exception, 15.
+that was never meant to start by itself (13), the new bank pointers (15), and those about
+the moment of an event or an interrupt (3, 12, 16 and 17).
 
 | Assumption | Half | Why |
 |---|---|---|
 | 1 H after an instruction that isn't an addition or a subtraction | second | it can change the result of DAA or DAS, or a saved PS |
 | 2 H after a word operation, a comparison, or INC and DEC | second | as 1, and one of its choices is weak |
-| 3 A request right after I or IL changed | second | an interrupt could come one instruction earlier or later, or inside a section meant to be safe from it |
+| 3 A request right after I, IL or its level changed | first | an interrupt could come one instruction earlier or later; every section that holds interrupts back meets it sooner or later |
 | 4 A store into the next instruction | second | other code could run; few programs do it |
 | 5 DAA where its table has no line | second | the sum can be wrong, and the operands most likely are |
 | 6 Division by zero | second | A and T are made up |
@@ -119,12 +131,14 @@ that was never meant to start by itself (13), and one exception, 15.
 | 9 Stacking PS over its own mirror at 0078 | second | registers could come back wrong; no sound program has its stack there |
 | 10 A direct word at the edge of a bank | second | half of the word could be somewhere else |
 | 11 One or two cycles for CMPW A and XCHW A,SP | first | ordinary programs compare words, and it changes only the cycles, by at most one each time |
-| 12 A more urgent request right after an interrupt entry | second | two interrupt routines could run in the other order |
+| 12 A more urgent request right after an interrupt entry | first | two interrupt routines could run in the other order; it takes a request within nine cycles, so a long test meets it by accident |
 | 13 A mode byte other than 00 | first if no byte was loaded there, second if the image has a wrong one | an image of a single routine has no mode byte, and needs none; but a whole program with a wrong one wouldn't start on a chip |
 | 14 How many cycles the known extras take | first | every count with extras rests on it, so it is never marked |
 | 15 A new RP or DP in the very next instruction | first | most programs that change a register bank use it at once |
+| 16 An event inside an instruction that uses its block | first | the program sees the event one instruction later; a loop that waits for a flag meets it all the time |
+| 17 When a new clock setting takes effect | first | what follows moves by less than one instruction |
 
-Four of these were close:
+Some of these were close:
 
 - **13** keeps a program from starting, but only until the test calls a routine or sets a
   register. From then on `run` runs the program as if it had started. So a wrong byte in an
@@ -132,14 +146,18 @@ Four of these were close:
   another is loaded on top. Its count is that of the resets that read such a byte; while
   there are none, the line says "no reset has read one yet". A `.bin` file that is filled up
   with FF has a wrong one too, even if it holds a single routine: leave the filling out.
-- **15 can change a result**, unlike the others in the first half: on a chip with a delay,
-  the instruction would use the old bank. But a warning in most real programs would teach
+- **15 can change a result**: on a chip with a delay, the instruction would use the old bank. But a warning in most real programs would teach
   people to ignore the second half. So the report always shows how often it was relied on,
   and a test that must not depend on it says `self.assertNotIn(15, m.assumed)`. A NOP after
   the change removes the doubt.
 - **1 and 2** also come from sound code that only saves PS and puts it back, where H rarely
   matters. The emulator can't tell that from code that uses H, and a wrong decimal sum must
   not pass unseen, so they stay in the second half.
-- **1, 2, 3 and 12 with interrupts.** An interrupt entry stacks the whole PS, and so
-  relies on 1 or 2 nearly every time, without harm. In this version nothing in a `Machine`
-  raises a request. Once something does, this has to be looked at again.
+- **1 and 2 with interrupts.** An interrupt entry stacks the whole PS nearly every time with
+  such an H, without harm, and so isn't marked. The doubt stays with the stacked byte and
+  comes back with RETI: a DAA after it is marked, and so is a routine that reads the
+  stacked PS.
+- **3, 12 and 16 can change a result** as well, but only through the moment at which an
+  interrupt or an event comes. A sound program has to stand that in any case, since on a chip it
+  can come one instruction earlier or later for many reasons. In the second half they would
+  make a long test fail by an accident of timing. The counts are always shown.

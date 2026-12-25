@@ -1,18 +1,22 @@
 """One emulated chip: load an image, run it, call a routine, look at the result."""
 
+import bisect
 import ctypes
 import dataclasses
 import weakref
 from dataclasses import dataclass
+from fractions import Fraction
 
 from . import _library as lib
 from .asm import decode
 from .images import IN_PIECES, ImageError, read_image
-from .report import ASSUMPTIONS, Report, find_unusual, is_bad
+from .report import ASSUMPTIONS, Report, find_unusual, in_ms, is_bad
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
 _ACCESS = {lib.READ: "read", lib.WRITE: "write", lib.FETCH: "fetch"}
+_CAUSES = {lib.RESET_WATCHDOG: "the watchdog", lib.RESET_SOFTWARE: "the program"}
+_TIME_FROM = {"table": lib.TIME_TABLE, "extras": lib.TIME_EXTRAS}
 _RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
 _BANK_POINTERS = 0x0078
 _MODE_BYTE = 0xFFFD
@@ -87,7 +91,7 @@ class CallResult:
 
 @dataclass(frozen=True)
 class RegisterWrite:
-    """A write to a register given to log_register. Counts are at the end of the instruction."""
+    """A write to a register given to log_register, at the end of the instruction."""
 
     cycles: int
     cycles_with_extras: int
@@ -102,7 +106,9 @@ class RegisterWrite:
 class PinChange:
     """A new level on a pin given to record_pins. level None: the chip has released it.
 
-    pc is the instruction that did it; for a reset, the one that would have been next.
+    pc is the instruction that did it. For a reset, or a block of the chip that did it by
+    itself, it is the one that would have been next; time_ps is then the exact time, and the
+    counts are those at the end of the instruction before.
     """
 
     cycles: int
@@ -126,6 +132,13 @@ def _explain(stop):
     }[stop.access]
     is_flash = stop.addr is not None and stop.addr >= 0x1000
     match stop.reason:
+        case "time":
+            return f"the limit was reached, {in_ms(stop.time_ps)} since the machine was made"
+        case "reset":
+            cause = _CAUSES.get(stop.detail, f"cause {stop.detail}")
+            return f"{cause} reset the chip; go on to run it from its start"
+        case "asleep":
+            return "the program sleeps, and nothing is going to wake it"
         case "cycle-limit" | "instruction-limit":
             return f"the limit was reached, {stop.cycles} cycles since the machine was made"
         case "log-limit":
@@ -316,9 +329,23 @@ class Machine:
     `log` is a plain list of what log_register and record_pins asked for, in order. It may be
     cleared at any time. After a run that was interrupted from the keyboard, its last entries
     come with the next run or reset.
+
+    docs/time.md is about time_from, "table" or "extras", and the frequencies of the two
+    oscillators in the chip. Chip "cpu" keeps no time and takes none of them.
     """
 
-    def __init__(self, chip="mb95f636k", image=None, *, base=None, seed=1, log_limit=1_000_000):
+    def __init__(
+        self,
+        chip="mb95f636k",
+        image=None,
+        *,
+        base=None,
+        seed=1,
+        log_limit=1_000_000,
+        time_from=None,
+        main_cr_hz=None,
+        sub_cr_hz=None,
+    ):
         if type(seed) is not int or not 0 <= seed < 1 << 64:
             raise ValueError(f"seed must be 0 to 2**64 - 1, not {seed!r}")
         if image is None and base is not None:
@@ -334,6 +361,15 @@ class Machine:
             raise ValueError(f"there is no chip {chip!r}; one example is 'mb95f636k'") from None
         weakref.finalize(self, self._library.f2mc8_destroy, self._handle)
         self.chip = chip
+        self._keeps_time = _time(self._counts().time_ps) is not None
+        if time_from is not None and time_from not in _TIME_FROM:
+            raise ValueError(f"time_from must be 'table' or 'extras', not {time_from!r}")
+        self._set_clock("time_from", lib.OPT_TIME_FROM, _TIME_FROM.get(time_from))
+        self._set_clock("main_cr_hz", lib.OPT_MAIN_CR_HZ, main_cr_hz)
+        self._set_clock("sub_cr_hz", lib.OPT_SUB_CR_HZ, sub_cr_hz)
+        self._planned = []  # (time, order, function) of `at`, the earliest first
+        self._plans = 0  # how many there have been
+        self._in_function = False  # whether one of them is running
         self._seed = seed
         self._wrong_mode = False  # whether an image ever had another mode byte than 00
         self._policies = {}  # reason: "counted" or "stops", where the caller chose
@@ -396,6 +432,7 @@ class Machine:
         """Reset the chip: "power-on" loses RAM, "pin" keeps it. Counts and the log go on."""
         if cause not in _RESETS:
             raise ValueError(f"cause must be 'power-on' or 'pin', not {cause!r}")
+        self._refuse_in_function()
         stop = lib.Stop()
         self._library.f2mc8_reset(self._handle, _RESETS[cause], None, stop)
         self._started = stop.reason == lib.STOP_NONE
@@ -409,28 +446,91 @@ class Machine:
 
     # ---- Running ----
 
-    def run(self, *, max_cycles=None, max_instructions=None, until_pc=None) -> Stop:
+    def run(self, *, max_cycles=None, max_instructions=None, max_ms=None, until_pc=None) -> Stop:
         """Run until a limit, until PC gets to until_pc, or until something else ends it.
 
         That is returned, whatever it is. If it was trouble, `report` goes on saying so.
+        Cycles in which the program sleeps count for max_cycles.
         """
-        return self._keep(self._run_checked(max_cycles, max_instructions, until_pc))
+        return self._keep(self._run_checked(max_cycles, max_instructions, until_pc, max_ms))
 
-    def _run_checked(self, max_cycles=None, max_instructions=None, until_pc=None):
+    def _run_checked(self, max_cycles=None, max_instructions=None, until_pc=None, max_ms=None):
         for name, limit in (("max_cycles", max_cycles), ("max_instructions", max_instructions)):
             if limit is not None and not _is_count(limit):
                 raise ValueError(f"{name} must be at least 1, not {limit!r}")
-        if max_cycles is None and max_instructions is None:
-            raise ValueError("run needs max_cycles or max_instructions")
+        if max_cycles is None and max_instructions is None and max_ms is None:
+            raise ValueError("run needs max_cycles or max_instructions or max_ms")
         if until_pc is not None:
             _address(until_pc, "until_pc")
-        return self._run(max_cycles, max_instructions, until_pc)
+        until_ps = None if max_ms is None else self._time_after(max_ms)
+        return self._run(max_cycles, max_instructions, until_pc, None, until_ps)
 
-    def run_for(self, *, cycles, allow=()) -> Stop:
-        """Run for that many cycles. Raise StopError if it ends for another reason."""
+    def _time_after(self, ms):
+        self._needs_time()
+        if type(ms) not in (int, float, Fraction) or not 0 < ms < 1 << 64:
+            raise ValueError(f"a time in ms must be a number above 0, not {ms!r}")
+        until_ps = self.time_ps + max(1, round(Fraction(ms) * 10**9))
+        if until_ps >= lib.NO_TIME:
+            raise ValueError(f"{ms} ms are too long: a machine's time ends after 213 days")
+        return until_ps
+
+    def run_for(self, *, cycles=None, ms=None, allow=()) -> Stop:
+        """Run for that many cycles or milliseconds. Raise StopError if it ends otherwise.
+
+        The run ends with the first instruction that ends at that time or later. Cycles in
+        which the program sleeps count too.
+        """
+        if (cycles is None) == (ms is None):
+            raise ValueError("run_for needs either cycles or ms")
         allow = self._allowed(allow)
-        stop = self._run_checked(cycles)
-        return self._expect(stop, ("cycle-limit", *allow), f"running {cycles} cycles")
+        if ms is None:
+            stop = self._run_checked(cycles)
+            return self._expect(stop, ("cycle-limit", *allow), f"running {cycles} cycles")
+        stop = self._run_checked(max_ms=ms)
+        return self._expect(stop, ("time", *allow), f"running {ms} ms")
+
+    def at(self, time_ps, function) -> None:
+        """Have `function` called with the machine once its time is time_ps or a little later.
+
+        That is between two instructions of a run, the first ones that have it so late, or
+        while the program sleeps. A run that ends at that point leaves it to the next run.
+        Functions for the same time are called in the order in which they were given. They can
+        do anything with the machine but run or reset it. docs/time.md has more.
+        """
+        self._needs_time()
+        now = self.time_ps
+        if type(time_ps) is not int or not 0 <= time_ps < lib.NO_TIME:
+            raise ValueError(f"time_ps must be a whole number of picoseconds, not {time_ps!r}")
+        if time_ps < now or self._in_function and time_ps == now:
+            raise ValueError(f"{in_ms(time_ps)} is over: the machine is at {in_ms(now)}")
+        if not callable(function):
+            raise TypeError(f"{function!r} can't be called")
+        self._plans += 1
+        bisect.insort(self._planned, (time_ps, self._plans, function))  # no two are equal
+
+    def _call_planned(self):
+        """Call the functions that are due."""
+        while self._planned and self._planned[0][0] <= self.time_ps:
+            time_ps, _, function = self._planned.pop(0)
+            self._in_function = True
+            try:
+                function(self)
+            except Exception as error:
+                where = f"in the function for {in_ms(time_ps)}"
+                error.add_note(f"raised {where}, given to Machine.at")
+                text = f"an error {where}: {type(error).__name__}: {error}"
+                self._endings.setdefault(("at", time_ps, None), [text, 0])[1] += 1
+                raise
+            finally:
+                self._in_function = False
+
+    def _needs_time(self):
+        if not self._keeps_time:
+            raise ValueError(f"chip {self.chip!r} keeps no time")
+
+    def _refuse_in_function(self):
+        if self._in_function:
+            raise RuntimeError("a function given to `at` can't run or reset the machine")
 
     def run_until(self, *, pc, max_cycles=10_000_000, allow=()) -> Stop:
         """Run until the instruction at pc is next. Raise StopError if it ends otherwise.
@@ -456,6 +556,7 @@ class Machine:
             raise ValueError("there is no routine at 0000: it is the address that call returns to")
         if not _is_count(max_cycles):
             raise ValueError(f"max_cycles must be at least 1, not {max_cycles!r}")
+        self._refuse_in_function()
         regs = self._get_regs()
         for name, value in (("a", a), ("t", t), ("ix", ix), ("ep", ep), ("sp", sp)):
             if value is not None:
@@ -508,6 +609,7 @@ class Machine:
         return result
 
     def _run(self, *limits):
+        self._refuse_in_function()
         self._ending = None  # it stays that way if the run is interrupted
         return self._end(self._run_on(*limits))
 
@@ -528,9 +630,9 @@ class Machine:
             self._ending = None
         return stop
 
-    def _run_on(self, cycles, instructions, pc=None, sp=None):
-        """Run on through a full log. If several things end the run, a limit comes first, then
-        the address, then the limit of the log.
+    def _run_on(self, cycles, instructions, pc=None, sp=None, until_ps=None):
+        """Run on through a full log and the functions of `at`. If several things end the run, a
+        limit comes first, then the address, then the limit of the log.
         """
         flags = (lib.RUN_STOP_PC if pc is not None else 0) | (
             lib.RUN_STOP_SP if sp is not None else 0
@@ -553,22 +655,38 @@ class Machine:
             return self._stop_here(_LOG_LIMIT, self.log_limit)
         start = self._counts()
         while True:
+            if self._started:
+                self._call_planned()
+            nearest = self._planned[0][0] if self._planned else None
+            args.until_ps = min((t for t in (nearest, until_ps) if t is not None), default=0)
             self._library.f2mc8_run(self._handle, args, stop)
             self._take_log()
-            if stop.reason != lib.STOP_LOG_FULL:
+            if stop.reason in (lib.STOP_RESET, lib.STOP_NOT_STARTED):
+                self._lowest_sp = None
+                self._started = stop.reason == lib.STOP_RESET
+            now = self._counts()
+            if stop.reason == lib.STOP_TIME:
+                if until_ps is not None and now.time_ps >= until_ps:
+                    return self._stop(stop)
+            elif stop.reason != lib.STOP_LOG_FULL:
                 return self._stop(stop)
             # The full log comes before a limit, and 0 would mean no limit.
-            now = self._counts()
+            moved = now.cycles + now.cycles_asleep - start.cycles - start.cycles_asleep
+            if moved:
+                args.flags |= lib.RUN_GOES_ON
             if cycles:
-                if now.cycles - start.cycles >= cycles:
+                if moved >= cycles:
                     stop.reason = lib.STOP_CYCLES
                     return self._stop(stop)
-                args.max_cycles = cycles - (now.cycles - start.cycles)
+                args.max_cycles = cycles - moved
             if instructions:
                 if now.instructions - start.instructions >= instructions:
                     stop.reason = lib.STOP_INSTRUCTIONS
                     return self._stop(stop)
                 args.max_instructions = instructions - (now.instructions - start.instructions)
+            if until_ps is not None and now.time_ps >= until_ps:
+                stop.reason = lib.STOP_TIME
+                return self._stop(stop)
             if self._log_is_at_its_limit():
                 regs = self._get_regs()
                 if regs.pc == pc and sp in (None, regs.sp):
@@ -653,6 +771,19 @@ class Machine:
         return self._counts().cycles_with_extras
 
     @property
+    def cycles_asleep(self) -> int:
+        """Cycles in which the program slept. The other two counts leave them out."""
+        return self._counts().cycles_asleep
+
+    @property
+    def time_ps(self) -> int | None:
+        """Picoseconds since the machine was made, the waits of resets included.
+
+        None on chip "cpu", which keeps no time.
+        """
+        return _time(self._counts().time_ps)
+
+    @property
     def instructions(self) -> int:
         return self._counts().instructions
 
@@ -668,9 +799,7 @@ class Machine:
     @property
     def stack_floor(self) -> int | None:
         """A push below this address is trouble. None: no floor."""
-        value = ctypes.c_int64()
-        self._library.f2mc8_get_option(self._handle, lib.OPT_STACK_FLOOR, value)
-        return value.value or None
+        return self._option(lib.OPT_STACK_FLOOR) or None
 
     @stack_floor.setter
     def stack_floor(self, value):
@@ -735,6 +864,8 @@ class Machine:
             cycles=counts.cycles,
             cycles_with_extras=counts.cycles_with_extras,
             instructions=counts.instructions,
+            cycles_asleep=counts.cycles_asleep,
+            time_ps=_time(counts.time_ps),
             lowest_sp=self.lowest_sp,
             assumed=assumed,
             unusual=find_unusual(assumed, self.notes, endings.values(), self._wrong_mode),
@@ -746,8 +877,15 @@ class Machine:
             f"seed {self._seed}",
             "no stack floor" if floor is None else f"stack floor {floor:04x}",
             "no log limit" if limit is None else f"log limit {limit:,} entries",
-            *(f"{reason} {policy}" for reason, policy in self._policies.items()),
         ]
+        if self._keeps_time:
+            count = "extras" if self._option(lib.OPT_TIME_FROM) else "table"
+            found += [
+                f"time from {count}",
+                f"main CR clock {self._option(lib.OPT_MAIN_CR_HZ):,} Hz",
+                f"sub-CR clock {self._option(lib.OPT_SUB_CR_HZ):,} Hz",
+            ]
+        found += [f"{reason} {policy}" for reason, policy in self._policies.items()]
         for addr, reads in self._logged.items():
             gives = "" if reads is None else f", reads give {reads:02x}"
             found.append(f"writes to {self._name(addr) or f'{addr:04x}'} logged{gives}")
@@ -842,6 +980,23 @@ class Machine:
         return RegisterWrite(*stamps, entry.addr, self._name(entry.addr), entry.value)
 
     # ---- Below ----
+
+    def _option(self, number):
+        value = ctypes.c_int64()
+        self._library.f2mc8_get_option(self._handle, number, value)
+        return value.value
+
+    def _set_clock(self, name, number, value):
+        """Set an option that has to be set before the first reset. None: leave it."""
+        if value is None:
+            return
+        self._needs_time()
+        if type(value) is not int:
+            raise ValueError(f"{name} must be a whole number, not {value!r}")
+        try:
+            self._library.f2mc8_set_option(self._handle, number, value)
+        except (lib.LibraryError, ctypes.ArgumentError):
+            raise ValueError(f"{name} can't be {value!r}") from None
 
     def _get_regs(self):
         regs = lib.Regs()

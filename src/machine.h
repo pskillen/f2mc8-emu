@@ -24,6 +24,8 @@
 
 #define REQUESTS 24u
 #define NO_PUSH 0x10000u
+#define SLOTS 4u                   /* events that a use of a block can have booked */
+#define NEVER UINT64_MAX
 #define REASONS 43u                /* one more than the last F2MC8_STOP_ number */
 
 /*
@@ -40,11 +42,15 @@
  * The run ends with LOG_FULL when fewer than LOG_MARGIN of LOG_ROOM entries are
  * free, so 4,096 always fit. One step can make more than the margin: stacking PC
  * and PS over two ports makes 4 register entries and moves 16 pins twice. A reset
- * after it can move all pins once more. LOG_SLACK, beyond LOG_ROOM, takes these.
+ * after it can move all pins once more. LOG_SLACK, beyond LOG_ROOM, takes these and
+ * the pins moved by the events inside one step. Should that not be enough, the rest of
+ * the events is handed out after the log was taken, which no block comes near to: LOG_EVENT is for one event and
+ * a reset after it.
  */
 #define LOG_MARGIN 16u
 #define LOG_ROOM   (4096u + LOG_MARGIN)
-#define LOG_SLACK  64u
+#define LOG_SLACK  256u
+#define LOG_EVENT  64u             /* events wait if there is less room than this */
 #define LOG_SIZE   (LOG_ROOM + LOG_SLACK)
 
 /* The points of docs/assumptions.md. Never renumber them. */
@@ -64,7 +70,9 @@ enum assumption {
     ASSUME_MODE_BYTE = 13,
     ASSUME_EXTRA_CYCLES = 14,      /* behind every cycles_with_extras, so never marked */
     ASSUME_BANK_AFTER_CHANGE = 15,
-    ASSUMPTIONS = 16
+    ASSUME_EVENT_INSIDE = 16,
+    ASSUME_CLOCK_CHANGE = 17,      /* nothing changes a clock yet, so never marked */
+    ASSUMPTIONS = 18
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
@@ -88,6 +96,7 @@ enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
  * Any function may be null. A null admit allows everything.
  */
 #define NO_LINE 0xFFu
+#define NO_RESET 0xFFu
 #define LINES 2u                   /* request lines that a use can have */
 
 struct use {
@@ -101,6 +110,7 @@ struct block {
     const char *name;
     uint32_t built;                /* bit n: register n is modelled */
     uint16_t state_size;
+    uint8_t slots;                 /* events that it books, SLOTS at most */
     void (*reset)(f2mc8 *m, const struct use *u, uint32_t cause);
     /* A read must have no effect here, and none in peek, which gives its value. */
     bool (*admit)(const f2mc8 *m, const struct use *u, struct work *w, uint32_t reg,
@@ -113,6 +123,11 @@ struct block {
      * for a register that isn't built, if the program was allowed to write it.
      */
     void (*write)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value);
+    /* What it booked in this slot is due. due_ps can be before the present time. */
+    void (*event)(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps);
+    /* The next two aren't called yet: no pin has a board's side, and no clock changes. */
+    void (*pin)(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, uint64_t time_ps);
+    void (*clock)(f2mc8 *m, const struct use *u);
 };
 
 /* ---- What a chip is ---- */
@@ -157,10 +172,12 @@ struct chip {
 };
 
 const struct chip *f2mc8_find_chip(const char *name);
+extern const struct chip f2mc8_test_chip;
 
 /* ---- A machine ---- */
 
 #define USES 16u
+#define STACK_DOUBTS 8u
 #define ARENA 1024u                /* bytes for the state of all blocks of a chip */
 
 struct f2mc8 {
@@ -176,6 +193,25 @@ struct f2mc8 {
     uint32_t lowest_sp;
     uint32_t stack_floor;
     uint32_t requests;             /* bit n: request n is present */
+    uint32_t at_level[4];          /* bit n: request n has that level */
+    uint32_t at_level_before[4];   /* the same before the present step, if levels_moved */
+    uint8_t raised[USES];          /* bit n: line n of the use is up */
+    uint8_t holding[REQUESTS];     /* how many lines hold the request up */
+
+    /*
+     * Time. A cycle of the machine clock takes whole + part/parts picoseconds; rest
+     * is what time_ps leaves out, in the same parts. The bare processor keeps none.
+     */
+    uint64_t time_ps;
+    uint64_t whole, part, parts, rest;
+    uint64_t ticks;                /* of the machine clock since the last reset ended */
+    uint64_t slept;                /* those of all time in which the processor slept */
+    uint64_t event_ps;             /* when the event is due that is being delivered, or NEVER */
+    uint64_t due[USES * SLOTS];    /* or NEVER */
+    uint64_t next_due;             /* the earliest of these */
+    uint32_t next_slot;            /* and its lowest number */
+    bool overtaken;                /* the present step took an event back that was due in it */
+    uint32_t main_cr_hz, sub_cr_hz;
 
     uint16_t a, t, ix, ep, sp, pc;
     uint16_t step_pc;              /* PC before the present step, for the log */
@@ -183,12 +219,23 @@ struct f2mc8 {
     uint8_t ccr;
 
     uint8_t h_doubt;               /* the assumption that H now rests on, or 0 */
+    uint8_t stacked;               /* how many of these there are */
+    struct {
+        uint16_t addr;
+        uint8_t doubt;
+    } stack_doubt[STACK_DOUBTS];   /* where interrupt entries stacked an H with a doubt */
     uint8_t ccr_before;            /* I and IL before the previous instruction */
     uint8_t psh_before;            /* RP and DP before the previous instruction */
     uint8_t entered;               /* the previous step was an interrupt entry */
     bool log_was_full;             /* that ended the last run, and nothing has happened since */
     uint8_t state;                 /* enum start_state */
     uint8_t mode;                  /* the mode byte that the last reset read */
+
+    bool levels_moved;             /* the present step wrote the level of a request */
+    bool time_with_extras;
+    bool asleep;
+    uint8_t reset_asked;           /* the cause of a reset that a block wants, or NO_RESET */
+    uint8_t reset_untold;          /* of one that no run has ended with yet, or NO_RESET */
 
     uint8_t levels[REQUESTS];
     uint8_t policy[REASONS];
@@ -214,6 +261,8 @@ struct f2mc8 {
 struct work {
     f2mc8_step_info info;
     uint64_t noted;                /* bit n: trouble n was met and passed over */
+    uint32_t touched;              /* bit n: use n of the chip had a register read or written */
+    uint32_t log_start;            /* the length of the log before the step */
     uint32_t late;                 /* writes in info.bus that are still to be made */
     /* Why the step doesn't happen: */
     uint32_t reason;
@@ -242,6 +291,39 @@ void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 /* What a reset does outside the processor. */
 void f2mc8_reset_chip(f2mc8 *m, uint32_t cause);
 
+/* ---- Time, src/sched.c and src/clock.c ---- */
+
+/* The machine clock goes on by so many cycles. */
+static inline void f2mc8_pass(f2mc8 *m, uint64_t cycles)
+{
+    m->ticks += cycles;
+    m->time_ps += cycles * m->whole;
+    m->rest += cycles * m->part;
+    if (m->rest >= m->parts) {
+        m->time_ps += m->rest / m->parts;
+        m->rest %= m->parts;
+    }
+}
+
+/* The clocks as a reset leaves them, once their oscillators run steadily. */
+void f2mc8_start_clocks(f2mc8 *m, uint32_t cause);
+/* Hands out everything that is due, and puts the step's log entries in order. */
+void f2mc8_deliver(f2mc8 *m, struct work *w);
+/* Forgets all events and requests. */
+void f2mc8_drop_events(f2mc8 *m);
+/*
+ * Lets time pass for a sleeping processor, by most_cycles or up to the first machine
+ * cycle that ends at or after the next event or until_ps. A long time takes several
+ * calls.
+ */
+void f2mc8_doze(f2mc8 *m, struct work *w, uint64_t until_ps, uint64_t most_cycles);
+
+/* Requests that end a sleep, MN702-00009 p. 42: whatever I and IL are. */
+static inline uint32_t f2mc8_wakers(const f2mc8 *m)
+{
+    return m->requests & ~m->at_level[3];
+}
+
 /* ---- The log ---- */
 
 void f2mc8_log(f2mc8 *m, uint32_t kind, uint32_t id, uint16_t addr, uint32_t value);
@@ -255,10 +337,62 @@ static inline void *f2mc8_state(const f2mc8 *m, const struct use *u)
     return (uint8_t *)(uintptr_t)m->arena + m->state_at[u - m->chip->uses];
 }
 
+/*
+ * The time at which the caller acts: the end of the instruction in write, the due
+ * time in event, the end of the reset in reset.
+ */
+static inline uint64_t f2mc8_now(const f2mc8 *m)
+{
+    return m->event_ps != NEVER ? m->event_ps : m->time_ps;
+}
+
+/* Clocks to count: the machine clock, and the prescaler's outputs, MN702-00009 p. 55-59. */
+enum clock { MCLK, MCLK_2, MCLK_4, MCLK_8, MCLK_16, MCLK_32 };
+
+/*
+ * The edges at which these clocks count are numbered from the end of the last reset,
+ * where all of them had number 0. f2mc8_edges gives the last one at or before a time,
+ * which can't be later than f2mc8_now. The next edge but k is then at
+ * f2mc8_edge_time(m, clock, f2mc8_edges(m, clock, time) + 1 + k).
+ */
+uint64_t f2mc8_edges(const f2mc8 *m, enum clock clock, uint64_t time_ps);
+uint64_t f2mc8_edge_time(const f2mc8 *m, enum clock clock, uint64_t edge);
+
+/*
+ * Has event called at that time, instead of what was booked in the slot. In event it
+ * must be later than f2mc8_now, elsewhere no earlier. At one time the slot with the
+ * lowest number goes first, and a use that the chip lists earlier.
+ */
+void f2mc8_book(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps);
+void f2mc8_cancel(f2mc8 *m, const struct use *u, uint32_t slot);
+
+/*
+ * Raises or lowers a request line. Lines can share a request, which is present while
+ * one of them is up. Taking an interrupt lowers nothing: MN702-00009 p. 76.
+ */
+void f2mc8_request(f2mc8 *m, const struct use *u, uint32_t line, bool up);
+void f2mc8_set_level(f2mc8 *m, uint32_t request, uint8_t level);
+
+/* The chip is reset at the end of the step, and the run ends. */
+void f2mc8_ask_reset(f2mc8 *m, uint32_t cause);
+/* The processor sleeps from the end of the step until f2mc8_wakers. */
+void f2mc8_sleep(f2mc8 *m);
+
 /* From now on the chip drives these pins of a port, and has released the others. */
 void f2mc8_drive(f2mc8 *m, uint32_t port, uint8_t low, uint8_t high);
 
 /* ---- The rest ---- */
+
+/*
+ * An interrupt entry stacks H without using it. If H has a doubt, that stays with the
+ * byte, which then loses its MAY_ bits: RETI brings the doubt back, another read is a
+ * use of H, and a write ends it. False: there is no place left.
+ */
+bool f2mc8_stack_doubt(f2mc8 *m, uint16_t addr, uint8_t doubt);
+/* The assumption that the byte rests on, or 0. */
+uint8_t f2mc8_doubt_at(const f2mc8 *m, uint16_t addr);
+/* These bytes, and any others, have no doubt any more. */
+void f2mc8_drop_doubts(f2mc8 *m, uint32_t addr, size_t n);
 
 /* RAM as after a power-on: seeded values that count as unwritten. */
 void f2mc8_scramble_ram(f2mc8 *m);

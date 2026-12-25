@@ -168,8 +168,14 @@ static void test_errors(void)
     args.max_cycles = 1;
     args.flags = F2MC8_RUN_STOP_SP;
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_ARG);
-    args.flags = 4;
+    args.flags = 8;
     CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_ARG);
+    args.flags = 0;
+    args.until_ps = 1;
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_set_option(m, F2MC8_OPT_MAIN_CR_HZ, 4000000) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_get_option(m, F2MC8_OPT_TIME_FROM, &value) == F2MC8_E_UNSUPPORTED);
+    CHECK(get_counts(m).time_ps == F2MC8_NO_TIME);
     f2mc8_destroy(m);
 }
 
@@ -232,6 +238,112 @@ static void test_chip_errors(void)
     f2mc8_destroy(m);
 }
 
+static void test_clock_options(void)
+{
+    static const struct {
+        uint32_t option;
+        int64_t lowest, highest, usual;
+    } options[] = {
+        {F2MC8_OPT_TIME_FROM, F2MC8_TIME_TABLE, F2MC8_TIME_EXTRAS, F2MC8_TIME_TABLE},
+        {F2MC8_OPT_MAIN_CR_HZ, 1000000, 100000000, 4000000},
+        {F2MC8_OPT_SUB_CR_HZ, 10000, 1000000, 100000},
+    };
+    f2mc8 *m = create_chip(1);
+    int64_t value;
+    size_t i;
+
+    for (i = 0; i < 3; i++) {
+        const uint32_t option = options[i].option;
+
+        CHECK(f2mc8_get_option(m, option, &value) == F2MC8_OK && value == options[i].usual);
+        CHECK(f2mc8_set_option(m, option, options[i].lowest - 1) == F2MC8_E_ARG);
+        CHECK(f2mc8_set_option(m, option, options[i].highest + 1) == F2MC8_E_ARG);
+        CHECK(f2mc8_set_option(m, option, options[i].highest) == F2MC8_OK);
+        CHECK(f2mc8_set_option(m, option, options[i].lowest) == F2MC8_OK);
+        CHECK(f2mc8_get_option(m, option, &value) == F2MC8_OK && value == options[i].lowest);
+    }
+    CHECK(f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK);
+    for (i = 0; i < 3; i++)
+        CHECK(f2mc8_set_option(m, options[i].option, options[i].lowest) == F2MC8_E_UNSUPPORTED);
+    f2mc8_destroy(m);
+}
+
+/* A caller that was built before runs had a time limit. */
+static void test_shorter_run_args(void)
+{
+    /* NOP ; JMP 9000 */
+    static const uint8_t code[] = {0x00, 0x21, 0x90, 0x00};
+    f2mc8 *m = create_chip(1);
+    f2mc8_regs regs = get_regs(m);
+    f2mc8_run_args args;
+    f2mc8_stop stop;
+
+    CHECK(f2mc8_load(m, 0x9000, code, sizeof code) == F2MC8_OK);
+    regs.pc = 0x9000;
+    CHECK(f2mc8_set_regs(m, &regs) == F2MC8_OK);
+    memset(&args, 0xFF, sizeof args);
+    args.size = offsetof(f2mc8_run_args, until_ps);
+    args.flags = args.reserved = 0;
+    args.max_cycles = 100;
+    args.max_instructions = 0;
+    stop.size = sizeof stop;
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_CYCLES);
+    args.size = sizeof args;
+    args.until_ps = 1;
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_TIME);
+    f2mc8_destroy(m);
+}
+
+/* Steps through a program that sleeps, is woken, sleeps for good and resets the chip. */
+static void test_steps_of_a_sleeper(void)
+{
+    static const uint8_t code[] = {
+        0x85, 0x11, 0x64,          /* MOV DLYLA,#100 */
+        0x85, 0x12, 0x90,          /* MOV SLOT0A,#0x90: raise request 2 once */
+        0x85, 0x79, 0xEF,          /* MOV ILR0,#0xEF: at level 2 */
+        0x85, 0x18, 0x01,          /* MOV CMDA,#1: sleep */
+        0x85, 0x16, 0x03,          /* MOV LINESA,#3 */
+        0x85, 0x18, 0x01, 0x00,    /* MOV CMDA,#1 ; NOP */
+        0x85, 0x18, 0x02,          /* MOV CMDA,#2: reset */
+    };
+    static const uint8_t start[] = {0x00, 0x90, 0x00};
+    static const uint32_t kinds[] = {
+        F2MC8_STEP_INSTRUCTION, F2MC8_STEP_INSTRUCTION, F2MC8_STEP_INSTRUCTION,
+        F2MC8_STEP_INSTRUCTION, F2MC8_STEP_SLEPT, F2MC8_STEP_INSTRUCTION, F2MC8_STEP_INSTRUCTION,
+        F2MC8_STEP_STOPPED,
+    };
+    f2mc8 *m = NULL;
+    f2mc8_step_info info;
+    f2mc8_stop stop;
+    size_t i;
+
+    CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+    CHECK(f2mc8_load(m, 0x9000, code, sizeof code) == F2MC8_OK);
+    CHECK(f2mc8_load(m, 0xFFFD, start, sizeof start) == F2MC8_OK);
+    CHECK(f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK);
+    info.size = sizeof info;
+    stop.size = sizeof stop;
+    for (i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, &info, &stop) == F2MC8_OK);
+        CHECK(info.kind == kinds[i]);
+    }
+    CHECK(stop.reason == F2MC8_STOP_ASLEEP);
+    CHECK(get_counts(m).cycles_asleep == 100 - 4 - 4);     /* since the end of the second MOV */
+    CHECK(run(m, 0, 1000) == F2MC8_STOP_ASLEEP);
+
+    /* Asked for by name, an instruction wakes it. */
+    CHECK(f2mc8_step(m, F2MC8_DO_INSTRUCTION, 0, &info, &stop) == F2MC8_OK);
+    CHECK(info.kind == F2MC8_STEP_INSTRUCTION);
+    CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, &info, &stop) == F2MC8_OK);
+    CHECK(info.kind == F2MC8_STEP_INSTRUCTION && get_counts(m).resets == 2);
+    CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, &info, &stop) == F2MC8_OK);
+    CHECK(info.kind == F2MC8_STEP_STOPPED && stop.reason == F2MC8_STOP_RESET);
+    CHECK(stop.detail == F2MC8_RESET_SOFTWARE && stop.pc == 0x9000);
+    CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, &info, &stop) == F2MC8_OK);
+    CHECK(info.kind == F2MC8_STEP_INSTRUCTION);
+    f2mc8_destroy(m);
+}
+
 /* Logs every register there is, and records every pin. */
 static void log_everything(f2mc8 *m, int32_t reads)
 {
@@ -252,7 +364,8 @@ static size_t take_log(f2mc8 *m)
 
     CHECK(f2mc8_log_take(m, entries, sizeof entries[0], 5000, &taken) == F2MC8_OK);
     for (i = 1; i < taken; i++)
-        CHECK(entries[i - 1].cycles <= entries[i].cycles);
+        CHECK(entries[i - 1].cycles <= entries[i].cycles &&
+              entries[i - 1].time_ps <= entries[i].time_ps);
     CHECK(taken == 0 || entries[taken - 1].cycles <= get_counts(m).cycles);
     return taken;
 }
@@ -388,7 +501,7 @@ static void chip_snapshot(const f2mc8 *m, uint8_t *to)
  * Random code on the chip: it repeats exactly, stays inside the machine, and
  * whatever trouble it meets has changed nothing.
  */
-static void test_random_code_on_the_chip(void)
+static void test_random_code_on(const char *chip, uint32_t wanted)
 {
     static uint8_t shots[3][CHIP_SNAPSHOT];
     static uint8_t image[0x8000];
@@ -409,9 +522,10 @@ static void test_random_code_on_the_chip(void)
         image[0x7FFD] = 0;
         image[0x7FFE] |= 0x80;
         for (i = 0; i < 2; i++) {
-            f2mc8 *m = create_chip(seed);
-            uint32_t reason;
+            f2mc8 *m = NULL;
+            uint32_t reason, runs = 0;
 
+            CHECK(f2mc8_create(chip, seed, &m) == F2MC8_OK);
             CHECK(f2mc8_load(m, 0x8000, image, sizeof image) == F2MC8_OK);
             if (seed % 4 != 0)
                 log_everything(m, seed % 4 == 1 ? 0x5A : F2MC8_READS_STOP);
@@ -423,7 +537,7 @@ static void test_random_code_on_the_chip(void)
             do {
                 reason = run(m, 20000, 0);
                 entries[i] += take_log(m);
-            } while (reason == F2MC8_STOP_LOG_FULL);
+            } while (reason == F2MC8_STOP_LOG_FULL || (reason == F2MC8_STOP_RESET && ++runs < 9));
             reasons[i] = reason;
             chip_snapshot(m, shots[i]);
             if (reason >= 32) {
@@ -439,7 +553,7 @@ static void test_random_code_on_the_chip(void)
         CHECK(memcmp(shots[0], shots[1], CHIP_SNAPSHOT) == 0);
     }
     /* The test is worth little unless it met most kinds of trouble. */
-    CHECK((met & 0x17D) == 0x17D);     /* all but division, unbuilt-read and the last two */
+    CHECK((met & wanted) == wanted);
 }
 
 /* A caller built against a shorter struct gets no more than it has room for. */
@@ -555,9 +669,13 @@ int main(void)
     test_library();
     test_errors();
     test_chip_errors();
+    test_clock_options();
+    test_shorter_run_args();
+    test_steps_of_a_sleeper();
     test_full_log();
     test_log_entry_sizes();
-    test_random_code_on_the_chip();
+    test_random_code_on("mb95f636k", 0x17D);   /* all but division, unbuilt-read and two more */
+    test_random_code_on("test", 0x13D);
     test_struct_sizes();
     test_seed_decides_memory();
     test_random_code_repeats();

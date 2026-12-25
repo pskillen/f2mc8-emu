@@ -13,7 +13,7 @@ class Assumption(NamedTuple):
 ASSUMPTIONS = {
     1: Assumption("H after an instruction that isn't an addition or a subtraction", False),
     2: Assumption("H after a word operation, a comparison, or INC and DEC", False),
-    3: Assumption("A request right after I or IL changed", False),
+    3: Assumption("A request right after I, IL or its level changed", True),
     4: Assumption("A store into the next instruction", False),
     5: Assumption("DAA where its table has no line", False),
     6: Assumption("Division by zero", False),
@@ -22,10 +22,12 @@ ASSUMPTIONS = {
     9: Assumption("Stacking PS over its own mirror at 0078", False),
     10: Assumption("A direct word at the edge of a bank", False),
     11: Assumption("One or two cycles for CMPW A and XCHW A,SP", True),
-    12: Assumption("A more urgent request right after an interrupt entry", False),
+    12: Assumption("A more urgent request right after an interrupt entry", True),
     13: Assumption("A mode byte other than 00", True),
     14: Assumption("How many cycles the known extras take", True),
     15: Assumption("A new RP or DP in the very next instruction", True),
+    16: Assumption("An event inside an instruction that uses its block", True),
+    17: Assumption("When a new clock setting takes effect", True),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it
@@ -37,7 +39,8 @@ NOTES = {
     "read-unwritten": "a read of memory that nothing has written",
     "unbuilt-read": "a read of a register that isn't modelled, which gave its reset value",
 }
-_ENDINGS = ("not-started", "log-limit")  # not trouble, but no end that anyone asked for
+# Not trouble, but no end that anyone asked for
+_ENDINGS = ("not-started", "log-limit", "reset", "asleep")
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,8 @@ class Report:
     lowest_sp: int | None
     assumed: dict[int, int]
     unusual: tuple[Unusual, ...]
+    cycles_asleep: int = 0
+    time_ps: int | None = None  # None: this chip keeps no time
 
     def __str__(self):
         lowest = "no push" if self.lowest_sp is None else f"{self.lowest_sp:04x}"
@@ -82,6 +87,7 @@ class Report:
             *(("setting", text) for text in self.settings),
             ("cycles", f"{self.cycles} by the manual's tables, "
                        f"{self.cycles_with_extras} with extras"),
+            *([] if self.time_ps is None else [("time", self._time())]),
             ("instructions", self.instructions),
             ("lowest SP", lowest),
         ]
@@ -100,6 +106,17 @@ class Report:
         else:
             lines.append("This run did nothing unusual.")
         return "\n".join(lines)
+
+
+    def _time(self):
+        slept = f", asleep for {self.cycles_asleep} more cycles" if self.cycles_asleep else ""
+        return in_ms(self.time_ps) + slept
+
+
+def in_ms(time_ps):
+    """A time as text, exactly."""
+    whole, rest = divmod(time_ps, 10**9)
+    return f"{whole}.{rest:09}".rstrip("0").rstrip(".") + " ms"
 
 
 def is_bad(stop):

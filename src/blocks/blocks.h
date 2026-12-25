@@ -7,6 +7,8 @@
 /* Registers of blocks that nothing here models. */
 extern const struct block f2mc8_unmodelled;
 
+extern const struct block f2mc8_interrupts;    /* ILRn has number n */
+
 extern const struct block f2mc8_port;
 enum {
     PORT_DATA,                     /* of port n: 2n */
@@ -53,6 +55,13 @@ enum { LINUART_RECEPTION, LINUART_TRANSMISSION };
 extern const struct block f2mc8_uartsio;
 enum {
     UARTSIO_SMC1, UARTSIO_SMC2, UARTSIO_SSR, UARTSIO_TDR, UARTSIO_RDR, UARTSIO_PSSR, UARTSIO_BRSR
+};
+
+/* On chip "test" only. */
+extern const struct block f2mc8_test;
+enum {
+    TEST_DELAY_HIGH, TEST_DELAY_LOW, TEST_SLOT_0, TEST_LINES = TEST_SLOT_0 + SLOTS, TEST_COUNT,
+    TEST_COMMAND, TEST_REGISTERS
 };
 
 #endif
