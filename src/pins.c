@@ -33,19 +33,21 @@ static void put(uint8_t *side, uint32_t pin, bool on)
 static uint32_t level_of(const f2mc8 *m, uint32_t pin)
 {
     const struct pins *p = &m->pins;
-    bool low = false, high = false, down = false, up = false;
+    uint32_t low = 0, high = 0, down = 0, up = 0;
     uint32_t at = pin;
 
     do {
-        low |= is_set(p->low, at) || is_set(p->board_low, at);
-        high |= is_set(p->high, at) || is_set(p->board_high, at);
-        down |= is_set(p->board_down, at);
-        up |= is_set(p->pull_up, at) || is_set(p->board_up, at);
+        const uint32_t port = at / 8, bit = BIT(at);
+
+        low |= (p->low[port] | p->board_low[port]) & bit;
+        high |= (p->high[port] | p->board_high[port]) & bit;
+        down |= p->board_down[port] & bit;
+        up |= (p->pull_up[port] | p->board_up[port]) & bit;
         at = p->wired[at];
     } while (at != pin);
     if (low || high)
         return low && high ? F2MC8_CONFLICT : high ? F2MC8_HIGH : F2MC8_LOW;
-    return up == down ? F2MC8_FLOATING : up ? F2MC8_HIGH : F2MC8_LOW;
+    return !up == !down ? F2MC8_FLOATING : up ? F2MC8_HIGH : F2MC8_LOW;
 }
 
 /*
@@ -219,7 +221,6 @@ static void look(f2mc8 *m, uint32_t pin)
 
     do {
         const uint32_t before = p->level[at];
-        const bool closed = is_set(p->closed, at);
 
         if (level != before) {
             p->level[at] = (uint8_t)level;
@@ -227,6 +228,8 @@ static void look(f2mc8 *m, uint32_t pin)
                 p->moved |= MARK(at);
             follow_conflict(m, at, before, level);
             if (p->listeners[at] != 0) {
+                const bool closed = is_set(p->closed, at);
+
                 if (heard(level, closed) != heard(before, closed))
                     tell_blocks(m, at, heard(level, closed));
                 note_closed(m, at);
