@@ -840,11 +840,10 @@ IN_THE_LIN_UART = [
     Fault("BDS is ignored", LINUART,
           "    if (!(s->ssr & BDS))\n"
           "        return value;",
-          "    if (value <= 0xFF)\n"
+          "    if ((s->ssr & BDS) <= BDS)\n"
           "        return value;"),
     Fault("bytes that follow each other have a gap", LINUART,
-          "    plan_sending(m, u, s, edge + 1);",
-          "    plan_sending(m, u, s, edge + 1 + (s->left == 1));"),
+          "--s->left != 0;\n    }\n    if (!s->sending", "--s->left != 0;\n    } else if (!s->sending"),
     Fault("a byte that is cut off goes on", LINUART,
           "    if (!(value & TXE))\n"
           "        s->sending = 0;",
@@ -870,8 +869,8 @@ IN_THE_LIN_UART = [
           "f2mc8_claim(m, u, LINUART_SOT, s->soe);",
           "f2mc8_claim(m, u, LINUART_SOT, true);"),
     Fault("RBI is 1 while a byte comes in", LINUART,
-          "(!receives && f2mc8_peek_pin",
-          "(f2mc8_peek_pin"),
+          "const bool receives = s->place != 0 && !s->chained;",
+          "const bool receives = s->place != 0 && s->chained;"),
     Fault("TBI is always 1", LINUART,
           "(s->sending ? 0 : TBI)",
           "TBI"),

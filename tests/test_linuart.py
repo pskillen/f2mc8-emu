@@ -180,6 +180,10 @@ class CounterTest(unittest.TestCase):
         self.assertEqual(self.count(bench), 0)
         bench.idle(1000)
         self.assertEqual(self.count(bench), 0)
+        bench.write("TDR", 0x00)
+        bench.idle(1000)
+        self.assertEqual((bench.read("SSR"), bench.pin("P03").output), (0, 1))
+        bench.write("SMR", UPCL | SOE)
         bench.write("BGR0", 30)
         self.assertEqual(self.count(bench), 30)
         bench.idle(31)
@@ -480,9 +484,11 @@ class ReceivingTest(unittest.TestCase):
         put(bench, [*levels_of(0x47, stop_level=0), 1, *levels_of(0x48)], bench.time_ps,
             100 * CYCLE)
         bench.idle(952)
-        self.assertEqual((bench.read("SSR"), bench.requests), (TDRE | RIE | RDRF | FRE, {RECEPTION}))
+        self.assertEqual((bench.read("SSR"), bench.requests),
+                         (TDRE | RIE | RDRF | FRE, {RECEPTION}))
+        bench.write("SCR", EIGHT | RXE | CRE)  # p. 245: of the flags, only the three errors
+        self.assertEqual((bench.read("SSR"), bench.requests), (TDRE | RIE | RDRF, {RECEPTION}))
         self.assertEqual(bench.read("RDR"), 0x47)
-        bench.write("SCR", EIGHT | RXE | CRE)
         bench.idle(1100)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RIE | RDRF, 0x48))
         self.assertNotIn(AFTER_STOP, bench.machine.assumed)
