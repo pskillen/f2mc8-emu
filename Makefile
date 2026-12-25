@@ -19,7 +19,15 @@ SANITIZED_C_TEST = build/sanitize/test_interface
 SETTINGS = build/settings
 TEST = $(PYTHON) -m unittest discover -s tests -t .
 
-.PHONY: all check sanitize opcodes clean FORCE
+# The long comparison with the second model, in parts that can run side by side:
+# make -j2 compare. Each part repeats alone: make compare-3.
+COMPARE_STEPS = 10000000
+COMPARE_PARTS = 1 2 3 4 5 6 7 8
+COMPARE = $(COMPARE_PARTS:%=compare-%)
+FAULT_PARTS = 1 2
+FAULTS = $(FAULT_PARTS:%=faults-%)
+
+.PHONY: all check compare $(COMPARE) faults $(FAULTS) sanitize opcodes clean FORCE
 
 all: $(LIBRARY)
 
@@ -54,6 +62,18 @@ check: $(LIBRARY) $(C_TEST)
 	$(C_TEST)
 	F2MC8_LIBRARY=$(LIBRARY) $(TEST)
 
+compare: $(COMPARE)
+
+$(COMPARE): compare-%: $(LIBRARY)
+	F2MC8_LIBRARY=$(LIBRARY) $(PYTHON) -m tests.compare \
+		--steps $(COMPARE_STEPS) --part $*/$(words $(COMPARE_PARTS))
+
+# Plants faults in copies of the library, which it builds itself.
+faults: $(FAULTS)
+
+$(FAULTS): faults-%:
+	$(PYTHON) -m tests.faults --part $*/$(words $(FAULT_PARTS))
+
 # Python itself isn't instrumented, so the AddressSanitizer runtime has to be
 # preloaded. Leak checking is off there because it would report Python's own
 # memory; the C test program runs with it on.
@@ -72,4 +92,4 @@ opcodes:
 
 clean:
 	rm -rf build
-	find examples f2mc8emu tests tools -name __pycache__ -type d -prune -exec rm -rf {} +
+	find examples f2mc8emu ref tests tools -name __pycache__ -type d -prune -exec rm -rf {} +

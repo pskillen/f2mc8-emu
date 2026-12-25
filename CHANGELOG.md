@@ -16,5 +16,8 @@
 - `f2mc8emu.testing`: the processor one step at a time, and written test cases.
 - 1,026 instruction test cases in `tests/cases`, written from the documents alone by
   someone who hadn't seen the emulator.
+- A second model of the processor, `ref/refcpu.py`, written by an AI model of another vendor
+  from the documents without sight of the core. `make check` compares some random steps,
+  `make compare` 10 million. `make faults` plants faults to see that the checks notice.
 - A numbered list of assumptions, each marked by the core when a run relies on it.
 - Build, test and packaging skeleton.

@@ -1,0 +1,101 @@
+# How the emulator is checked
+
+There is no real chip behind any of this yet, and no other emulator or simulator is used
+for comparison. So the processor is checked in several ways that fail for different
+reasons, and this page says what each can and can't show. What is simplified in the chip
+around the processor is in [`blocks.md`](blocks.md).
+
+## The processor
+
+| Check | Run by | Finds | Can't find |
+|---|---|---|---|
+| [Instruction cases](test-cases.md): 1,026 single steps with their expected results, written from the documents without sight of the emulator | `make check` | slips in the emulator | a misreading that the emulator and the cases share; whatever no case touches |
+| Comparison with a second model: random steps on both | `make check`, some seconds; `make compare`, 10 million steps | slips and misreadings that only one of the two has, in combinations nobody thought of | what both read wrongly in the same way, and errors in the documents |
+| Arithmetic: all products, quotients multiplied back, sums taken back, decimal sums | `make check` | wrong results and carries, whatever a document says | which register or flag a result belongs in |
+| Planted faults: 82 faults in the processor, one at a time | `make faults` | checks that can't see | kinds of fault that aren't on the list |
+
+The first two rest on the same three documents ([NOTICE](../NOTICE.md)). If a document
+is wrong about a cycle count or an interrupt, everything above passes. Only
+measurements on a chip can settle that.
+
+## The second model
+
+[`ref/refcpu.py`](../ref/refcpu.py) is a slow, plain model of the processor that shares
+no code or table with the emulator. The emulator's core was written by one AI model,
+and the second model by one of another vendor. It had the published documents and a
+description of the interface, and never saw the core. It was revised once by the same
+model, after a check against the documents that sent back questions with page numbers.
+
+Where the documents don't settle something, the second model says so in its result in
+most cases, instead of choosing quietly. It names no doubt about H after CMP, CMPW,
+ADDCW, SUBCW, INC Ri, DEC Ri, INCW A and DECW A (assumption 2), about a direct word at
+the edge of a bank (10), a store into the next instruction (4), or new bank pointers
+(15), nor about RETI with SP = 0077 (9).
+
+[`tests/compare.py`](../tests/compare.py) puts both in the same random state, takes the
+same step on both, and wants everything to be equal:
+
+- the kind of step, the length, the table cycles, and the extra cycles that its data
+  accesses call for;
+- every data access in order, with its read-modify-write mark;
+- all registers and flags, and all 64 KB of memory;
+- which interrupt request is due, whether a reset starts the program, and the totals.
+
+The states lean to where mistakes are likely: carries, page ends, bank pointers, words
+over FFFF, stacks at the ends of RAM and over 0078, code that overwrites itself.
+
+**Open points aren't skipped.** For each, a rule in the script names the entry of the
+[assumptions](assumptions.md) that settles it, and works out from its text what the core
+must do. The core must do exactly that. It must also mark the entries of the rules that
+the step uses, and no others; only the marks for the flag H are left out. The run prints
+how often each rule was used and how often it changed the second model's result. A point
+without a rule fails, and so does a long run in which a rule was never used. The rules
+that change a result are these:
+
+| Rule | Assumption |
+|---|---|
+| H after INCW A and DECW A. The second model reads the documents the other way, and sets H from the lowest four bits | 2 |
+| DAA outside its table | 5 |
+| An interrupt entry or a RETI with the stack over 0078 | 9 |
+
+In the last two rows the second model gives no result of its own. The value that the
+core must have comes from the text of the assumption alone, so agreement there shows
+only that the core does what this project wrote down, not that a second reading agrees.
+
+```sh
+make -j2 compare                            # 10 million steps in 8 parts, two at a time
+make compare-3                              # one part
+python3 -m tests.compare --case 1234        # one case, as a failure prints it
+python3 -m tests.compare --first 5000000    # other steps than those of `make compare`
+```
+
+A run needs about 30 MB of memory for each part.
+
+Not compared: the marks for H (entries 1 and 2), which are given where H is used and rest
+on whichever earlier instruction left it, not on the step itself; code at 0078, which
+the core refuses; and `f2mc8_run`, which runs many steps in one call. `make check` has
+tests of its own for these.
+
+Where the second model names no doubt, the script works out from the entry's text when
+the core must mark it: a store into the next instruction (4), a direct word at the edge
+of a bank (10), new bank pointers (15), a RETI with SP = 0077, and a stack over 0078
+that leaves RP and DP as they were (both 9).
+
+## Planted faults
+
+A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
+one thing in a copy of the C sources, builds it, and runs the checks against it. The
+instruction cases or the comparison must catch each fault in the processor. Another
+12 faults are in the parts that those two can't see: the run loop, stops, registers,
+memory areas, ports and the log. The other tests must catch these.
+
+```sh
+make -j2 faults                             # all, in two halves
+python3 -m tests.faults --only 7            # one, with what it was caught by
+```
+
+## The chip around the processor
+
+Its registers, ports and memory areas have one source, the manuals, and no second
+model. Tests in `tests/test_machine.py` follow the pages, so a page that was misread
+once can be wrong in both the emulator and its test.

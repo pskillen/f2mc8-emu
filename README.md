@@ -119,6 +119,7 @@ be used from a checkout: an installed package would not include the library.
 | `src/` | the C library |
 | `f2mc8emu/` | the Python package |
 | `tools/` | the generators that turn the table into C and into Python |
+| `ref/` | a second model of the processor, for [comparison](docs/accuracy.md) only |
 | `tests/` | the tests |
 | `examples/` | small programs that use the package |
 | `docs/` | documentation; [the index](docs/README.md) says what is planned |

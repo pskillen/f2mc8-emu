@@ -34,10 +34,21 @@ are never reused.
   for words, which bit the carry is taken from.
 - **Choice:** ADDCW, SUBCW, CMP, CMPW, INC Ri and DEC Ri set H from the carry or
   borrow between bits 3 and 4 of the low byte. INCW and DECW keep it (entry 1).
-- **Why:** the definition on page 27 names those two bits and no others.
-- **Marked when:** such an H is used, as in entry 1.
+- **Why:** the definition on page 27 names those two bits and no others. INCW and DECW
+  leave V and C alone, also with A (p. 106 and 118), so they look like counting and not
+  like sums, whereas INC Ri does change V (p. 116).
+- **Against it:** for INCW A and DECW A this is a weak choice. Pages 118 and 106 call
+  them a word addition and a word subtraction, and page 27 promises H for additions and
+  subtractions. The [second model](accuracy.md#the-second-model) reads it that way and
+  sets H. But INCW EP is called a word addition too, and changes none of N, Z, V and C
+  (p. 120). The examples (p. 107 and 119) don't show H.
+- **Matters to:** a program that runs DAA or DAS, or reads PS, after INCW A or DECW A
+  with nothing in between that sets H. No other instruction uses H.
+- **Marked when:** such an H is used, as in entry 1. After INCW and DECW the mark is
+  that of entry 1, unless H already rested on this one.
 - **Chip test:** run each with operands that carry out of bit 3 only, out of
-  bit 11 only, and out of neither, and read PS.
+  bit 11 only, and out of neither, and read PS. The same for INCW A and DECW A,
+  with H set before and with H clear.
 
 ### 5. DAA where its table has no line
 
@@ -188,10 +199,12 @@ are never reused.
 
 - **Open:** page 259 says that an instruction can take a cycle more because of the
   one before it, without saying which, and that accesses to the I/O area can take
-  longer, without saying how much.
+  longer, without saying how much. It speaks of instructions only, so whether an
+  interrupt entry or a reset can take longer is open too.
 - **Choice:** there are two counts. `cycles` holds the listed cycles alone.
   `cycles_with_extras` adds one for every instruction and one for every data access
-  to 0000-007F or 0F80-0FFF. The true figure can lie outside both.
+  to 0000-007F or 0F80-0FFF. An interrupt entry and a reset add none. The true
+  figure can lie outside both.
 - **Why:** it shows the size of the uncertainty.
 - **Marked when:** never. Every `cycles_with_extras` rests on it, so its count
   stays 0.
