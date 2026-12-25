@@ -264,7 +264,9 @@ class BaseClassTest(unittest.TestCase):
 
     def test_recorded_pins_have_to_fit_a_snapshot(self):
         machines = []
-        for names, recorded in ((("P00",), ("P01",)), (("P00", "P01"), ()), ((), ("P01", "P00"))):
+        for names, recorded in (
+            (("P00",), ("P01",)), (("P00",), ()), (("P00", "P01"), ()), ((), ("P01", "P00")),
+        ):
             m = Machine("test")
             m.attach(Follower(), *names, recorded=recorded)
             machines.append(m)
