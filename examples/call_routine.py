@@ -4,28 +4,35 @@ Run `make` first, then, from the top of the checkout: python3 -m examples.call_r
 """
 
 from f2mc8emu import Machine
+from f2mc8emu.asm import assemble
 
-# Sends the byte in A out on P01, highest bit first, with a clock pulse on P00 for each bit.
-SEND = bytes([
-    0x88, 0x08,        #        MOV R0,#8       eight bits
-    0x02,              # next:  ROLC A          the next bit goes to C
-    0xA1, 0x00,        #        CLRB PDR0:1
-    0xF8, 0x02,        #        BNC clock
-    0xA9, 0x00,        #        SETB PDR0:1
-    0xA8, 0x00,        # clock: SETB PDR0:0
-    0xA0, 0x00,        #        CLRB PDR0:0
-    0xD8,              #        DEC R0
-    0xFC, 0xF2,        #        BNE next
-    0x20,              #        RET
-])  # fmt: skip
-SET_UP = bytes([0x85, 0x01, 0x03, 0x20])  # MOV DDR0,#3 ; RET: P00 and P01 are outputs
+PROGRAM = assemble("""
+PDR0 = 0x00                     ; port 0: its pins' levels, and their direction
+DDR0 = 0x01
+
+        .org 0x9000
+; Sends the byte in A out on P01, highest bit first, with a clock pulse on P00 for each bit.
+send:   MOV R0, #8
+next:   ROLC A                  ; the next bit goes to C
+        CLRB PDR0:1
+        BNC clock
+        SETB PDR0:1
+clock:  SETB PDR0:0
+        CLRB PDR0:0
+        DEC R0
+        BNE next
+        RET
+
+set_up: MOV DDR0, #0b11         ; P00 and P01 are outputs
+        RET
+""")
 
 
 def main():
-    m = Machine("mb95f636k", {0x9000: SEND, 0x9100: SET_UP})
-    m.call(0x9100, sp=0x0480)
+    m = Machine("mb95f636k", PROGRAM)
+    m.call(PROGRAM.labels["set_up"], sp=0x0480)
     m.record_pins("P00", "P01")
-    result = m.call(0x9000, a=0xA5)
+    result = m.call(PROGRAM.labels["send"], a=0xA5)
 
     data, sent = 0, 0
     for change in m.log:
