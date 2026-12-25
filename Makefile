@@ -71,10 +71,11 @@ $(COMPARE): compare-%: $(LIBRARY)
 	F2MC8_LIBRARY=$(LIBRARY) $(PYTHON) -m tests.compare \
 		--steps $(COMPARE_STEPS) --part $*/$(words $(COMPARE_PARTS))
 
-# Plants faults in copies of the library, which it builds itself.
+# Plants faults in copies of the library, which it builds itself. The package it
+# uses needs the library as well.
 faults: $(FAULTS)
 
-$(FAULTS): faults-%:
+$(FAULTS): faults-%: $(LIBRARY)
 	$(PYTHON) -m tests.faults --part $*/$(words $(FAULT_PARTS))
 
 # Not part of check, which needs nothing from outside. CONTRIBUTING.md says how to install it.
