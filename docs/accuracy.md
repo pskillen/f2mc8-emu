@@ -172,6 +172,8 @@ and pull-up bits, AIDRL, settings of SYSC and seven things that the board can do
 compares output, level and both kinds of reads with a small model written from the pages. It
 also writes all 256 values to every port register. `tests/test_ports_from_the_manual.py` was
 written from the manuals by another maker's model, which hadn't seen the code.
+`tests/test_clocks_and_pins.py` has what the ports and the clocks do together: pins that move while
+the clock changes, a watchdog reset in the middle of a keypad scan, and snapshots of both.
 
 The registers, ports and memory areas have one source, the manuals, and no other second
 model. Tests in `tests/test_machine.py` follow the pages, so a page that was misread

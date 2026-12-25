@@ -39,7 +39,8 @@ METHODS = {
     "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
-                    "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual"],
+                    "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
+                    "tests.test_clocks_and_pins"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
