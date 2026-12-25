@@ -122,7 +122,6 @@ static void build_chip(f2mc8 *m)
         memset(m->info + chip->flash[i].first, F2MC8_MEM_FLASH | MAY_READ, size);
     }
     f2mc8_scramble_ram(m);
-    m->whole = m->parts = 1;       /* until the first reset sets a clock */
     m->main_cr_hz = 4000000;       /* 002-04627 p. 67 */
     m->sub_cr_hz = 100000;         /* p. 67 */
     for (i = 0; i < chip->use_count; i++) {
@@ -136,6 +135,9 @@ static void build_chip(f2mc8 *m)
             m->info[SLOT_ADDRESS(slot)] = F2MC8_MEM_IO;
         }
     }
+    /* A caller can start a program without a reset, and finds the chip as after one. */
+    f2mc8_start_clocks(m);
+    f2mc8_reset_blocks(m, F2MC8_RESET_POWER_ON);
 }
 
 int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
@@ -192,7 +194,7 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
     if (m == NULL || option == 0 || option >= sizeof ranges / sizeof ranges[0] ||
         value < ranges[option].lowest || value > ranges[option].highest)
         return F2MC8_E_ARG;
-    if (option != F2MC8_OPT_STACK_FLOOR && (m->chip == NULL || m->resets != 0))
+    if (option != F2MC8_OPT_STACK_FLOOR && (m->chip == NULL || m->time_ps != 0))
         return F2MC8_E_UNSUPPORTED;
     switch (option) {
     case F2MC8_OPT_STACK_FLOOR:
@@ -203,6 +205,7 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
         break;
     case F2MC8_OPT_MAIN_CR_HZ:
         m->main_cr_hz = (uint32_t)value;
+        f2mc8_start_clocks(m);
         break;
     case F2MC8_OPT_SUB_CR_HZ:
         m->sub_cr_hz = (uint32_t)value;

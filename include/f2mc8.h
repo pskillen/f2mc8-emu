@@ -50,13 +50,14 @@ typedef struct f2mc8 f2mc8;
 
 /*
  * chip: "mb95f636k" and its siblings, or "cpu": the bare processor with 64 KB of plain memory, for tests.
- * The new machine has had no reset: flash is blank, RAM and undefined values come from the seed.
+ * The new machine has had no reset: flash is blank, RAM and undefined values come from the seed. Registers and clocks
+ * are as after one.
  */
 int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out);
 void f2mc8_destroy(f2mc8 *m);              /* null is allowed */
 
 #define F2MC8_OPT_STACK_FLOOR 1u           /* a push below this address is trouble; 0, the default: no floor */
-/* Chips only, and only before the first reset: after that they give F2MC8_E_UNSUPPORTED. */
+/* Chips only, and only before the first reset or run: after that they give F2MC8_E_UNSUPPORTED. */
 #define F2MC8_OPT_TIME_FROM   2u           /* the count that drives time: one of these two */
 #define F2MC8_TIME_TABLE      0            /* cycles, the default */
 #define F2MC8_TIME_EXTRAS     1            /* cycles_with_extras */

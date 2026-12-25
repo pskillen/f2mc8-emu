@@ -304,6 +304,19 @@ void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
         use->block->write(m, use, w, reg->reg, value);
 }
 
+void f2mc8_reset_blocks(f2mc8 *m, uint32_t cause)
+{
+    uint32_t n;
+
+    for (n = 0; n < m->chip->use_count; n++) {
+        const struct use *use = &m->chip->uses[n];
+
+        if (use->block->reset != NULL)
+            use->block->reset(m, use, cause);
+    }
+    m->levels_moved = false;           /* no program did that */
+}
+
 void f2mc8_reset_chip(f2mc8 *m, uint32_t cause)
 {
     const bool power_on = cause == F2MC8_RESET_POWER_ON;
@@ -325,11 +338,7 @@ void f2mc8_reset_chip(f2mc8 *m, uint32_t cause)
     /* The pins are released at once, p. 62; the clocks take their time. */
     for (n = 0; n < PORTS; n++)
         f2mc8_drive(m, n, 0, 0);
-    f2mc8_start_clocks(m, cause);
-    for (n = 0; n < m->chip->use_count; n++) {
-        const struct use *use = &m->chip->uses[n];
-
-        if (use->block->reset != NULL)
-            use->block->reset(m, use, cause);
-    }
+    f2mc8_wait_for_clocks(m, cause);
+    f2mc8_start_clocks(m);
+    f2mc8_reset_blocks(m, cause);
 }

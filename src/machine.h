@@ -300,8 +300,9 @@ uint8_t f2mc8_peek_special(const f2mc8 *m, uint16_t addr, bool rmw);
 uint8_t f2mc8_read_special(f2mc8 *m, struct work *w, uint16_t addr, bool rmw);
 void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
 
-/* What a reset does outside the processor. */
+/* What a reset does outside the processor, and the blocks' part of that. */
 void f2mc8_reset_chip(f2mc8 *m, uint32_t cause);
+void f2mc8_reset_blocks(f2mc8 *m, uint32_t cause);
 
 /* ---- Time, src/sched.c and src/clock.c ---- */
 
@@ -317,8 +318,10 @@ static inline void f2mc8_pass(f2mc8 *m, uint64_t cycles)
     }
 }
 
-/* The clocks as a reset leaves them, once their oscillators run steadily. */
-void f2mc8_start_clocks(f2mc8 *m, uint32_t cause);
+/* Time goes on until the oscillators run steadily after a reset. */
+void f2mc8_wait_for_clocks(f2mc8 *m, uint32_t cause);
+/* The clocks as a reset leaves them. */
+void f2mc8_start_clocks(f2mc8 *m);
 /* Hands out everything that is due by then, the earliest first. */
 void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps);
 /* Forgets all events and requests. */

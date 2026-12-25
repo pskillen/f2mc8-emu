@@ -1195,7 +1195,6 @@ static void reset(f2mc8 *m, struct work *w, uint32_t cause)
     count(m, w, F2MC8_STEP_RESET, 7);
     if (m->chip != NULL)
         f2mc8_reset_chip(m, cause);
-    m->levels_moved = false;
     f2mc8_pass(m, 7);
     settle(m, w);
 }

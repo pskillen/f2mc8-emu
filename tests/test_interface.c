@@ -294,6 +294,39 @@ static void test_shorter_run_args(void)
     f2mc8_destroy(m);
 }
 
+/* A program that is started without a reset finds the registers and the clock all the same. */
+static void test_no_reset(void)
+{
+    static const uint8_t code[] = {
+        0x05, 0x79,                /* MOV A,ILR0 */
+        0x85, 0x29, 0xFF,          /* MOV DDRF,#FF */
+        0x85, 0x2B, 0xFF,          /* MOV DDRG,#FF */
+    };
+    static const struct {
+        const char *pin;
+        uint32_t level;
+    } pins[] = {{"PF0", F2MC8_LOW}, {"PG1", F2MC8_LOW}, {"P00", F2MC8_RELEASED}};
+    f2mc8 *m = create_chip(1);
+    f2mc8_regs regs = get_regs(m);
+    uint32_t pin, level;
+    size_t i;
+
+    CHECK(f2mc8_load(m, 0x9000, code, sizeof code) == F2MC8_OK);
+    CHECK(f2mc8_set_option(m, F2MC8_OPT_MAIN_CR_HZ, 8000000) == F2MC8_OK);
+    regs.pc = 0x9000;
+    CHECK(f2mc8_set_regs(m, &regs) == F2MC8_OK);
+    CHECK(run(m, 0, 3) == F2MC8_STOP_INSTRUCTIONS);
+    CHECK(get_regs(m).a == 0x00FF);
+    CHECK(get_counts(m).resets == 0 && get_counts(m).cycles == 11);
+    CHECK(get_counts(m).time_ps == 11 * 2000000);
+    CHECK(f2mc8_set_option(m, F2MC8_OPT_MAIN_CR_HZ, 4000000) == F2MC8_E_UNSUPPORTED);
+    for (i = 0; i < sizeof pins / sizeof pins[0]; i++) {
+        CHECK(f2mc8_pin_find(m, pins[i].pin, &pin) == F2MC8_OK);
+        CHECK(f2mc8_pin_output(m, pin, &level) == F2MC8_OK && level == pins[i].level);
+    }
+    f2mc8_destroy(m);
+}
+
 /* Steps through a program that sleeps, is woken, sleeps for good and resets the chip. */
 static void test_steps_of_a_sleeper(void)
 {
@@ -671,6 +704,7 @@ int main(void)
     test_chip_errors();
     test_clock_options();
     test_shorter_run_args();
+    test_no_reset();
     test_steps_of_a_sleeper();
     test_full_log();
     test_log_entry_sizes();

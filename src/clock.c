@@ -6,19 +6,23 @@
 #define SECOND 1000000000000u      /* in picoseconds */
 
 /*
- * After a reset the machine clock is the main CR clock over 16: MN702-00009 p. 28 has
- * the reset value of SYCC.
- *
- * How long the oscillators are waited for: p. 25 and 63. After a power-on that is the
- * longer of two times, as both start together. After another reset the sub-CR clock
- * is running already, since nothing here can stop it.
+ * How long each oscillator is waited for: MN702-00009 p. 24 and 25. After another reset
+ * than a power-on the sub-CR clock is running already, since nothing here can stop it.
  */
-void f2mc8_start_clocks(f2mc8 *m, uint32_t cause)
+void f2mc8_wait_for_clocks(f2mc8 *m, uint32_t cause)
 {
     const uint64_t main_cr = ((uint64_t)SECOND << 10) / m->main_cr_hz;
     const uint64_t sub_cr = ((uint64_t)SECOND << 5) / m->sub_cr_hz;
 
     m->time_ps += cause == F2MC8_RESET_POWER_ON && sub_cr > main_cr ? sub_cr : main_cr;
+}
+
+/*
+ * After a reset the machine clock is the main CR clock over 16: MN702-00009 p. 28 has
+ * the reset value of SYCC.
+ */
+void f2mc8_start_clocks(f2mc8 *m)
+{
     m->whole = 16 * (uint64_t)SECOND / m->main_cr_hz;
     m->part = 16 * (uint64_t)SECOND % m->main_cr_hz;
     m->parts = m->main_cr_hz;
