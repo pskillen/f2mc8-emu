@@ -49,8 +49,15 @@ The second half is `unusual`, a tuple that is empty after an ordinary run. End a
 self.assertFalse(m.report().unusual)
 ```
 
-or `assert not m.report().unusual`. If that fails, the text says what is in it. A test that
-expects something there names it, and so still fails for anything else:
+or, without `unittest`,
+
+```python
+assert not m.report().unusual, m.report()
+```
+
+If that fails, the text says what is in it. Python says nothing about a bare `assert`, so
+that form needs the report after the comma. A test that expects something there names it,
+and so still fails for anything else:
 
 ```python
 self.assertEqual([item.what for item in m.report().unusual], [5])

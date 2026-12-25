@@ -76,9 +76,13 @@ class DocsTest(unittest.TestCase):
             exec(blocks[0][1], names)
         self.assertEqual(("text", output.getvalue()), blocks[1])
         # It shows a run that isn't ordinary, so the check for that must fail.
-        (_, ordinary), (_, expected) = blocks[2:]
-        with self.assertRaisesRegex(AssertionError, "assumption 5: DAA"):
-            exec(ordinary, names)
+        *ordinary, (_, expected) = blocks[2:]
+        in_readme, = re.findall(r"`(assert .*?)`", (ROOT / "README.md").read_text())
+        self.assertEqual(len(ordinary), 2)
+        for code in (*(code for _, code in ordinary), in_readme):
+            with self.subTest(code), self.assertRaises(AssertionError) as caught:
+                exec(code, names)
+            self.assertIn("assumption 5: DAA", str(caught.exception))
         exec(expected, names)
 
     def test_every_register_is_in_the_list_of_blocks(self):
