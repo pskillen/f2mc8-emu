@@ -80,7 +80,8 @@ run on in sleep mode.
 ## Reading the count
 
 T00DR gives the count, not the value that was written to it. While STA is 0 it gives 00
-([assumption 34](assumptions.md)).
+([assumption 34](assumptions.md)). `Bench.read(..., rmw=True)`, the read of a bit instruction, gives
+the value that was written. No program sees that, as no bit instruction reaches this address.
 
 ## 16 bits
 
