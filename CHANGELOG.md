@@ -2,5 +2,9 @@
 
 ## Unreleased
 
-- Build, test and packaging skeleton. The library reports its version; there is
-  no emulation yet.
+- The processor: every F2MC-8FX instruction, interrupt entry and reset, with
+  listed cycles, known extra cycles and data accesses, on 64 KB of plain memory.
+- The C interface in `include/f2mc8.h`. What needs a whole chip isn't there yet.
+- `f2mc8emu.testing`: the processor one step at a time, and written test cases.
+- A numbered list of assumptions, each marked by the core when a run relies on it.
+- Build, test and packaging skeleton.
