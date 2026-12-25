@@ -1,0 +1,3 @@
+# The disassembler that `make f2mc8dasm` compares ours with, for pip. The commit stands here
+# and nowhere else.
+git+https://github.com/mnaberez/f2mc8dasm@de55616393f33b867ea82ca359e34f9b1013a737
