@@ -191,7 +191,8 @@ are never reused.
   longer, without saying how much.
 - **Choice:** there are two counts. `cycles` holds the listed cycles alone.
   `cycles_with_extras` adds one for every instruction and one for every data access
-  to 0000-007F or 0F80-0FFF. The true figure can lie outside both.
+  to 0000-007F or 0F80-0FFF. An interrupt entry and a reset add none. The true
+  figure can lie outside both.
 - **Why:** it shows the size of the uncertainty.
 - **Marked when:** never. Every `cycles_with_extras` rests on it, so its count
   stays 0.

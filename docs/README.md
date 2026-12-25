@@ -5,7 +5,7 @@
 | [`assumptions.md`](assumptions.md) | written, for the processor | points the documents leave open, and the choice made for each |
 | [`assembler.md`](assembler.md) | written | the assembler for test programs, and the disassembler |
 | [`test-cases.md`](test-cases.md) | written | the format of the instruction test cases, and how to run them |
-| `accuracy.md` | planned | how the emulator is checked, and what is simplified |
+| [`accuracy.md`](accuracy.md) | written, for the processor | how the emulator is checked, and what that can't show |
 | [`blocks.md`](blocks.md) | written | which on-chip peripherals and registers are modelled, and how far |
 | `board.md` | planned | how to describe the circuit around the chip |
 | `peers.md` | planned | how to connect something to the chip's serial lines |
