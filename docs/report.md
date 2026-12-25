@@ -49,6 +49,7 @@ Always true of this emulator:
   assumption 20  The time-base counter when its clock changes (not relied on)
   assumption 21  Several oscillators to wait for (not relied on)
   assumption 24  How soon a sleep begins and ends (not relied on)
+  assumption 45  How long a reset holds the reset pin low (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -126,7 +127,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
+the moment of an event or an interrupt (3, 12, 16 to 21, 24 and 45).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -159,7 +160,9 @@ the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 | 27 Port register bits without a pin | second | the program sees bits that may not be there |
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
 | 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
+| 45 How long a reset holds the reset pin low | first | what the board sees ends earlier or later; the program starts at the same time |
 | 46 A crystal without its pins | second | a program that waits for the main clock hangs, and most likely SYSC was forgotten |
+| 47 The reset output of a member whose pin can't be a port pin | second | the rest of the board could be reset with the chip, or not |
 
 Some of these were close:
 

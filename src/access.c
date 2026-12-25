@@ -348,7 +348,8 @@ void f2mc8_reset_blocks(f2mc8 *m, uint32_t cause)
 void f2mc8_reset_chip(f2mc8 *m, uint32_t cause)
 {
     const bool power_on = cause == F2MC8_RESET_POWER_ON;
-    uint32_t slot;
+    uint8_t low[PORTS] = {0};
+    uint32_t slot, n;
 
     if (m->chip == NULL)
         return;
@@ -363,7 +364,13 @@ void f2mc8_reset_chip(f2mc8 *m, uint32_t cause)
     }
     if (power_on)
         f2mc8_scramble_ram(m);
-    f2mc8_release_pins(m);             /* at once; the clocks take their time */
+    for (n = 0; n < m->chip->use_count; n++) {
+        const struct use *use = &m->chip->uses[n];
+
+        if (use->block->begin_reset != NULL)
+            use->block->begin_reset(m, use, cause, low);
+    }
+    f2mc8_release_pins(m, low);        /* at once; the clocks take their time */
     f2mc8_wait_for_clocks(m, cause);
     f2mc8_start_clocks(m);
     f2mc8_reset_blocks(m, cause);

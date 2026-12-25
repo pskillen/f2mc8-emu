@@ -311,7 +311,7 @@ static void try_services(const char *chip, f2mc8 *m)
     static f2mc8 one, before;
     const struct use *use = m->chip->uses;
 
-    while (use->block->slots == 0)
+    while (use->block != &f2mc8_test)
         use++;
     copy(&one, m);
     f2mc8_book(&one, use, 0, one.time_ps + 1000000);
@@ -378,6 +378,54 @@ static void try_crystal(const char *chip, const f2mc8 *start)
     CHECK(!f2mc8_admit_write(&before, &w, sysc, 0xC3), "SYSC", 0xC3);
 }
 
+/*
+ * A log without room holds back the end of a reset output, as it does with any event. So this
+ * is a machine whose reset pin is low, and a snapshot of it goes on as the machine does.
+ */
+static void try_reset_output(const char *chip, const f2mc8 *start)
+{
+    static f2mc8 one, two;
+    static f2mc8_log_entry out[LOG_SIZE];
+    static uint8_t image[sizeof(f2mc8) + 256];
+    f2mc8_run_args args = {.size = sizeof args, .until_ps = 1};
+    f2mc8_stop stop = {.size = sizeof stop};
+    f2mc8 *const both[] = {&one, &two};
+    uint32_t pf2, level = F2MC8_RELEASED, i;
+    size_t taken;
+
+    one = *start;
+    two = *start;
+    CHECK(f2mc8_pin_find(&one, "PF2", &pf2) == F2MC8_OK, "PF2", 0);
+    f2mc8_pin_record(&one, pf2, 1);
+    f2mc8_pin_pull(&one, pf2, F2MC8_HIGH, 0);
+    one.log_count = LOG_SIZE - LOG_EVENT;
+    CHECK(f2mc8_reset(&one, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK, "PF2", 0);
+    CHECK(one.log_count == LOG_SIZE - LOG_EVENT + 1, "PF2", 1);
+    f2mc8_pin_output(&one, pf2, &level);
+    CHECK(level == F2MC8_LOW, "PF2", level);
+    f2mc8_pin_level(&one, pf2, &level);
+    CHECK(level == F2MC8_LOW, "PF2", level);
+
+    CHECK(f2mc8_snapshot_size() <= sizeof image, "snapshot", 0);
+    CHECK(f2mc8_snapshot(&one, image, sizeof image) == F2MC8_OK, "snapshot", 1);
+    CHECK(f2mc8_restore(&two, image, f2mc8_snapshot_size()) == F2MC8_OK, "snapshot", 2);
+    CHECK(same(&one, &two), "snapshot", 3);
+    for (i = 0; i < 2; i++) {
+        f2mc8 *m = both[i];
+
+        f2mc8_log_take(m, out, sizeof out[0], LOG_SIZE, &taken);
+        CHECK(out[taken - 1].id == pf2 && out[taken - 1].value == F2MC8_LOW, "PF2", 2);
+        CHECK(f2mc8_idle(m, &args, &stop) == F2MC8_OK, "PF2", 3);
+        f2mc8_pin_level(m, pf2, &level);
+        CHECK(level == F2MC8_HIGH && m->log_count == 1, "PF2", level);
+        f2mc8_log_take(m, out, sizeof out[0], LOG_SIZE, &taken);
+        /* Its time is the end of the waits, 7 cycles ago. */
+        CHECK(out[0].value == F2MC8_RELEASED && out[0].time_ps == m->time_ps - 7 * m->whole,
+              "PF2", 4);
+    }
+    CHECK(same(&one, &two), "PF2", 5);
+}
+
 /* ---- A chip ---- */
 
 /* A power-on sets every byte of the state, whatever was there. */
@@ -437,10 +485,12 @@ static void try_chip(const char *chip)
     }
     try_pairs(chip, m);
     try_events(chip, m);
-    if (strcmp(chip, "test") == 0)
+    if (strcmp(chip, "test") == 0) {
         try_services(chip, m);
-    else
+    } else {
         try_crystal(chip, m);
+        try_reset_output(chip, m);
+    }
     f2mc8_destroy(m);
 }
 
