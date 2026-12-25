@@ -837,7 +837,8 @@ static uint32_t next_request(const f2mc8 *m, struct work *w)
     if (m->requests == 0)
         return F2MC8_NO_REQUEST;
     request = request_taken(m, m->ccr);
-    if (request_taken(m, m->ccr_before) != request)
+    if (((m->ccr ^ m->ccr_before) & (CCR_I | CCR_IL)) &&
+        request_taken(m, m->ccr_before) != request)
         assume(w, ASSUME_ACCEPT_AFTER_CHANGE);
     if (m->entered && request != F2MC8_NO_REQUEST)
         assume(w, ASSUME_ACCEPT_AFTER_ENTRY);
