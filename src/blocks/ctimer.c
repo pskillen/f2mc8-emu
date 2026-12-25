@@ -327,7 +327,7 @@ static void write_data(f2mc8 *m, struct state *s, uint32_t n, uint8_t value)
         f2mc8_assume(m, ASSUME_DATA_REGISTERS);
     if (n == CTIMER_UPPER) {
         s->written = value;
-        s->waiting = true;
+        s->waiting = is_wide(s);
         if (is_wide(s))
             return;
     } else if (is_wide(s)) {

@@ -1240,6 +1240,8 @@ class AssumptionTest(unittest.TestCase):
             ((wide, ("T01DR", 1), ("T00DR", 0)), {34}),
             ((wide, ("T01DR", 1), five, on, ("T01DR", 0)), {34}),
             ((wide, five), {34}),
+            ((("T01DR", 1), wide, five), {34}),
+            ((("T01DR", 1), five, wide), set()),
             ((wide, ("T01DR", 1), five), set()),
             ((wide, ("T01DR", 1), five, ("T00DR", 6)), {34}),
             ((wide, ("T01DR", 1), five, ("T01CR0", 1), on), {31, 33}),

@@ -349,7 +349,7 @@ and titles below, and says which of them a test should worry about.
   reset leaves there, and it can do harm only once the timer runs. A 16-bit timer that couldn't
   have a byte of 00 would lack every value below 100 hex.
 - **Marked when:** a data register is read while the timer stands still, or the lower one is
-  written in 16-bit operation without the upper one before it, or 00 is written to one of them.
+  written in 16-bit operation without the upper one before it in 16-bit operation too, or 00 is written to one of them.
 - **Chip test:** write a data register, read it, start the timer, stop it, and read again.
 
 ### 4. A store into the next instruction
