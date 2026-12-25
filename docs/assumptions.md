@@ -199,7 +199,8 @@ are never reused.
 
 - **Open:** page 259 says that an instruction can take a cycle more because of the
   one before it, without saying which, and that accesses to the I/O area can take
-  longer, without saying how much.
+  longer, without saying how much. It speaks of instructions only, so whether an
+  interrupt entry or a reset can take longer is open too.
 - **Choice:** there are two counts. `cycles` holds the listed cycles alone.
   `cycles_with_extras` adds one for every instruction and one for every data access
   to 0000-007F or 0F80-0FFF. An interrupt entry and a reset add none. The true
