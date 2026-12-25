@@ -850,6 +850,17 @@ class LogTest(unittest.TestCase):
                 self.assertEqual((stop.reason, stop.trouble, stop.detail == 0, stop.pc),
                                  (wanted, False, wanted == "pc", CODE + 3 * 4097))
                 self.assertEqual(stop.opcode, m.ram[stop.pc])
+        # An address that counts only with some SP, which is how a call ends.
+        for sp, wanted in ((0x0400, "pc"), (0x03FE, "log-limit")):
+            m = machine(SP_0400, store_dir(0x56, 1) * 4097, NOP, log_limit=1)
+            m.log_register(0x56)
+            self.assertEqual(m._run(10**6, None, CODE + 3 + 3 * 4097, sp).reason, wanted)
+        # Without a start there is nothing for a limit to end.
+        m.reset()
+        m.load({0xFFFD: b"\x01"})
+        m.reset()
+        self.assertGreater(len(m.log), 1)
+        self.assertEqual(m.run(max_cycles=100).reason, "not-started")
         # What the core stops for is reported as well, and the limit by the next run.
         m = machine(store_dir(0x56, 1), b"\x44", log_limit=1)
         m.log_register(0x56)

@@ -375,7 +375,6 @@ class Machine:
         """Reset the chip: "power-on" loses RAM, "pin" keeps it. Counts and the log go on."""
         if cause not in _RESETS:
             raise ValueError(f"cause must be 'power-on' or 'pin', not {cause!r}")
-        self._take_log()  # what an interrupted run left there
         stop = lib.Stop()
         self._library.f2mc8_reset(self._handle, _RESETS[cause], None, stop)
         self._started = stop.reason == lib.STOP_NONE
