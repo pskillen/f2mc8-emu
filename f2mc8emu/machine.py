@@ -304,7 +304,7 @@ class Machine:
         self._library = lib.load()
         self._handle = ctypes.c_void_p()
         try:
-            self._library.f2mc8_create(str(chip).encode(), seed, ctypes.byref(self._handle))
+            self._library.f2mc8_create(_c_name(chip), seed, ctypes.byref(self._handle))
         except lib.LibraryError as error:
             if error.code != lib.E_ARG:
                 raise
@@ -602,7 +602,7 @@ class Machine:
         for name in names:
             number = ctypes.c_uint32()
             try:
-                self._library.f2mc8_pin_find(self._handle, str(name).encode(), number)
+                self._library.f2mc8_pin_find(self._handle, _c_name(name), number)
             except lib.LibraryError as error:
                 if error.code != lib.E_ARG:
                     raise
@@ -671,6 +671,11 @@ class Machine:
         if name not in self._reasons:
             raise ValueError(f"there is no stop reason {name!r}")
         return self._reasons[name]
+
+
+def _c_name(name):
+    """The name for C, where a null byte would cut it short. No name is empty, so "" fits none."""
+    return b"" if "\0" in str(name) else str(name).encode()
 
 
 def _push(lowest_sp):

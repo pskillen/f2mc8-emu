@@ -341,7 +341,7 @@ class ChipTest(unittest.TestCase):
                 self.assertEqual(kinds.count(1), 171)
 
     def test_unknown_chips(self):
-        for name in ("mb95f637k", "", "MB95F636K", None):
+        for name in ("mb95f637k", "", "MB95F636K", "mb95f636k\0", "mb95f636k\0h", None):
             with self.subTest(name), self.assertRaisesRegex(ValueError, "there is no chip"):
                 Machine(name)
         with self.assertRaisesRegex(ValueError, "seed"):
@@ -777,7 +777,7 @@ class PinTest(unittest.TestCase):
 
     def test_refusals(self):
         m = Machine()
-        for name in ("P08", "PG0", "PF3", "p00", "", "INT00", 5):
+        for name in ("P08", "PG0", "PF3", "p00", "", "INT00", "P00\0", "P00\0junk", 5):
             with self.subTest(name), self.assertRaisesRegex(ValueError, "no port pin"):
                 m.record_pins("P00", name)
         m.record_pins(*(f"P{port}{bit}" for port in "016" for bit in range(8)))
