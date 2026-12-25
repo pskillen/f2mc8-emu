@@ -167,7 +167,8 @@ a chip at 16 MHz would.
 `tests/test_ports.py` puts each of the 29 pins through all combinations of its direction, data
 and pull-up bits, AIDRL, settings of SYSC and seven things that the board can do, and
 compares output, level and both kinds of reads with a small model written from the pages. It
-also writes all 256 values to every port register.
+also writes all 256 values to every port register. `tests/test_ports_from_the_manual.py` was
+written from the manuals by another maker's model, which hadn't seen the code.
 
 The registers, ports and memory areas have one source, the manuals, and no other second
 model. Tests in `tests/test_machine.py` follow the pages, so a page that was misread
