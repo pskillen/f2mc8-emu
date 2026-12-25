@@ -15,6 +15,8 @@ void f2mc8_drive(f2mc8 *m, uint32_t port, uint8_t low, uint8_t high)
     uint8_t moved = (uint8_t)((m->low[port] ^ low) | (m->high[port] ^ high));
     uint32_t bit;
 
+    if (m->rehearsal)
+        return;
     m->low[port] = low;
     m->high[port] = high;
     moved &= m->recorded[port];

@@ -38,17 +38,67 @@ static bool is_built(const f2mc8 *m, uint16_t addr)
     return addr == PSH_ADDRESS || (use_of(m, reg)->block->built >> reg->reg & 1);
 }
 
-static bool admits(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t kind, uint8_t value,
+/*
+ * The state that the earlier accesses of the step will have left when this one is made:
+ * they are made on it here, with everything that a block can reach beyond its state
+ * switched off. The caller puts the old state back.
+ */
+static void rehearse(f2mc8 *m, const struct work *w, const struct use *use)
+{
+    struct work scratch = *w;
+    uint32_t i;
+
+    m->rehearsal = true;
+    for (i = 0; i < w->earlier_count; i++) {
+        const f2mc8_access *access = &w->earlier[i];
+        const struct io_register *reg = register_at(m, access->addr);
+
+        if (use_of(m, reg) != use)
+            continue;
+        if (access->kind == F2MC8_WRITE)
+            use->block->write(m, use, &scratch, reg->reg, access->value);
+        else
+            use->block->read(m, use, &scratch, reg->reg);
+    }
+    m->rehearsal = false;
+}
+
+static bool admits(f2mc8 *m, struct work *w, uint16_t addr, uint8_t kind, uint8_t value,
                    bool rmw)
 {
     const struct io_register *reg = register_at(m, addr);
     const struct use *use = use_of(m, reg);
     const f2mc8_access access = {.addr = addr, .value = value, .kind = kind, .rmw = rmw};
+    uint8_t kept[ARENA];
+    bool yes;
 
-    return use->block->admit == NULL || use->block->admit(m, use, w, reg->reg, &access);
+    if (use->block->admit == NULL)
+        return true;
+    if (w->earlier_count == 0)
+        return use->block->admit(m, use, w, reg->reg, &access);
+    memcpy(kept, f2mc8_state(m, use), use->block->state_size);
+    rehearse(m, w, use);
+    yes = use->block->admit(m, use, w, reg->reg, &access);
+    memcpy(f2mc8_state(m, use), kept, use->block->state_size);
+    return yes;
 }
 
-bool f2mc8_admit_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
+/* An access that may happen, for those after it in the same step. */
+static bool remember(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t kind, uint8_t value)
+{
+    const struct block *block = use_of(m, register_at(m, addr))->block;
+
+    if (kind == F2MC8_WRITE ? block->write != NULL : block->read != NULL) {
+        f2mc8_access *access = &w->earlier[w->earlier_count++];
+
+        access->addr = addr;
+        access->kind = kind;
+        access->value = value;
+    }
+    return true;
+}
+
+bool f2mc8_admit_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 {
     const struct io_register *reg;
 
@@ -69,7 +119,7 @@ bool f2mc8_admit_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
     }
 
     if (is_built(m, addr))
-        return admits(m, w, addr, F2MC8_READ, 0, rmw);
+        return admits(m, w, addr, F2MC8_READ, 0, rmw) && remember(m, w, addr, F2MC8_READ, 0);
     reg = register_at(m, addr);
     if (m->reads[SLOT(addr)] != F2MC8_READS_STOP)
         return true;
@@ -79,7 +129,7 @@ bool f2mc8_admit_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
     return false;
 }
 
-bool f2mc8_admit_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
+bool f2mc8_admit_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 {
     const struct io_register *reg;
 
@@ -103,12 +153,13 @@ bool f2mc8_admit_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t va
     }
 
     if (is_built(m, addr))
-        return admits(m, w, addr, F2MC8_WRITE, value, false);
+        return admits(m, w, addr, F2MC8_WRITE, value, false) &&
+               remember(m, w, addr, F2MC8_WRITE, value);
     if (m->logged[SLOT(addr)])
-        return true;
+        return remember(m, w, addr, F2MC8_WRITE, value);
     reg = register_at(m, addr);
     if (value == reg->reset && reg->unknown == 0 && !m->changed[SLOT(addr)])
-        return true;
+        return remember(m, w, addr, F2MC8_WRITE, value);
     w->reason = F2MC8_STOP_UNBUILT;
     return false;
 }

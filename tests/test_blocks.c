@@ -34,7 +34,7 @@ static bool same(const f2mc8 *a, const f2mc8 *b)
 }
 
 /* A refusal says what is wrong, and an answer of either kind leaves the machine alone. */
-static bool admits(const char *chip, const f2mc8 *m, struct work *w, uint16_t addr, int value)
+static bool admits(const char *chip, f2mc8 *m, struct work *w, uint16_t addr, int value)
 {
     static f2mc8 before;
     const char *name = f2mc8_register_name(m, addr);
@@ -88,6 +88,112 @@ static void try_register(const char *chip, const f2mc8 *start, uint16_t addr)
     }
 }
 
+/* ---- Several accesses in one step ---- */
+
+/* Values that switch something on or off in many registers, and some small numbers. */
+static const uint8_t values[] = {
+    0x00, 0x01, 0x02, 0x05, 0x10, 0x40, 0x80, 0x83, 0x88, 0x90, 0xC3, 0xFF,
+};
+#define VALUES (sizeof values)
+
+/* All of a machine but its log, which log_count speaks for. */
+static void copy(f2mc8 *to, const f2mc8 *from)
+{
+    memcpy(to, from, offsetof(f2mc8, log));
+}
+
+static bool alike(const f2mc8 *a, const f2mc8 *b)
+{
+    return memcmp(a, b, offsetof(f2mc8, log)) == 0;
+}
+
+static bool is_built(const f2mc8 *m, uint32_t slot)
+{
+    const struct io_register *reg = &m->chip->registers[slot];
+
+    return reg->name != NULL && m->chip->uses[reg->use].block->admit != NULL &&
+           (m->chip->uses[reg->use].block->built >> reg->reg & 1);
+}
+
+/* Some state that a program could have left. */
+static void stir(f2mc8 *m, uint32_t *random)
+{
+    int i;
+
+    for (i = 0; i < 400; i++) {
+        const uint32_t r = *random = *random * 1664525u + 1013904223u;
+        const uint32_t slot = r >> 8 & 0xFF;
+        struct work w;
+
+        memset(&w, 0, sizeof w);
+        if (is_built(m, slot) &&
+            f2mc8_admit_write(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]))
+            f2mc8_write_special(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]);
+    }
+}
+
+/*
+ * Two writes in one step, as a word store or a push makes them. The second is judged as
+ * if the first had been made, and neither of them has been until both are allowed.
+ */
+static void try_pair(const char *chip, const f2mc8 *start, uint16_t first, uint16_t second)
+{
+    static f2mc8 one, two;
+    const char *name = f2mc8_register_name(start, second);
+    size_t i, k;
+
+    copy(&one, start);
+    for (i = 0; i < VALUES; i++) {
+        struct work w;
+        bool may;
+
+        memset(&w, 0, sizeof w);
+        if (!f2mc8_admit_write(&one, &w, first, values[i]))
+            continue;
+        copy(&two, start);
+        f2mc8_write_special(&two, &w, first, values[i]);
+        for (k = 0; k < VALUES; k++) {
+            struct work alone, both;
+
+            memset(&alone, 0, sizeof alone);
+            memset(&both, 0, sizeof both);
+            may = f2mc8_admit_write(&two, &alone, second, values[k]);
+            CHECK(f2mc8_admit_write(&one, &both, first, values[i]), name, values[i]);
+            CHECK(f2mc8_admit_write(&one, &both, second, values[k]) == may, name, values[k]);
+            CHECK(both.reason == alone.reason && both.detail == alone.detail, name, values[k]);
+            if (may) {
+                static f2mc8 three;
+
+                copy(&three, &two);
+                f2mc8_write_special(&three, &alone, second, values[k]);
+            }
+        }
+    }
+    CHECK(alike(&one, start), name, 0);
+}
+
+static void try_pairs(const char *chip, f2mc8 *m)
+{
+    static f2mc8 start;
+    uint32_t random = 41, slot, n;
+
+    for (n = 0; n < 4; n++) {
+        copy(&start, m);
+        if (n > 0)
+            stir(&start, &random);
+        for (slot = 0; slot + 1 < REGISTERS; slot++) {
+            const uint16_t addr = (uint16_t)SLOT_ADDRESS(slot);
+
+            if (SLOT(addr + 1u) != slot + 1 || !is_built(m, slot) || !is_built(m, slot + 1))
+                continue;
+            try_pair(chip, &start, addr, (uint16_t)(addr + 1));
+            try_pair(chip, &start, (uint16_t)(addr + 1), addr);
+        }
+    }
+}
+
+/* ---- A chip ---- */
+
 /* A power-on sets every byte of the state, whatever was there. */
 static void try_reset(const char *chip, const f2mc8 *start, const struct use *use)
 {
@@ -138,6 +244,7 @@ static void try_chip(const char *chip)
             try_register(chip, m, (uint16_t)SLOT_ADDRESS(slot));
         }
     }
+    try_pairs(chip, m);
     f2mc8_destroy(m);
 }
 

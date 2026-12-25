@@ -41,6 +41,8 @@ void f2mc8_book(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
 
     assert(slot < u->block->slots);
     assert(due_ps > f2mc8_now(m) || (m->event_ps == NEVER && due_ps == m->time_ps));
+    if (m->rehearsal)
+        return;
     take_back(m, n);
     m->due[n] = due_ps;
     if (due_ps <= m->next_due || n == m->next_slot)
@@ -49,6 +51,8 @@ void f2mc8_book(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
 
 void f2mc8_cancel(f2mc8 *m, const struct use *u, uint32_t slot)
 {
+    if (m->rehearsal)
+        return;
     take_back(m, SLOTS * number_of(m, u) + slot);
     find_next(m);
 }
@@ -62,7 +66,7 @@ void f2mc8_request(f2mc8 *m, const struct use *u, uint32_t line, bool up)
     const uint32_t request = u->requests[line];
 
     assert(request < REQUESTS);
-    if (up == ((*raised & bit) != 0))
+    if (m->rehearsal || up == ((*raised & bit) != 0))
         return;
     *raised ^= bit;
     m->holding[request] = (uint8_t)(m->holding[request] + (up ? 1 : -1));
@@ -76,6 +80,8 @@ void f2mc8_set_level(f2mc8 *m, uint32_t request, uint8_t level)
 {
     const uint32_t bit = 1u << request;
 
+    if (m->rehearsal)
+        return;
     if (!m->levels_moved) {
         memcpy(m->at_level_before, m->at_level, sizeof m->at_level);
         m->levels_moved = true;
@@ -97,12 +103,14 @@ void f2mc8_drop_events(f2mc8 *m)
 
 void f2mc8_ask_reset(f2mc8 *m, uint32_t cause)
 {
-    m->reset_asked = (uint8_t)cause;
+    if (!m->rehearsal)
+        m->reset_asked = (uint8_t)cause;
 }
 
 void f2mc8_sleep(f2mc8 *m)
 {
-    m->asleep = true;
+    if (!m->rehearsal)
+        m->asleep = true;
 }
 
 /* ---- Handing out ---- */

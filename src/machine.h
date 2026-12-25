@@ -44,8 +44,8 @@
  * and PS over two ports makes 4 register entries and moves 16 pins twice. A reset
  * after it can move all pins once more. LOG_SLACK, beyond LOG_ROOM, takes these and
  * the pins moved by the events inside one step. Should that not be enough, the rest of
- * the events is handed out after the log was taken, which no block comes near to: LOG_EVENT is for one event and
- * a reset after it.
+ * the events is handed out after the log was taken, which no block comes near to:
+ * LOG_EVENT is for one event and a reset after it.
  */
 #define LOG_MARGIN 16u
 #define LOG_ROOM   (4096u + LOG_MARGIN)
@@ -86,6 +86,9 @@ enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
  *
  * The rules, which tests/test_blocks.c checks for every block:
  * - admit is complete and changes nothing. After its yes, read and write can't fail.
+ *   It judges the state that the access will meet: where one instruction makes several
+ *   accesses, that is the state after those before it, which src/access.c sees to by
+ *   making them on trial. So admit may look at any other register of its use.
  *   It refuses what isn't built with unbuilt-mode and the bits at fault in
  *   w->detail, and what a manual forbids with reserved-setting. Nothing is stored
  *   and ignored.
@@ -233,6 +236,7 @@ struct f2mc8 {
 
     bool levels_moved;             /* the present step wrote the level of a request */
     bool time_with_extras;
+    bool rehearsal;                /* only admit wants to know: the services do nothing */
     bool asleep;
     uint8_t reset_asked;           /* the cause of a reset that a block wants, or NO_RESET */
     uint8_t reset_untold;          /* of one that no run has ended with yet, or NO_RESET */
@@ -264,6 +268,9 @@ struct work {
     uint32_t touched;              /* bit n: use n of the chip had a register read or written */
     uint32_t log_start;            /* the length of the log before the step */
     uint32_t late;                 /* writes in info.bus that are still to be made */
+    /* Accesses to registers that may happen, and that later ones of the step come after: */
+    uint32_t earlier_count;
+    f2mc8_access earlier[F2MC8_BUS_MAX];
     /* Why the step doesn't happen: */
     uint32_t reason;
     uint32_t detail;
@@ -277,10 +284,11 @@ bool f2mc8_stops(const f2mc8 *m, struct work *w, uint32_t reason);
 
 /*
  * For an access without its MAY_ bit: true if it may happen all the same. If not,
- * w says why. Nothing changes.
+ * w says why. Nothing changes. All accesses of a step are to be asked about with the
+ * same w and in their order, as an earlier one can decide about a later one.
  */
-bool f2mc8_admit_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw);
-bool f2mc8_admit_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
+bool f2mc8_admit_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw);
+bool f2mc8_admit_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
 
 /* What a read gives. */
 uint8_t f2mc8_peek_special(const f2mc8 *m, uint16_t addr, bool rmw);
@@ -329,7 +337,12 @@ static inline uint32_t f2mc8_wakers(const f2mc8 *m)
 void f2mc8_log(f2mc8 *m, uint32_t kind, uint32_t id, uint16_t addr, uint32_t value);
 bool f2mc8_log_is_full(const f2mc8 *m);
 
-/* ---- What blocks may use ---- */
+/*
+ * ---- What blocks may use ----
+ *
+ * A service that changes anything does nothing during m->rehearsal, when writes are
+ * tried out for admit.
+ */
 
 /* The state of a use. */
 static inline void *f2mc8_state(const f2mc8 *m, const struct use *u)

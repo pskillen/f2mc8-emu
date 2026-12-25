@@ -351,6 +351,52 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(texts[0], texts[2])  # it doesn't matter where a run is cut
 
 
+class SeveralWritesTest(unittest.TestCase):
+    """One instruction that writes to neighbouring registers: the second write is judged by what
+    the first one has done. A slot can only repeat, or use a slower clock, if the delay isn't 0.
+    """
+
+    def test_a_word_that_takes_away_what_its_second_byte_needs(self):
+        for value in (0x88, 0x83):
+            m = chip(f"MOV 0x11,#5\nMOVW A,#0x{value:04x}\nMOVW 0x11,A")
+            m.run(max_instructions=2)
+            stop = m.run(max_cycles=100)
+            self.assertEqual((stop.reason, stop.addr, stop.value, stop.pc),
+                             ("reserved-setting", 0x12, value, 0x9006))
+            # Neither byte was written.
+            m.load({0x9006: assemble(".org 0\nMOV A,0x11")[0]})
+            m.run(max_instructions=1)
+            self.assertEqual((m.reg.a, m._counts().time_ps), (5, at(RESET + 4 + 3 + 3)))
+
+    def test_a_word_that_brings_what_its_second_byte_needs(self):
+        m = chip("MOVW A,#0x05b8\nMOVW 0x11,A\nloop: JMP loop")
+        m.record_pins("PA0")
+        m.run(max_cycles=40)
+        end = RESET + 3 + 4
+        self.assertEqual([time for _, time in pins(m)][:3], [end + 5, end + 10, end + 15])
+
+    def test_a_push(self):
+        # The low byte goes first, to the higher address: here the slot comes before the delay.
+        push = "MOVW A,#0x{:04x}\nMOVW SP,#0x0013\nPUSHW A\nloop: JMP loop"
+        m = chip(push.format(0x05B8))
+        stop = m.run(max_cycles=100)
+        self.assertEqual((stop.reason, stop.addr), ("reserved-setting", 0x12))
+        self.assertEqual(m.reg.sp, 0x13)
+        m = chip("MOV 0x11,#5\n" + push.format(0x00B8))
+        m.record_pins("PA0")
+        m.run(max_cycles=40)
+        end = RESET + 4 + 3 + 3 + 4
+        self.assertEqual([time for _, time in pins(m)][:2], [end + 5, end + 10])
+
+    def test_an_interrupt_entry_that_can_do_only_a_part(self):
+        # PC goes to slots 2 and 1, but slot 0 can't take CCR.
+        m = chip(f"MOV 0x79,#0xcf\nMOV 0x12,#{RAISE}\nMOVW SP,#0x0015\nMOVW A,#0x30\nMOVW PS,A\n"
+                 "JMP 0x8fff\n.org 0x8fff\nSETI")
+        stop = m.run(max_cycles=100)
+        self.assertEqual((stop.reason, stop.addr, stop.pc, m.reg.sp, m._counts().interrupts),
+                         ("reserved-setting", 0x12, 0x9000, 0x15, 0))
+
+
 class InterruptTest(unittest.TestCase):
     """The four ways to misread MN702-00009 p. 71-80, and some more."""
 

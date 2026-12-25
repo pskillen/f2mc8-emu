@@ -27,6 +27,7 @@ static void begin(const f2mc8 *m, struct work *w)
     w->touched = 0;
     w->log_start = m->log_count;
     w->late = 0;
+    w->earlier_count = 0;
     w->reason = F2MC8_STOP_NONE;
     w->detail = 0;
     w->addr = 0;
@@ -84,12 +85,12 @@ static bool is_ram(const f2mc8 *m, uint16_t addr)
 
 /* ---- Data accesses ---- */
 
-static bool may_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
+static bool may_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 {
     return (m->info[addr] & MAY_READ) || f2mc8_admit_read(m, w, addr, rmw);
 }
 
-static bool may_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
+static bool may_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 {
     return (m->info[addr] & MAY_WRITE) || f2mc8_admit_write(m, w, addr, value);
 }
@@ -183,7 +184,7 @@ static uint16_t read_word(f2mc8 *m, struct work *w, uint16_t addr, uint16_t seco
 /* ---- The stack ---- */
 
 /* Bytes are given in the order in which they are pushed. */
-static bool may_push(const f2mc8 *m, struct work *w, const uint8_t *bytes, int n)
+static bool may_push(f2mc8 *m, struct work *w, const uint8_t *bytes, int n)
 {
     int i;
 
@@ -430,7 +431,7 @@ static uint8_t modified(uint8_t op, uint8_t opcode, uint8_t value)
  * Whether the data accesses other than pushes may happen, asked in the order in
  * which they would. `where` and `second` are the operand's bytes.
  */
-static bool may_access(const f2mc8 *m, struct work *w, const struct row *row, uint8_t opcode,
+static bool may_access(f2mc8 *m, struct work *w, const struct row *row, uint8_t opcode,
                        uint16_t where, uint16_t second, uint8_t constant)
 {
     uint16_t value;
