@@ -97,6 +97,7 @@ instruction cases or the comparison must catch each fault in the processor. Anot
 184 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45. The other tests must catch these.
+Another 45 are in the composite timers, and only the tests of these run against them.
 Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -161,6 +162,11 @@ explain. Where a page leaves a point open, or a time is rounded, some expected v
 What CRTH, CRTL and CRTDA hold without bytes in flash is now this emulator's own choice, so it
 isn't checked against anything. One test has another image, whose trim leaves the clock above 0 Hz.
 And the test of the reset output is left out until [that](blocks.md#pins) is modelled.
+
+`tests/test_ctimer.py` has the [composite timers](composite-timer.md), with times from the manual's
+pages. A small model in Python that counts one by one runs beside them through 60 random sequences
+of settings, starts, stops and changes of the clock, and through all 256 values of each register in
+nine states of the timers.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
