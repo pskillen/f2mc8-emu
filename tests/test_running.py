@@ -416,6 +416,29 @@ class CpuTest(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 setattr(cpu, name, value)
 
+    def test_requests_and_levels_out_of_range_are_refused(self):
+        cpu = Cpu()
+        for requests in (1 << 24, 1 << 32, -1):
+            cpu.requests = requests
+            with self.subTest(requests=requests), self.assertRaises(ValueError):
+                cpu.due()
+        cpu.requests = 0
+        for levels in ([4] + [3] * 23, [256] + [3] * 23, [-1] + [3] * 23, [3] * 23, [3] * 25):
+            cpu.levels = levels
+            with self.subTest(levels=levels), self.assertRaises(ValueError):
+                cpu.step()
+        cpu.levels = [3] * 24
+        for request in (24, 1 << 32, -1):
+            with self.subTest(request=request), self.assertRaises(ValueError):
+                cpu.enter_interrupt(request)
+        self.assertEqual(cpu.step().kind, "instruction")
+
+    def test_run_code_ends(self):
+        with self.assertRaisesRegex(CpuStopped, "undefined opcode at PC 9001"):
+            run_code(Cpu(), bytes([NOP, UNDEFINED, NOP]))
+        with self.assertRaisesRegex(CpuStopped, "hasn't got to its end"):
+            run_code(Cpu(), bytes([0x21, 0x90, 0x00]))  # JMP to itself
+
     def test_a_stop_without_a_step_raises(self):
         cpu = Cpu()
         cpu.pc = 0x0078

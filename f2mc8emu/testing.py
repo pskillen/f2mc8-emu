@@ -16,6 +16,8 @@ WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 FIELDS = ("rp", "dp", "h", "i", "il", "n", "z", "v", "c")
 REGISTERS = WORDS + FIELDS
 
+_REQUESTS = 24
+_MOST_STEPS = 100_000  # in run_code
 _PSH = 0x0078  # RP and DP as a byte of memory; mem[0x0078] itself means nothing
 
 
@@ -56,7 +58,7 @@ class Due(NamedTuple):
 
 
 class CpuStopped(Exception):
-    """The core refused a step for a reason that a `Step` can't express."""
+    """The core refused a step, or a run of steps can't go on."""
 
 
 _KINDS = {
@@ -101,7 +103,7 @@ class Cpu:
         self._regs = _library.Regs()
         self._regs_changed = True
         self.requests = 0
-        self.levels = [3] * 24
+        self.levels = [3] * _REQUESTS
         self._irq = None
         self._info = _library.StepInfo()
         self._stop = _library.Stop()
@@ -112,7 +114,12 @@ class Cpu:
             self._regs_changed = False
         irq = (self.requests, *self.levels)
         if irq != self._irq:
-            levels = (ctypes.c_uint8 * 24)(*self.levels)
+            # ctypes would cut these to size without a word.
+            if not 0 <= self.requests < 1 << _REQUESTS:
+                raise ValueError(f"requests must fit {_REQUESTS} bits, not {self.requests:#x}")
+            if len(self.levels) != _REQUESTS or not all(0 <= n <= 3 for n in self.levels):
+                raise ValueError(f"levels must be {_REQUESTS} numbers from 0 to 3")
+            levels = (ctypes.c_uint8 * _REQUESTS)(*self.levels)
             self._library.f2mc8_set_irq(self._handle, self.requests, levels)
             self._irq = irq
 
@@ -167,6 +174,8 @@ class Cpu:
 
     def enter_interrupt(self, request: int) -> Step:
         """Enter the interrupt for `request`, whatever is due."""
+        if not 0 <= request < _REQUESTS:
+            raise ValueError(f"request must be 0 to {_REQUESTS - 1}, not {request}")
         return self._step(_library.DO_INTERRUPT, request)
 
     def reset(self) -> Step:
@@ -221,7 +230,7 @@ def run_case(cpu, case) -> list[str]:
         before[addr : addr + len(data)] = data
     cpu.mem[:] = before
     cpu.requests = sum(1 << number for number in irq["requests"])
-    cpu.levels[:] = [irq["levels"].get(str(number), 3) for number in range(24)]
+    cpu.levels[:] = [irq["levels"].get(str(number), 3) for number in range(_REQUESTS)]
     for name, value in regs.items():
         setattr(cpu, name, value)
     # What was assigned is the state from long ago as well.
@@ -293,11 +302,18 @@ def run_case(cpu, case) -> list[str]:
 
 
 def run_code(cpu, code, **regs) -> None:
-    """Run whole instructions, straight through, from 0x9000."""
+    """Run whole instructions, straight through, from 0x9000.
+
+    Raises CpuStopped if they don't get to their end.
+    """
     cpu.forget()
     cpu.pc = 0x9000
     cpu.mem[0x9000 : 0x9000 + len(code)] = code
     for name, value in regs.items():
         setattr(cpu, name, value)
-    while cpu.pc != 0x9000 + len(code):
-        cpu.step_instruction()
+    for _ in range(_MOST_STEPS):
+        if cpu.pc == 0x9000 + len(code):
+            return
+        if cpu.step_instruction().kind == "undefined":
+            raise CpuStopped(f"undefined opcode at PC {cpu.pc:04x}")
+    raise CpuStopped(f"the code hasn't got to its end after {_MOST_STEPS} instructions")
