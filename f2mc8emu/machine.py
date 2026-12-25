@@ -49,6 +49,7 @@ class Stop:
     cycles_with_extras: int
     time_ps: int | None
     pin: str | None = None
+    pins: tuple[str, ...] = ()  # all that float, if a program's read has found them
 
 
 class StopError(Exception):
@@ -141,6 +142,10 @@ class Snapshot:
     state: dict = dataclasses.field(repr=False)  # attributes of the machine
 
 
+def _listed(names):
+    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+
 def _explain(stop):
     """What happened and what to do about it, for one line of text."""
     where = "" if stop.addr is None else f"{stop.addr:04x}"
@@ -199,9 +204,14 @@ def _explain(stop):
             return f"{stop.pin} is driven low from one side and high from another"
         case "pin-floating":
             who = f"{did}, which shows" if stop.access else "a peripheral read"
+            pins = stop.pins or (stop.pin,)
+            every = "a read asks all inputs of a port, also those that the program masks out; "
+            level, them = ("that pin's level", "it") if len(pins) == 1 else ("their levels", "them")
+            calls = _listed([f'm.pin("{pin}")' for pin in pins])
             return (
-                f"{who} {stop.pin}, and nothing decides that pin's level; drive or pull it with "
-                f'm.pin("{stop.pin}"), or count such reads with m.note("pin-floating")'
+                f"{who} {_listed(pins)}, and nothing decides {level}; "
+                f"{every if stop.access else ''}drive or pull {them} with {calls}, "
+                'or count such reads with m.note("pin-floating")'
             )
         case "reserved-setting" if stop.pin:
             return f"two peripherals want to drive {stop.pin}"
@@ -939,6 +949,11 @@ class Machine:
             pin=self._pin_name(stop.detail)
             if after or stop.reason in (lib.STOP_PIN, lib.STOP_PIN_FLOATING)
             else None,
+            pins=tuple(
+                self._pin_name(stop.detail // 8 * 8 + bit)
+                for bit in range(8)
+                if stop.reason == lib.STOP_PIN_FLOATING and stop.access and stop.value >> bit & 1
+            ),
         )
 
     # ---- Counts and settings ----

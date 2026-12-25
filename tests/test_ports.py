@@ -489,6 +489,32 @@ class ProgramTest(unittest.TestCase):
         self.assertRegex(str(caught.exception), re.escape("read of PDR1 (0002), which shows P10"))
         self.assertEqual(m.instructions, 0)
 
+    def test_the_stop_names_every_open_input(self):
+        # Outputs, inputs with a level and those that are switched off don't count.
+        m = Machine(image=assemble(".org 0x9000\nMOV A,0x02\nAND A,#0x01"))
+        m.reg.pc = 0x9000
+        m.pin("P10").pull(1)
+        for name, value in (("P14", 0), ("P15", 1)):
+            m.pin(name).drive(value)
+        stop = m.run(max_instructions=1)
+        self.assertEqual((stop.reason, stop.pin), ("pin-floating", "P11"))
+        self.assertEqual(stop.pins, ("P11", "P12", "P13", "P16", "P17"))
+        self.assertIsNone(stop.value)
+        text = str(StopError(stop))
+        self.assertIn("shows P11, P12, P13, P16 and P17, and nothing decides their levels", text)
+        self.assertIn("also those that the program masks out", text)
+        self.assertIn('with m.pin("P11"), m.pin("P12"), m.pin("P13"), m.pin("P16") and m.', text)
+        for name in stop.pins:
+            m.pin(name).pull(0)
+        self.assertEqual(m.run(max_instructions=1).pins, ())
+
+        bench = Bench()
+        bench.write("AIDRL", 0x0F)
+        bench.write("DDR0", 0x02)
+        with self.assertRaises(StopError) as caught:
+            bench.read("PDR0")
+        self.assertEqual(caught.exception.stop.pins, ("P00", "P02", "P03"))
+
     def test_a_pin_that_moves_while_it_is_read(self):
         # Assumption 16, for the board's side.
         m = Machine(image=assemble(".org 0x9000\nMOV A,0x02\nNOP"))

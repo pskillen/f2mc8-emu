@@ -538,8 +538,10 @@ IN_THE_PORTS = [
           "uint32_t wired = 0 * p->on_wires[port], pin;"),
     Fault("a read of a port takes a driver for a floating pin", PINS,
           "(high & low) | (~(high | low) & ~(up ^ down))", "(high & low) | ~(up ^ down)"),
+    Fault("only the first floating pin of a port is told", PINS, "w->value = undecided & pins;",
+          "w->value = (uint8_t)BIT(lowest(undecided & pins));"),
     Fault("a floating bit is told as the port's first pin", PINS,
-          "w->detail = 8 * port + lowest(undecided & pins);", "w->detail = 8 * port;"),
+          "w->detail = 8 * port + lowest(w->value);", "w->detail = 8 * port;"),
 ]
 
 SEEN_FROM_C = [

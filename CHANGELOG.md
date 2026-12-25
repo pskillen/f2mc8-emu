@@ -61,7 +61,8 @@ What changes for users of 0.1.0:
   is open; give it a level with `Machine.pin`. `reserved-setting` can also be about a pin.
 - Writing PUL0, PUL1, PUL6, PULG, AIDRL or SYSC no longer stops a run, and `log_register` takes
   no `reads` for them. SYSC still stops for a 1 in one of its reserved bits 5 and 4.
-- `Stop` has a new last field, `pin`, which is `None` for all that 0.1.0 knew.
+- `Stop` has two new last fields, `pin` and `pins`, which are `None` and `()` for all that 0.1.0
+  knew.
 - In C, a run can end with `F2MC8_STOP_PIN` if a pin is watched. After a log that was full at the
   very start of a run, the next run passes its stop address if it begins there, as any other
   run does.

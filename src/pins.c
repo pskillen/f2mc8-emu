@@ -429,7 +429,8 @@ bool f2mc8_admit_pins(const f2mc8 *m, struct work *w, uint32_t port, uint8_t pin
     w->sampled |= (uint64_t)pins << 8 * port;
     if ((undecided & pins) == 0 || !f2mc8_stops(m, w, F2MC8_STOP_PIN_FLOATING))
         return true;
-    w->detail = 8 * port + lowest(undecided & pins);
+    w->value = undecided & pins;
+    w->detail = 8 * port + lowest(w->value);
     return false;
 }
 

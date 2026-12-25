@@ -180,7 +180,7 @@ typedef struct f2mc8_stop {
     uint16_t addr;                         /* the address in question */
     uint8_t opcode;                        /* the byte at pc, if that is memory */
     uint8_t access;                        /* F2MC8_READ, _WRITE or _FETCH; 0 if none */
-    uint8_t value;                         /* what was to be written */
+    uint8_t value;                         /* what was to be written; of a read of floating pins: their bits in the port */
     uint8_t reserved[5];
     uint64_t cycles;
     uint64_t cycles_with_extras;

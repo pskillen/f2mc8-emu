@@ -63,8 +63,9 @@ left open (002-04627 p. 15), and no page gives a level for them. So they are tro
   counted instead, and they give 0 or 1 by the machine's seed.
 - **`reserved-setting`** with a pin means that two peripherals want to drive it.
 
-`Stop.pin` has the pin's name. `Stop.addr` is `None` if the trouble didn't come from an access of
-the instruction that is next.
+`Stop.pin` has the pin's name, and `Stop.pins` all of them if a read of a port found several that
+float. `Stop.addr` is `None` if the trouble didn't come from an access of the instruction that is
+next.
 
 ## What a program reads
 
@@ -84,7 +85,7 @@ SETB and CLRB get what was last written, for all bits (p. 84). BBC and BBS only 
 read like MOV.
 
 **One read asks all inputs of the port.** So it stops with `pin-floating` if any of them is open,
-also one that the program masks out afterwards. Make unused pins outputs or give them a resistor, as
+also one that the program masks out afterwards. The message names all that are. Make unused pins outputs or give them a resistor, as
 the datasheet asks of a real board (002-04627 p. 18), or use `m.note("pin-floating")`.
 
 **Inputs that are switched off:**
