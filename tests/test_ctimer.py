@@ -824,6 +824,22 @@ class ClockTest(TimerCase):
         bench.idle(4)
         self.assertEqual((counted, bench.read("T00DR")), (11, 12))
 
+    def test_a_match_with_the_last_edge_before_sub_cr_mode(self):
+        """The edge at the very end of the write that stops the clock still counts."""
+        for cycles, count in ((3, 1), (4, 0), (5, 0)):  # the edge comes after 4
+            bench = Bench()
+            bench.write("SYCC", MAIN_CR | 1)
+            bench.write("TBTC", 1)
+            bench.write("T00DR", 2)
+            bench.write("T00CR0", select(TIMEBASE, CONTINUOUS))
+            bench.write("T00CR1", STA | IE)
+            bench.idle(28)
+            bench.write("SYCC", SUB_CR | 1, cycles=cycles)
+            for _ in range(2):
+                self.assertEqual(bench.read("T00DR"), count, cycles)
+                self.assertEqual(bench.requests, set() if count else {5})
+                bench.idle(1000)
+
     def test_from_a_crystal(self):
         """P. 161: 2^7 of its periods."""
         bench = Bench(crystal_hz=8_000_000)

@@ -116,8 +116,12 @@ static void show(f2mc8 *m, const struct use *u, const struct state *s, uint32_t 
 static void book(f2mc8 *m, const struct use *u, const struct state *s, uint32_t n)
 {
     const struct timer *t = &s->timers[n];
+    const enum clock clock = clock_of(t);
+    const uint64_t now = f2mc8_now(m);
 
-    f2mc8_book(m, u, n, f2mc8_edge_time(m, clock_of(t), t->match));
+    /* An edge at the end of the write that stops its clock has been, but has no time any more. */
+    f2mc8_book(m, u, n, f2mc8_edges(m, clock, now) >= t->match ? now
+                                                               : f2mc8_edge_time(m, clock, t->match));
 }
 
 /* Edges until a count gets to the latch's value. If it is there, that is a whole turn away. */
