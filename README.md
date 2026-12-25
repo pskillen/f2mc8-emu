@@ -17,7 +17,8 @@ its cycles, the pins it moved and the registers it wrote.
 Time passes with the cycles, and a test can do something [at a given time](docs/time.md).
 [Devices](docs/board.md) written in Python can watch what the chip does to its pins and
 answer. A machine can go back to a snapshot.
-There are no timers, serial ports, interrupts from peripherals or pin inputs yet. A
+The [clocks](docs/clocks.md), the time-base timer, sleep, resets and the watchdog work.
+There are no other timers, serial ports, interrupts from pins or pin inputs yet. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`
 counts it; `stop_on("unbuilt-read")` makes it stop as well.

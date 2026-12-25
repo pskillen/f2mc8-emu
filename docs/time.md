@@ -4,12 +4,10 @@ A machine keeps the time that has passed on the chip, in picoseconds. Blocks of 
 use it to do things by themselves, between two instructions or in the middle of one. This
 page says what time is made of, in which order things happen, and what a test can do with it.
 
-**So far no peripheral of the chip uses any of this:** none of them is modelled
-([`blocks.md`](blocks.md)). The clocks, the timers and the serial ports come next. What works
-today is the time itself, `Machine.at`, [the board around the chip](board.md), and the
-interrupt level registers. The chip `test`,
-which nobody makes, has a block that books events and raises requests; this project's own
-tests use it, and `tests/test_time.py` describes it.
+The [clocks](clocks.md), the time-base timer and the watchdog use all of this;
+[`blocks.md`](blocks.md) says what else is modelled. The chip `test`, which nobody makes, has a
+block that books events and raises requests; this project's own tests use it, and
+`tests/test_time.py` describes it.
 
 ## What time is
 
@@ -18,13 +16,14 @@ and of the entries of `log`. The bare processor, chip `cpu`, keeps no time, and 
 there.
 
 After a reset the machine clock is the main CR oscillator divided by 16 (MN702-00009 p. 28),
-so a cycle takes 4 µs. That can't be changed by a program yet. The remainder of a division is
-kept, so the time after any number of cycles is exact, rounded down to a picosecond.
+so a cycle takes 4 µs, until the program [selects another clock](clocks.md). The remainder of a
+division is kept, so the time after any number of cycles is exact, rounded down to a picosecond.
+Only what is left of a picosecond when a clock changes is dropped.
 
-A reset first waits for the oscillators (MN702-00009 p. 24, 25 and 64): after a power-on 32
-cycles of the sub-CR clock, and then, as after any other reset, 1,024 cycles of the main CR
-clock. With the usual frequencies that is 0.576 ms after a power-on and 0.256 ms otherwise. The
-7 cycles of the reset itself follow.
+A reset first waits for the oscillators (MN702-00009 p. 24, 25 and 64): after a power-on 32 cycles
+of the sub-CR clock, and then, as after any other reset, 1,024 cycles of the main CR clock. Another
+reset waits for the sub-CR clock too if a program has switched it off. With the usual frequencies
+that is 0.576 ms after a power-on and 0.256 ms otherwise. The 7 cycles of the reset itself follow.
 
 `Machine.reset_ps` is the time of the last reset itself, before all that. If a block of the chip
 made it, that can be in the middle of an instruction, whose end the waits begin at. A run that
@@ -32,9 +31,6 @@ ends with the reason `reset` has got past them, so its `Stop.time_ps` is later.
 
 `Machine(main_cr_hz=..., sub_cr_hz=...)` sets other frequencies than 4 MHz and 100 kHz, as
 real oscillators are never exact. They are fixed when the machine is made, and in the report.
-
-One point here rests on no page: the prescaler, which divides the machine clock by 2 to 32 for
-the blocks, starts from 0 at the end of the wait.
 
 ## Which count drives it
 
@@ -175,6 +171,7 @@ reset. `Stop.detail` is 2 for the watchdog and 3 for the program. The next run s
 program again. Where a reset is expected, use `run_for(..., allow="reset")`.
 
 The run in which the chip was reset says so, whatever else would have ended it there: a limit
-that is reached during the waits, a stop address, a full log. No later run does. Functions of
-`Machine.at` that are due during the waits are left to the next run. Only an error that a device
-raises comes out instead, with a note about the reset.
+that is reached during the waits, a stop address, a full log. No later run does. There is one
+exception: if the reset finds no valid mode byte, the run ends with `not-started` instead, and no
+run says `reset`. Functions of `Machine.at` that are due during the waits are left to the next run.
+Only an error that a device raises comes out instead, with a note about the reset.

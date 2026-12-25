@@ -94,10 +94,11 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-104 faults are in the parts that those two can't see: the run loop, stops, registers,
-memory areas, ports, the log, time, events, requests, sleep, pins, snapshots and the bench.
-The other tests must catch these. The last 9 are about a full log in C, a rule for blocks or
-a table of the chip, which only the C tests see.
+149 faults are in the parts that those two can't see: the run loop, stops, registers,
+memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
+the clocks and the watchdog, which have 45. The other tests must catch these.
+Another 9 are about a full log in C, a rule for blocks or a table of the chip, which only the C
+tests see.
 
 ```sh
 make -j2 faults                             # all, in two halves
@@ -133,7 +134,7 @@ against made-up output, with wrong rows in the table, to see that it notices the
 
 ## Time, events and requests
 
-No real block uses these yet, so a chip that nobody makes has one for the tests. It
+The rules are tested with a block of their own, on a chip that nobody makes. It
 books events, raises requests, moves pins, sleeps and resets when a test program tells it to.
 `tests/test_time.py` goes through the order of [`time.md`](time.md) case by case with it, and
 compares the time of 1,000 runs, with random frequencies of both oscillators, with sums made
@@ -146,6 +147,17 @@ as the first, byte for byte, both at once and after another 2,000 cycles.
 `tests/test_pins.py` has a table of all combinations of what the chip and the board can do to a
 pin. `tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same
 times on the [bench](bench.md), and compares registers, pins, requests and logs.
+
+`tests/test_clock.py` has the [clocks](clocks.md), the time-base timer, the watchdog, sleep and
+resets, with times that are worked out by hand from the manual's pages, to the picosecond. It
+moves an event through an instruction that changes the clock, one cycle at a time, and compares
+60 random programs that change clock, divider and trim with a small model of its own that uses
+Python's fractions.
+
+`tests/test_clock_from_the_manual.py` has 53 more tests of the same. A model of another maker than
+the emulator's wrote them from the manuals alone, without sight of the code. They found one mistake
+in the emulator, which is corrected. Where a page leaves a point open, or a time is rounded, some
+of their expected values were widened since; comments there say why.
 
 `make speed` measures how fast three programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.

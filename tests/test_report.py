@@ -15,6 +15,8 @@ from f2mc8emu.report import ASSUMPTIONS, NOTES
 ROOT = Path(__file__).resolve().parent.parent
 CODE = 0x9000
 CLOCKS = ("time from table", "main CR clock 4,000,000 Hz", "sub-CR clock 100,000 Hz")
+MORE_CLOCKS = ("no crystal", "trim steps 260,000 Hz and 17,000 Hz",
+               "no hardware watchdog, as the image has no bytes at ffbe and ffbf")
 START = "\n.org 0xFFFD\n.db 0\n.dw 0x9000"
 
 
@@ -292,7 +294,7 @@ class TextTest(unittest.TestCase):
     def test_settings(self):
         m = Machine("mb95f632h", seed=7, log_limit=None)
         self.assertEqual(m.report().settings, (
-            "seed 7", "no stack floor", "no log limit", *CLOCKS,
+            "seed 7", "no stack floor", "no log limit", *CLOCKS, *MORE_CLOCKS,
             "this member of the series is untested"))
         m = Machine(seed=7)
         m.stack_floor = 0x0200
@@ -302,7 +304,7 @@ class TextTest(unittest.TestCase):
         m.log_register(0x0002)
         m.log_register(0x0056, reads=0x40)
         self.assertEqual(m.report().settings, (
-            "seed 7", "stack floor 0200", "log limit 1,000,000 entries", *CLOCKS,
+            "seed 7", "stack floor 0200", "log limit 1,000,000 entries", *CLOCKS, *MORE_CLOCKS,
             "read-unwritten stops",
             "unbuilt-read stops", "writes to PDR1 logged",
             "writes to SMC10 logged, reads give 40"))

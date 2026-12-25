@@ -185,12 +185,98 @@ and titles below, and says which of them a test should worry about.
 - **Open:** at which moment the machine clock changes after a write to a clock or trim
   register, and what becomes of the cycle that has begun. MN702-00009 p. 28-36 and 585 name
   the registers, but no moment.
-- **Choice:** at the end of the instruction that writes it, or of the wait that belongs to
-  the change.
+- **Choice:** at the end of the instruction that writes it. If the new clock has to be waited
+  for, at the end of the instruction in which the wait ends. A new cycle begins there. A new
+  divider doesn't wait for a new clock: the old one gets it at once.
 - **Why:** it is the simplest rule.
-- **Marked when:** a program changes a clock. No clock register is modelled yet, so nothing
-  marks it.
+- **Marked when:** the machine clock or the source clock changes.
 - **Chip test:** change the divider while a timer drives a pin, and measure the pulses.
+
+### 18. Which oscillators a reset waits for
+
+- **Open:** whether a reset other than a power-on waits for the sub-CR clock. MN702-00009
+  p. 39, 44 and 47 say that every reset does. Page 63 and the drawing on p. 64 say that it
+  does only if that clock wasn't ready.
+- **Choice:** only if it wasn't ready.
+- **Why:** p. 63 and 64 are about just this, and give the condition.
+- **Marked when:** a reset doesn't wait for it.
+- **Chip test:** set a pin, reset the chip by software, set the pin again at once, and
+  measure the gap: about 0.26 ms, or 0.58 ms with both.
+
+### 19. Where the sub-CR timer and the prescaler start
+
+- **Open:** what the two counters hold when a reset ends: the one that divides the sub-CR
+  clock for the watchdog, and the prescaler that divides the machine clock by 2 to 32
+  (MN702-00009 p. 57-59). For the time-base timer p. 92 and 93 say it.
+- **Choice:** both start from 0 at the end of the waits, like the time-base timer.
+- **Why:** nothing says that they run through a reset.
+- **Marked when:** a watchdog on the sub-CR clock starts, by software or by hardware. The
+  prescaler has no user on these chips yet.
+- **Chip test:** let a hardware watchdog reset the chip again and again without feeding it,
+  and measure from reset to reset: always two whole periods, if this is right.
+
+### 20. The time-base counter when its clock changes
+
+- **Open:** whether the counter is cleared when its clock changes between the main CR clock,
+  the PLL and the main clock. MN702-00009 p. 92 lists what clears it, and this isn't
+  there; but p. 98 can be read as saying that each wait for an oscillator does.
+- **Choice:** it keeps its count, and goes on at the new speed. A change to the sub-CR clock
+  clears it, as p. 92 says.
+- **Why:** the old clock runs on during such a wait (p. 39), so nothing stops the counter.
+- **Marked when:** the source clock changes between these three.
+- **Chip test:** change to the PLL at a known point of a long interval, and measure when the
+  flag goes up.
+
+### 21. Several oscillators to wait for
+
+- **Open:** MN702-00009 p. 26 gives an order in which they are waited for, but not whether a
+  wait that has begun is broken off for a more urgent one, nor what happens if the program
+  selects another mode meanwhile. The wait for the main clock can be a cycle longer than its
+  number, p. 31. The PLL's wait is given for 16 MHz only, p. 25.
+- **Choice:** one is waited for at a time. A wait that has begun is finished, unless its
+  oscillator is switched off; then comes the next in order. A mode that is selected during a
+  wait replaces the one before, whose oscillator stays on. The main clock takes the least
+  number. The PLL takes 4,096 of its own cycles at every rate.
+- **Why:** there is one counter for all (p. 24), and nothing speaks of starting again.
+- **Marked when:** more than one oscillator is waited for, another mode is selected during a
+  wait, or the main clock is waited for. A wait for the PLL alone isn't marked, at any rate.
+- **Chip test:** switch two on at once, and time their ready bits.
+
+### 22. How much a trim step changes
+
+- **Open:** MN702-00009 p. 589 gives a step of CRTH as 220 to 300 kHz and one of CRTL as 14 to
+  20 kHz. The drawing on p. 590 isn't quite a straight line. Whether a reset by software
+  loads the trim again is open as well: yes on p. 585, but p. 589 speaks of a hardware reset.
+- **Choice:** each step takes off 260 kHz or 17 kHz, or what the machine was given as
+  `coarse_step_hz` and `fine_step_hz`. `main_cr_hz` is the frequency with the trim from flash.
+  Every reset loads that.
+- **Why:** they are the middle of the ranges, and reach both ends of the drawing.
+- **Marked when:** a program changes the trim, or a reset by software undoes that.
+- **Chip test:** measure the machine clock on a pin for all values of both registers.
+
+### 23. A watchdog whose sub-CR clock is switched off
+
+- **Open:** what becomes of it. A program can switch the clock off (MN702-00009 p. 35), but only
+  a reset is meant to stop a watchdog (p. 109).
+- **Choice:** the watchdog stands still. When the clock is ready again, its timer and the
+  watchdog start from 0.
+- **Why:** without a clock nothing can count.
+- **Marked when:** a program does that.
+- **Chip test:** start the watchdog on that clock, switch the clock off, and wait 3 s.
+
+### 24. How soon a sleep begins and ends
+
+- **Open:** the processor runs on for four cycles after the write (MN702-00009 p. 42). Out of
+  deep standby, which a reset selects, it takes up to 10 cycles of the source clock,
+  150 µs and 6 cycles of the machine clock to wake (p. 36 and 46); no page has the least or
+  the usual time. Nor is it said whether the clock that a watchdog counts goes on.
+- **Choice:** the sleep begins at the end of the instruction. Waking takes the longest time
+  that is given, none for a program in RAM or in normal standby. What a watchdog counts
+  goes on, though the watchdog itself doesn't.
+- **Why:** a program that has time enough here has it on a chip.
+- **Marked when:** a program goes to sleep by STBC.
+- **Chip test:** wake by a timer that also drives a pin, and measure until the program sets
+  another.
 
 ### 4. A store into the next instruction
 
@@ -290,6 +376,5 @@ Two more points need a second look at the pages, but are settled there:
   before anything is stacked (p. 255 and 259).
 - **Length of a reset.** The 7 cycles (p. 258) are those of the reset sequence. The
   waiting time for the clocks comes before it and depends on the cause of the reset
-  (MN702-00009 p. 63 and 64). It isn't part of `cycles`, but [time](time.md) has it. Page 44
-  there says that every reset waits for both oscillators, p. 63 that one other than a
-  power-on waits for the sub-CR clock only if that was off. Page 63 is used.
+  (MN702-00009 p. 63 and 64). It isn't part of `cycles`, but [time](time.md) has it, and
+  assumption 18 is about it.

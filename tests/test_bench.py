@@ -163,7 +163,7 @@ class BenchTest(unittest.TestCase):
 
     def test_a_refused_read_of_a_bit_instruction(self):
         bench = Bench()
-        for register, reason in (("RSRR", "unbuilt"), (0x0100, "read-unwritten")):
+        for register, reason in (("FSR", "unbuilt"), (0x0100, "read-unwritten")):
             with self.assertRaises(StopError) as caught:
                 bench.read(register, rmw=True)
             stop = caught.exception.stop
@@ -379,7 +379,7 @@ class PageTest(unittest.TestCase):
 
     def test_a_register_that_isnt_modelled(self):
         bench = Bench()
-        self.assertEqual(bench.read("TBTC"), 0)
+        self.assertEqual(bench.read("WPCR"), 0)
         self.assertEqual(bench.machine.notes, {"unbuilt-read": 1})
         # Which of them stop, by the page.
         listed = self.section("can't, and stop with\n`unbuilt`: ", ". For the others")

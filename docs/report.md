@@ -29,6 +29,9 @@ Always true of this emulator:
   setting        time from table
   setting        main CR clock 4,000,000 Hz
   setting        sub-CR clock 100,000 Hz
+  setting        no crystal
+  setting        trim steps 260,000 Hz and 17,000 Hz
+  setting        no hardware watchdog, as the image has no bytes at ffbe and ffbf
   cycles         19 by the manual's tables, 24 with extras
   time           0.652 ms
   instructions   5
@@ -41,6 +44,11 @@ Always true of this emulator:
   assumption 15  A new RP or DP in the very next instruction (not relied on)
   assumption 16  An event inside an instruction that uses its block (not relied on)
   assumption 17  When a new clock setting takes effect (not relied on)
+  assumption 18  Which oscillators a reset waits for (not relied on)
+  assumption 19  Where the sub-CR timer and the prescaler start (not relied on)
+  assumption 20  The time-base counter when its clock changes (not relied on)
+  assumption 21  Several oscillators to wait for (not relied on)
+  assumption 24  How soon a sleep begins and ends (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -118,7 +126,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 and 17).
+the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -139,6 +147,13 @@ the moment of an event or an interrupt (3, 12, 16 and 17).
 | 15 A new RP or DP in the very next instruction | first | most programs that change a register bank use it at once |
 | 16 An event inside an instruction that uses its block | first | the program sees the event one instruction later, or a write undoes it; a loop that waits for a flag meets it all the time |
 | 17 When a new clock setting takes effect | first | what follows moves by less than one instruction |
+| 18 Which oscillators a reset waits for | first | only the time between a reset and the program's start depends on it |
+| 19 Where the sub-CR timer and the prescaler start | first | the first period can be shorter; all later ones are the same |
+| 20 The time-base counter when its clock changes | first | one interval of the timer or the watchdog can be longer or shorter; most programs change the clock once, at their start |
+| 21 Several oscillators to wait for | first | a clock is ready earlier or later, which a program has to wait for in any case |
+| 22 How much a trim step changes | second | everything after it runs at a speed that a chip hardly has exactly, serial ports too |
+| 23 A watchdog whose sub-CR clock is switched off | second | whether a watchdog still works at all; no sound program does this |
+| 24 How soon a sleep begins and ends | first | the program goes on earlier or later by a part of a millisecond |
 
 Some of these were close:
 

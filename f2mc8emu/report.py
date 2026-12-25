@@ -28,6 +28,13 @@ ASSUMPTIONS = {
     15: Assumption("A new RP or DP in the very next instruction", True),
     16: Assumption("An event inside an instruction that uses its block", True),
     17: Assumption("When a new clock setting takes effect", True),
+    18: Assumption("Which oscillators a reset waits for", True),
+    19: Assumption("Where the sub-CR timer and the prescaler start", True),
+    20: Assumption("The time-base counter when its clock changes", True),
+    21: Assumption("Several oscillators to wait for", True),
+    22: Assumption("How much a trim step changes", False),
+    23: Assumption("A watchdog whose sub-CR clock is switched off", False),
+    24: Assumption("How soon a sleep begins and ends", True),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it

@@ -30,13 +30,16 @@ TEST_BLOCK = "src/blocks/test.c"
 CLOCK, SCHED, PORT = "src/clock.c", "src/sched.c", "src/blocks/port.c"
 LEVELS = "src/blocks/interrupts.c"
 PINS, SNAPSHOT = "src/pins.c", "src/snapshot.c"
+CLOCKS, RESETS, NVR = "src/blocks/clock.c", "src/blocks/reset.c", "src/blocks/nvr.c"
+TBT, WDT = "src/blocks/tbt.c", "src/blocks/wdt.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
     "comparison": ["-m", "tests.compare", "--steps", "200000"],
-    "other tests": ["-m", "unittest", "tests.test_machine", "tests.test_running",
+    "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
-                    "tests.test_bench"],
+                    "tests.test_bench", "tests.test_clock",
+                    "tests.test_clock_from_the_manual"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -246,8 +249,8 @@ AROUND_IT = [
           'PORT_DATA + 2 * n), \\\n    B(addr + 1, "DDR" name, 0x00, PORT, PORT_DIRECTION +',
           'PORT_DIRECTION + 2 * n), \\\n    B(addr + 1, "DDR" name, 0x00, PORT, PORT_DATA +'),
     Fault("WICR is 00 after a reset", CHIP, 'R(0x0FEF, "WICR", 0x40)', 'R(0x0FEF, "WICR", 0x00)'),
-    Fault("a pin reset clears WATR", CHIP, 'ROW(0x0005, "WATR", 0xFF, 0x00, 0xFF',
-          'ROW(0x0005, "WATR", 0xFF, 0x00, 0x00'),
+    Fault("a pin reset clears WATR", CLOCKS, "    if (cause != F2MC8_RESET_POWER_ON)\n",
+          "    if (cause == F2MC8_RESET_POWER_ON)\n"),
     Fault("the MB95F636K has 2 KB of RAM", CHIP, 'MEMBER("mb95f636k", 0x048F',
           'MEMBER("mb95f636k", 0x088F'),
     Fault("P12 is driven high", CHIP, "{'1', 0xFF, 0x04, 0xFB}", "{'1', 0xFF, 0x00, 0xFB}"),
@@ -260,14 +263,15 @@ AROUND_IT = [
     # Time
     Fault("the remainder of the time is dropped", HEADER, "m->rest %= m->parts;", "m->rest = 0;"),
     Fault("the time of a past cycle is rounded up", CLOCK,
-          "(n * m->part - m->rest + m->parts - 1) / m->parts",
-          "(n * m->part - m->rest) / m->parts"),
+          "(back * part - m->rest + m->parts - 1) / m->parts",
+          "(back * part - m->rest) / m->parts"),
     Fault("extras never drive time", CPU, "m->time_with_extras ? w->info.extras : 0", "0"),
     Fault("a power-on waits for the main oscillator only", CLOCK,
-          "F2MC8_RESET_POWER_ON ? sub_cr : 0)", "F2MC8_RESET_PIN ? sub_cr : 0)"),
+          "F2MC8_RESET_POWER_ON || !m->sub_cr_on", "F2MC8_RESET_PIN || !m->sub_cr_on"),
     Fault("the prescaler is a cycle early", CLOCK, "return tick >> clock;",
           "return (tick + 1) >> clock;"),
-    Fault("a second reset keeps what was left of a picosecond", CLOCK, "    m->rest = 0;\n", ""),
+    Fault("a second reset keeps what was left of a picosecond", CLOCK,
+          "    m->rest = 0;\n    m->ticks", "    m->ticks"),
     Fault("a second reset doesn't start the prescaler again", CLOCK, "    m->ticks = 0;\n", ""),
     # Events
     Fault("at one time the last slot goes first", SCHED, "m->due[n] < m->next_due",
@@ -294,9 +298,8 @@ AROUND_IT = [
     Fault("a write on trial lowers a request", SCHED, "if (m->rehearsal || up ==", "if (up =="),
     Fault("a write on trial asks for a reset", SCHED,
           "    if (m->rehearsal)\n        return;\n    m->reset_asked", "    m->reset_asked"),
-    Fault("a write on trial puts the processor to sleep", SCHED,
-          "    if (m->rehearsal)\n        return;\n    m->asleep = true;",
-          "    m->asleep = true;"),
+    Fault("a write on trial puts the processor to sleep", CLOCK,
+          "    if (m->rehearsal)\n        return;\n    if (m->asleep ||", "    if (m->asleep ||"),
     Fault("a write on trial moves a pin", PINS,
           "    if (m->rehearsal)\n        return;\n    m->pins.port_low[port] = low;",
           "    m->pins.port_low[port] = low;"),
@@ -382,8 +385,8 @@ AROUND_IT = [
           "    m->chip = chip;", "    m->chip = chip;\n    m->pins.queue_first += 8;"),
     # The bench
     Fault("an access on the bench takes no time", CPU,
-          "finish(m, &w, F2MC8_STEP_INSTRUCTION, cycles);\n        }",
-          "finish(m, &w, F2MC8_STEP_INSTRUCTION, 0);\n        }"),
+          "finish(m, &w, F2MC8_STEP_INSTRUCTION, cycles);\n            m->instant",
+          "finish(m, &w, F2MC8_STEP_INSTRUCTION, 0);\n            m->instant"),
     Fault("an access on the bench isn't judged", CPU,
           "                      : may_write(m, &w, access->addr, access->value);",
           "                      : true;"),
@@ -414,7 +417,7 @@ AROUND_IT = [
           "        m->levels_moved = levels_moved;",
           "        m->levels_moved = levels_moved && w == NULL;"),
     # Sleep
-    Fault("all sleeps of a run count as one", SCHED, "    m->asleep_since = f2mc8_now(m);\n", ""),
+    Fault("all sleeps of a run count as one", CLOCK, "    m->asleep_since = f2mc8_now(m);\n", ""),
     Fault("functions of at let a program sleep for ever", CPU,
           "(limits.until_ps == NEVER || (limits.flags & F2MC8_RUN_PAUSES))",
           "limits.until_ps == NEVER"),
@@ -492,9 +495,153 @@ SEEN_FROM_C = [
           "is_set(p->watched, pin) && p->moved_first == NO_PIN", "is_set(p->watched, pin)"),
 ]
 
+IN_THE_CLOCKS = [
+    Fault("the machine clock isn't divided after a reset", CLOCK,
+          "    m->clocks.divider = 16;",
+          "    m->clocks.divider = 1;"),
+    Fault("the time-base counter runs with the machine clock", CLOCK,
+          "(m->ticks - m->counted_at) * m->clocks.divider;",
+          "(m->ticks - m->counted_at);"),
+    Fault("the time-base counter begins with the reset's wait", CLOCK,
+          "    m->counted = m->counted_at = 0;\n    memset",
+          "    m->counted = 1024;\n    m->counted_at = 0;\n    memset"),
+    Fault("a new clock begins with what the old one had left", CLOCK,
+          "        m->rest = 0;\n        what |= CLOCK_RATE;",
+          "        what |= CLOCK_RATE;"),
+    Fault("the time-base counter is cleared by every change of clock", CLOCK,
+          "        m->counted = source_count(m);\n        m->counted_at",
+          "        m->counted = 0;\n        m->counted_at"),
+    Fault("blocks aren't told of a new clock", CLOCK,
+          "    if (what != 0)\n        tell(m, what, by_event);",
+          "    (void)by_event;"),
+    Fault("flash is always ready at once", CLOCK,
+          "    if (!m->deep_standby || ",
+          "    if (m->deep_standby || "),
+    Fault("a program in RAM waits for flash", CLOCK,
+          "(m->info[m->pc] & F2MC8_MEM_KIND) == F2MC8_MEM_RAM",
+          "false"),
+    Fault("SCS takes effect before its clock is ready", CLOCKS,
+          "(s->ready & BIT(oscillator_of(s->wanted)))",
+          "(s->enabled & BIT(oscillator_of(s->wanted)))"),
+    Fault("SYCC shows the selected mode as the present one", CLOCKS,
+          "(s->mode << SCM_SHIFT |",
+          "(s->wanted << SCM_SHIFT |"),
+    Fault("the PLL is waited for like the main CR clock", CLOCKS,
+          "        return 1u << 12;",
+          "        return 1u << 10;"),
+    Fault("MPMC 01 multiplies by 3", CLOCKS,
+          "{4, 5, 6, 8}",
+          "{4, 6, 6, 8}"),
+    Fault("the wait of the main clock is twice as long", CLOCKS,
+          "(1u << (mwt < 2 ? 1 : mwt - 1)) - 2",
+          "(1u << (mwt < 2 ? 1 : mwt)) - 2"),
+    Fault("the PLL doesn't wait for its main CR clock", CLOCKS,
+          "    if (!(s->ready & BIT(MAIN_CR_CLOCK)))\n        oscillators",
+          "    if (false)\n        oscillators"),
+    Fault("a trim doesn't change a wait under way", CLOCKS,
+          "    if (!(what & CLOCK_MAIN_CR) || s->waited == NOBODY)",
+          "    if (what || s->waited == NOBODY)"),
+    Fault("the PLL stays on in main CR clock mode", CLOCKS,
+          "        return BIT(SUB_CR_CLOCK) | BIT(MAIN_CR_CLOCK);\n    case MODE_PLL",
+          "        return BIT(SUB_CR_CLOCK) | BIT(MAIN_CR_CLOCK) | BIT(PLL_CLOCK);\n"
+          "    case MODE_PLL"),
+    Fault("a higher trim makes the clock faster", NVR,
+          "    return (int32_t)s->stored[reg - NVR_CRTH] - trim;",
+          "    return trim - (int32_t)s->stored[reg - NVR_CRTH];"),
+    Fault("a software reset leaves the trim alone", NVR,
+          "    s->stored[0] = s->trim[0] = coarse;",
+          "    s->stored[0] = coarse;\n"
+          "    if (cause != F2MC8_RESET_SOFTWARE)\n"
+          "        s->trim[0] = coarse;"),
+    Fault("the codes of the time-base timer are in order", TBT,
+          "{10, 12, 14, 16, 9, 11, 13, 15,",
+          "{9, 10, 11, 12, 13, 14, 15, 16,"),
+    Fault("writing 1 clears the time-base timer's flag", TBT,
+          "    s->flag &= value; ",
+          "    s->flag &= (uint8_t)~value; "),
+    Fault("a bit instruction reads the time-base timer's flag as it is", TBT,
+          "(rmw ? TBIF : s->flag)",
+          "((void)rmw, s->flag)"),
+    Fault("the time-base timer asks without TBIE", TBT,
+          "s->flag && s->enabled",
+          "s->flag"),
+    Fault("an edge of the time-base timer is lost with a new clock", TBT,
+          "    else if (what & CLOCK_RATE)\n        book(m, u, s);",
+          "    else if (what & CLOCK_RATE)\n        f2mc8_cancel(m, u, 0);"),
+    Fault("the watchdog resets at the first edge", WDT,
+          "    if (s->count != 0) {",
+          "    if (s->count == 0) {"),
+    Fault("feeding the watchdog restarts its clock", WDT,
+          "        if ((value & WTE) == FEED)\n"
+          "            s->count = 0;              /* the clock that it counts runs on */\n",
+          "        if ((value & WTE) != FEED)\n            return;\n        s->count = 0;\n"
+          "        f2mc8_book(m, u, 0, f2mc8_now(m) + (f2mc8_edge_time(m, "
+          "count_clock(s), s->edge + 1) -\n"
+          "                                           f2mc8_edge_time(m, "
+          "count_clock(s), s->edge)));\n"),
+    Fault("any value feeds the watchdog", WDT,
+          "        if ((value & WTE) == FEED)\n            s->count = 0; ",
+          "            s->count = 0; "),
+    Fault("a clock selected before the watchdog starts is dropped", WDT,
+          "    s->select = value & (CS | CSP);\n    if",
+          "    if ((value & WTE) == FEED)\n        s->select = value & (CS | CSP);\n    if"),
+    Fault("a wrong key feeds a watchdog started by hardware", WDT,
+          "        if ((value & WTE) == FEED)\n            s->count = 0; ",
+          "        if ((value & WTE) == FEED || s->hardware)\n            s->count = 0; "),
+    Fault("the first 0101 doesn't start the watchdog", WDT,
+          "    s->started = 1;",
+          "    s->started = s->hardware != 0;"),
+    Fault("the watchdog's two time-base taps are swapped", WDT,
+          "s->select & CS0 ? 19 : 20",
+          "s->select & CS0 ? 20 : 19"),
+    Fault("clearing the time-base timer doesn't clear the watchdog", WDT,
+          "    } else if (what & CLOCK_TIMEBASE_CLEARED) {        /* p. 98 and 103 */\n"
+          "        restart(m, u, s, f2mc8_next_edge(m, count_clock(s)));",
+          "    } else if (what & CLOCK_TIMEBASE_CLEARED) {\n"
+          "        s->edge = f2mc8_next_edge(m, count_clock(s));\n"
+          "        book(m, u, s);"),
+    Fault("an image without the watchdog's bytes starts one", WDT,
+          "    if ((!has_high && !has_low) || id == ID_SOFTWARE)",
+          "    (void)has_high;\n    (void)has_low;\n    if (id == ID_SOFTWARE)"),
+    Fault("a hardware watchdog always stops in sleep", WDT,
+          "    s->sleeps = id == ID_STOPS;",
+          "    s->sleeps = 1;"),
+    Fault("a watchdog reset isn't in RSRR", RESETS,
+          "        s->causes |= WDTR | HWR;",
+          "        s->causes |= HWR;"),
+    Fault("reading RSRR leaves its flags", RESETS,
+          "    (void)reg;\n    s->causes = 0;\n",
+          "    (void)reg;\n    (void)s;\n"),
+    Fault("one of the watchdog's two bytes isn't enough", WDT,
+          "(!has_high && !has_low)", "(!has_high || !has_low)"),
+    Fault("writing TCLR clears the time-base timer's flag as well", TBT,
+          "    if (value & TCLR)\n",
+          "    if (value & TCLR)\n        s->flag = 0;\n    if (value & TCLR)\n"),
+    Fault("the sub-CR clock can be switched off in its own mode", CLOCKS,
+          "        return on || needed ? bit : 0;",
+          "        return on || (needed && s->mode != s->wanted) ? bit : 0;"),
+    Fault("the PLL stays on in sub-CR clock mode", CLOCKS,
+          "    default:\n        return BIT(SUB_CR_CLOCK);",
+          "    default:\n        return BIT(SUB_CR_CLOCK) | BIT(PLL_CLOCK);"),
+    Fault("a reset by the program or the watchdog clears WATR", CLOCKS,
+          "    if (cause != F2MC8_RESET_POWER_ON)", "    if (cause == F2MC8_RESET_PIN)"),
+    Fault("the PLL stays ready without its main CR clock", CLOCKS,
+          "    if (!(s->enabled & BIT(MAIN_CR_CLOCK)))\n", "    if (false)\n"),
+    Fault("a new clock doesn't count as an event for a block that it reaches", CLOCK,
+          "        if (by_event)\n            m->reached |= 1u << n;", "        (void)by_event;"),
+    Fault("a new clock books the time-base timer while its flag is up", TBT,
+          "    if (!s->flag)\n", "    if (!s->flag || s->enabled)\n"),
+    Fault("waking clears a watchdog that ran through the sleep", WDT,
+          "(what & CLOCK_AWAKE) && s->stopped", "what & CLOCK_AWAKE"),
+    Fault("sub-CR mode doesn't clear a watchdog on the time-base timer", WDT,
+          "    } else if (what & CLOCK_TIMEBASE_CLEARED) {",
+          "    } else if (what == CLOCK_TIMEBASE_CLEARED) {"),
+]
+
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
+FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
 
 
 class Broken(Exception):
@@ -523,6 +670,11 @@ def build(folder, fault=None, c_tests=()):
     return folder / "build/libf2mc8.so"
 
 
+def fails_an_assertion(result):
+    """An assertion in the library is a catch as well."""
+    return result.returncode == -signal.SIGABRT and "Assertion" in result.stderr
+
+
 def c_tests_catch(names, library):
     """The same for test programs, which build put next to the library."""
     for name in names:
@@ -533,9 +685,7 @@ def c_tests_catch(names, library):
             raise Broken(f"{name} didn't end: plant a fault that doesn't hang") from None
         if result.returncode == 0:
             continue
-        # An assertion in the library is a catch as well.
-        aborted = result.returncode == -signal.SIGABRT and "Assertion" in result.stderr
-        if not aborted and (result.returncode != 1 or not result.stderr):
+        if not fails_an_assertion(result) and (result.returncode != 1 or not result.stderr):
             raise Broken(f"{name} ended with {result.returncode}:\n{result.stderr[-2000:]}")
         return result.stderr
     return None
@@ -559,6 +709,8 @@ def catches(method, library):
     if result.returncode == 0:
         return None
     text = result.stdout + result.stderr
+    if fails_an_assertion(result):
+        return text
     # A tool that couldn't run hasn't caught anything.
     signs = ("cases differ",) if method == "comparison" else ("FAILED (",)
     if result.returncode != 1 or not any(sign in text for sign in signs):

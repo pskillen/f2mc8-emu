@@ -195,10 +195,10 @@ class StopTest(unittest.TestCase):
                    pc=CODE, addr=0x56, register="SMC10", access="write", value=0x08)
 
     def test_unbuilt_with_unknown_reset_bits(self):
-        self.check(machine(load(0x0007)), "unbuilt", "read of SYCC (0007)",
-                   pc=CODE, addr=0x07, register="SYCC", access="read")
-        self.check(machine(store(0x0007, 0x1B)), "unbuilt", "write of 1b to SYCC",
-                   pc=CODE + 2, addr=0x07, register="SYCC", access="write", value=0x1B)
+        self.check(machine(load(0x0072)), "unbuilt", "read of FSR (0072)",
+                   pc=CODE, addr=0x72, register="FSR", access="read")
+        self.check(machine(store(0x0072, 0x00)), "unbuilt", "write of 00 to FSR",
+                   pc=CODE + 2, addr=0x72, register="FSR", access="write", value=0x00)
 
     def test_flash_write(self):
         self.check(machine(store(0xA000, 0xFF)), "unbuilt", "write of ff to a000, which is flash",
@@ -340,11 +340,13 @@ class RegisterTest(unittest.TestCase):
         m.log_register(0x05)
         m.log_register(0x0FE8)
         m.run(max_instructions=4)
-        for cause, reason in (("pin", "unbuilt"), ("power-on", "instruction-limit")):
+        for cause, watr, reason in (("pin", 0x12, "unbuilt"),
+                                    ("power-on", 0xFF, "instruction-limit")):
             m.reset(cause)
-            for pc in (CODE + 10, CODE + 13):
-                m.reg.pc = pc
-                self.assertEqual(m.run(max_instructions=1).reason, reason, (cause, pc))
+            m.reg.pc = CODE + 10
+            m.run(max_instructions=1)
+            self.assertEqual(m.reg.a & 0xFF, watr, cause)
+            self.assertEqual(m.run(max_instructions=1).reason, reason, cause)
 
     def test_bank_pointers(self):
         m = machine(store(0x0078, 0x1A), load(0x0078))

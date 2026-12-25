@@ -3,7 +3,7 @@
 ## Unreleased
 
 The chip keeps time, its pins have a board around them, and everything is there that
-peripherals need to do things by themselves. No peripheral uses that yet.
+peripherals need to do things by themselves. The clocks and the watchdog are the first to.
 
 - `Machine.time_ps`, `run_for(ms=...)`, `run(max_ms=...)`, and `Machine.at(time_ps, function)`,
   which calls a function at a time. [`docs/time.md`](docs/time.md) has the rules, also for what
@@ -28,6 +28,12 @@ peripherals need to do things by themselves. No peripheral uses that yet.
   `f2mc8_snapshot_size` and `f2mc8_restore`; `F2MC8_E_FULL`. The version of the interface is
   still 1.
 - `make speed` measures how fast the emulator is.
+- The clocks work: main CR clock, its PLL, a crystal, the sub-CR clock, all dividers, the waits
+  for each oscillator, and the trim registers. So do sleep, reset by software, the reset source
+  register, the time-base timer, and the watchdog, started by software or by hardware.
+  [`docs/clocks.md`](docs/clocks.md) has all of it. `Machine(crystal_hz=..., coarse_step_hz=...,
+  fine_step_hz=...)` belong to it, with three more options in C, and the report names them and the
+  watchdog that flash selects. There are seven new [assumptions](docs/assumptions.md), 18 to 24.
 
 What changes for users of 0.1.0:
 
@@ -35,8 +41,15 @@ What changes for users of 0.1.0:
   On the chip `cpu` it stays `None`.
 - Writing ILR0 to ILR5 no longer stops a run, reading one is no longer counted as
   `unbuilt-read`, and `log_register` takes no `reads` for them.
-- A run can end with the new reasons `time`, `reset` and `asleep`. The last two need a
-  peripheral, so none of the real chips gives them yet.
+- A run can end with the new reasons `time`, `reset` and `asleep`.
+- WATR, PLLC, SYCC, STBC, SYCC2, STBC2, RSRR, TBTC, WDTC, CRTH, CRTL, CRTDA, WDTH and WDTL work.
+  Writing them no longer stops a run with `unbuilt`, reading them is no longer counted as
+  `unbuilt-read`, and `log_register` takes no `reads` for them. A program that waits for a bit in
+  SYCC needs no help any more: take `log_register(0x07, reads=...)` out, it raises `ValueError`.
+- An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
+  gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
+  1.31 s with the usual sub-CR clock. An image without these bytes gets none.
+- The same `seed` gives other contents of RAM than before.
 - `pin-conflict` and `pin-floating` are new kinds of trouble, which only a test that uses the
   board's side of a pin can meet. `reserved-setting` can also be about a pin.
 - `Stop` has a new last field, `pin`, which is `None` for all that 0.1.0 knew.

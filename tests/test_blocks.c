@@ -53,8 +53,9 @@ static bool admits(const char *chip, f2mc8 *m, struct work *w, uint16_t addr, in
         CHECK(w->reason == F2MC8_STOP_UNBUILT_MODE || w->reason == F2MC8_STOP_RESERVED_SETTING,
               name, value);
         CHECK(w->detail != 0, name, value);
-        CHECK(w->reason != F2MC8_STOP_UNBUILT_MODE || value < 0 || (w->detail & ~value) == 0,
-              name, value);
+        /* Bits that were written, or a whole field if all of it was written as 0. */
+        CHECK(w->reason != F2MC8_STOP_UNBUILT_MODE || value < 0 || (w->detail & ~value) == 0 ||
+              (w->detail & value) == 0, name, value);
     }
     return yes;
 }
@@ -398,8 +399,8 @@ static void try_chip(const char *chip)
 
             /* Where a block may be read at all, a reset gives the value in the table. */
             if (admits(chip, m, &w, (uint16_t)SLOT_ADDRESS(slot), -1))
-                CHECK(f2mc8_peek_special(m, (uint16_t)SLOT_ADDRESS(slot), false) == reg->reset,
-                      reg->name, reg->reset);
+                CHECK((f2mc8_peek_special(m, (uint16_t)SLOT_ADDRESS(slot), false) &
+                       (uint8_t)~reg->unknown) == reg->reset, reg->name, reg->reset);
             try_register(chip, m, (uint16_t)SLOT_ADDRESS(slot));
         }
     }

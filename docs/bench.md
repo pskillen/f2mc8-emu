@@ -70,20 +70,25 @@ the checkout on Python's path: `PYTHONPATH=/path/to/f2mc8-emu python3 test_examp
 
 ## Making a bench
 
-`Bench(chip="mb95f636k", *, image=None, seed=1, main_cr_hz=None, sub_cr_hz=None)` gives a chip
-right after a power-on reset.
+`Bench(chip="mb95f636k", *, image=None, seed=1, main_cr_hz=None, sub_cr_hz=None, crystal_hz=None,
+coarse_step_hz=None, fine_step_hz=None)` gives a chip right after a power-on reset.
 
 - `time_ps` is 604,000,000 then. The reset has waited 320 µs and 256 µs for the two oscillators
   (MN702-00009 p. 24, 25 and 64) and has taken 7 cycles.
 - What divides the machine clock counts from the end of the waits. So the first edge of the
   machine clock divided by 8 comes one cycle after the bench was made, and then every 8 cycles.
+- The time-base timer doesn't count during the waits either (MN702-00009 p. 93). It counts
+  cycles of the source clock from their end, so the 7 cycles of the reset are 112 of them.
 - `main_cr_hz` and `sub_cr_hz` set the frequencies of the two oscillators in the chip, for
   tests at the ends of their tolerance. Without them they are 4,000,000 and 100,000 Hz. They
-  can't be changed later.
-- If a cycle isn't a whole number of picoseconds, its end is rounded down, and the remainder
-  isn't lost: cycle n ends `n * 16 * 10**12 // main_cr_hz` after the waits. The edges of the
-  divided machine clock are ends of cycles, so the same goes for them and for what a peripheral
-  does at one of them.
+  can't be changed later. `crystal_hz` puts a crystal on the main clock's pins; there is none
+  without it. `coarse_step_hz` and `fine_step_hz` are what one step of CRTH and CRTL takes off the
+  main CR clock: 260,000 and 17,000 Hz by default. [`clocks.md`](clocks.md) has more on all of them.
+- If a cycle isn't a whole number of picoseconds, its end is rounded down, and the remainder isn't
+  lost: cycle n ends `n * 16 * 10**12 // main_cr_hz` after the waits, as long as nothing has changed
+  the clock. A change drops the remainder, and counting starts anew from there. The edges of the
+  divided machine clock are ends of cycles, so the same goes for them and for what a peripheral does
+  at one of them.
 - `image` is what is in [flash](#flash) from the start.
 - `seed` decides everything that is undefined on a chip. The same seed gives the same
   values each time.
@@ -163,7 +168,8 @@ peripherals do by themselves, in an order that is always the same. A write with 
 ends at that moment comes before both; one without comes after them.
 
 The processor stands still all the time. It takes no request and never sleeps, and a write that
-would put it to sleep doesn't stop the bench's clock.
+would put it to sleep doesn't stop the bench's clock. All that such a write does is what the
+beginning and the end of a sleep do to a watchdog.
 
 If a call ends with a [stop](#stops), the rest of its time isn't made up for. `run_to` with the
 same time as before goes on to where the first one was to end, unless the waits of a reset have
@@ -182,7 +188,10 @@ bench.reset("pin")
 ```
 
 Both take a dictionary of addresses and bytes, or the path of a `.hex` file. Everything else
-stays as it was, and flash that nothing was loaded into is FF. A `load` does nothing else, and
+stays as it was, and flash that nothing was loaded into is FF. The settings that a reset takes
+from there are an exception: without a byte at FFBB, FFBC or FFBD the clock's trim has a usual
+value, and without a byte at FFBE or FFBF no hardware watchdog is started, though FF FF
+would start one. Loading FF counts as a byte. A `load` does nothing else, and
 takes no time. What a peripheral takes from flash after a reset (MN702-00009 p. 585-588) is what
 is there at that reset. Every kind of reset counts for that: the power-on when the bench is
 made, `bench.reset` with either cause, and one that a peripheral or a program's write makes.
@@ -211,7 +220,8 @@ made, `bench.reset` with either cause, and one that a peripheral or a program's 
   always have one level. If nothing drives or pulls it, as when a wired output is released
   whose pull-up in the chip is off, it floats: give it a resistor with `pull`.
 - **`bench.reset(cause)`** resets the chip, by `"power-on"` or by `"pin"`, the reset pin. Time
-  goes on, through the oscillator's wait of 256 µs, or 576 µs after a power-on, and 7 cycles.
+  goes on, through the oscillator's wait of 256 µs, or 576 µs after a power-on or if the sub-CR
+  clock was off, and 7 cycles.
   What the board does to the pins stays.
 - **`bench.machine.reset_ps`** is the exact time of the last reset itself, without its waits:
   [below](#resets-by-the-chip).
@@ -244,9 +254,9 @@ for, raises `StopError`:
 
 ```python
 with self.assertRaises(StopError) as caught:
-    bench.write("TBTC", 0x01)
+    bench.write("WPCR", 0x01)
 stop = caught.exception.stop
-self.assertEqual((stop.reason, stop.register), ("unbuilt", "TBTC"))
+self.assertEqual((stop.reason, stop.register), ("unbuilt", "WPCR"))
 ```
 
 | `stop.reason` | Meaning |
@@ -268,15 +278,18 @@ self.assertEqual((stop.reason, stop.register), ("unbuilt", "TBTC"))
 - If `stop.access` is `None`, the access was made, and this is what came of it. In an `idle` or
   `run_to`, time has got to the end of the cycle in which it happened. After a reset it has got
   further, past the waits.
-- `log-limit` is the exception: `stop.access` is `None`, but nothing has happened. The call can be
-  made again when the log is cleared.
+- `log-limit` is the exception: `stop.access` is always `None`. If the log was at its limit before
+  the call, which `len(bench.machine.log)` tells, nothing has happened, and the call can be made
+  again once the log is cleared. If the call itself has filled it, the access has been made with
+  all its cycles, or an `idle` has got as far as `stop.time_ps`: don't make it again, but ask for
+  the time that is left.
 
 A register that isn't modelled can still be read as long as nothing has written it: it gives its
 reset value. Those with bits that no document gives a reset value for can't, and stop with
-`unbuilt`: PLLC, SYCC, SYCC2, RSRR, WDTC, ECCR, CRTH, CRTL, CRTDA, WDTH, WDTL, FSR, FSR3, and
-OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the dictionary
-`bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset value
-passes even without a peripheral behind it. To exclude that, assert `bench.machine.notes == {}`.
+`unbuilt`: ECCR, FSR, FSR3, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
+dictionary `bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset
+value passes even without a peripheral behind it. To exclude that, assert
+`bench.machine.notes == {}`.
 
 **`allow`** names one reason, or several in a tuple, for which no error is raised:
 `bench.idle(100, allow="reset")`. The call then returns where it was stopped. A refused read
@@ -300,6 +313,8 @@ are over:
   and then 256 µs and 7 cycles. That is so for every reset but a power-on, whether a peripheral, a
   write or the reset pin made it.
 - The chip lets go of its pins at the end of that cycle, before the waits.
+- PF2 stays as it is: the reset output, which a chip pulls low during such a reset, isn't modelled
+  ([clocks.md](clocks.md#the-watchdog)). Don't wait for that pulse in a test.
 - The cause is in `stop.detail`. With `allow="reset"` there is no error and no `stop`, but
   `reset_ps` is there all the same.
 
