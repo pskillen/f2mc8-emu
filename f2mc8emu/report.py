@@ -110,8 +110,11 @@ def is_bad(stop):
 def find_unusual(assumed, notes, endings, wrong_mode):
     """What belongs in the second half. `endings` has the text and count of bad ones.
 
-    `wrong_mode` says that an image had another mode byte than 00.
+    `wrong_mode` says that an image had another mode byte than 00. That is listed even before
+    a reset has read the byte.
     """
+    if wrong_mode:
+        assumed = {**assumed, MODE_BYTE: assumed.get(MODE_BYTE, 0)}
     found = [
         Unusual(number, count, f"assumption {number}: {ASSUMPTIONS[number].title}")
         for number, count in assumed.items()
@@ -126,4 +129,4 @@ def find_unusual(assumed, notes, endings, wrong_mode):
 
 
 def _times(count):
-    return "once" if count == 1 else f"{count:,} times"
+    return {0: "from the next reset on", 1: "once"}.get(count, f"{count:,} times")

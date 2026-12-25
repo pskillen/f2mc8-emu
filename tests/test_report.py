@@ -2,6 +2,7 @@
 
 import dataclasses
 import re
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -56,7 +57,9 @@ class HalvesTest(unittest.TestCase):
 
     def test_code_that_reads_ps(self):
         save = "MOVW A,PS\nPUSHW A\nCLRI\nPOPW A\nMOVW PS,A"
-        for before, wanted in (("MOV A,#1", [1]), ("CMP A,#1", [2]), ("CLRC\nADDC A,#1", [])):
+        for before, wanted in (("MOV A,#1", [1]), ("CMP A,#1", [2]), ("ADDCW A", [2]),
+                               ("CLRC\nADDC A,#1", []), ("CLRC\nSUBC A,#1", []),
+                               ("MOVW PS,A", [])):
             with self.subTest(before):
                 self.assertEqual(whats(called(f"{before}\n{save}")), wanted)
 
@@ -75,6 +78,48 @@ class HalvesTest(unittest.TestCase):
             self.assertTrue(m.started)  # so from now on the program itself would run
             self.assertEqual((m.assumed, whats(m)), ({13: 1}, [13]))
             self.assertEqual(str(m.report()).count("assumption 13"), 1)
+
+    def test_the_mode_byte_in_images_of_every_shape(self):
+        good = bytes(0x7FFD) + b"\x00\x90\x00"  # 8000 to FFFF; only NOPs before the mode byte
+        with tempfile.TemporaryDirectory() as folder:
+            binary, padded, hexed = (Path(folder) / name for name in ("a.bin", "b.bin", "c.hex"))
+            for mode, wanted in ((0x00, []), (0x01, [13]), (0xFF, [13])):
+                whole = good[:0x7FFD] + bytes([mode]) + good[0x7FFE:]
+                binary.write_bytes(whole)
+                record = bytes([4, 0xFF, 0xFC, 0, 0, mode, 0x90, 0])
+                hexed.write_text(f":{record.hex()}{-sum(record) & 0xFF:02x}\n:00000001FF\n")
+                for image, base in (
+                    (binary, 0x8000),
+                    (whole, 0x8000),
+                    (hexed, None),
+                    ({0x8000: whole}, None),
+                    ({0xFFF0: whole[-16:]}, None),
+                    ({0xFFF0: whole[-16:-2]}, None),  # its last byte is the mode byte
+                    ({0xFFFD: whole[-3:]}, None),
+                ):
+                    with self.subTest(mode=mode, image=str(image)[:30]):
+                        self.assertEqual(whats(Machine(image=image, base=base)), wanted)
+                        m = Machine()
+                        m.load(image, base=base)
+                        self.assertEqual((m.assumed, whats(m)), ({13: 1}, wanted))
+            # A routine alone, filled up with FF to the size of the flash.
+            padded.write_bytes(b"\x20".ljust(0x8000, b"\xff"))
+            self.assertEqual(whats(Machine(image=padded, base=0x8000)), [13])
+        # Next to the mode byte, on both sides of it.
+        self.assertEqual(whats(Machine(image={0xFFFC: b"\x01", 0xFFFE: b"\x90\x01"})), [])
+
+    def test_a_second_image_with_or_without_a_wrong_mode_byte(self):
+        good, wrong = {0xFFFD: b"\x00\x90\x00"}, {0xFFFD: b"\x01\x90\x00"}
+        m = Machine(image=good)
+        m.load(wrong)
+        self.assertEqual((m.assumed, whats(m)), ({}, [13]))
+        self.assertIn("other than 00 (from the next reset on)", str(m.report()))
+        m.reset()
+        self.assertEqual([(item.what, item.count) for item in m.report().unusual], [(13, 1)])
+        m = Machine(image=wrong)
+        m.load(good)
+        m.reset()
+        self.assertEqual((m.assumed, whats(m)), ({13: 1}, [13]))
 
     def test_assumptions_of_the_second_half(self):
         for code, registers, wanted in (
