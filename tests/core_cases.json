@@ -1,0 +1,310 @@
+{
+"format": 1,
+"cases": [
+{
+  "id": "op-05-001",
+  "do": "step",
+  "title": "a byte load moves only AL to T",
+  "src": [{"doc": "PM", "page": 132}, {"doc": "PM", "page": 247}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "05 91",
+    "mem": {"0311": "80"}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9002", "a": "a180", "t": "c3b2", "n": 1, "z": 0},
+    "bus": [["r", "0311", "80", 0]],
+    "cycles": 3
+  }
+},
+{
+  "id": "op-c6-001",
+  "do": "step",
+  "title": "a word load moves all of A to T",
+  "src": [{"doc": "PM", "page": 140}, {"doc": "PM", "page": 252}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 1, "z": 0, "v": 0, "c": 1},
+    "code": "c6 fe",
+    "mem": {"030e": "00 00"}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9002", "a": "0000", "t": "a1b2", "n": 0, "z": 1},
+    "bus": [["r", "030e", "00", 0], ["r", "030f", "00", 0]],
+    "cycles": 4
+  }
+},
+{
+  "id": "op-d4-001",
+  "do": "step",
+  "title": "a word store crosses a page, high byte first",
+  "src": [{"doc": "PM", "page": 152}, {"doc": "PM", "page": 251}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "d4 03 ff",
+    "mem": {}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9003"},
+    "bus": [["w", "03ff", "a1", 0], ["w", "0400", "b2", 0]],
+    "cycles": 5
+  }
+},
+{
+  "id": "op-22-001",
+  "do": "step",
+  "title": "addition with carry in, half carry and overflow",
+  "src": [{"doc": "PM", "page": 27}, {"doc": "PM", "page": 49}],
+  "open": [],
+  "start": {
+    "regs": {"a": "116f", "t": "2210", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "22",
+    "mem": {}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9001", "a": "1180", "h": 1, "n": 1, "z": 0, "v": 1, "c": 0},
+    "bus": [],
+    "cycles": 1
+  }
+},
+{
+  "id": "op-32-001",
+  "do": "step",
+  "title": "SUBC A takes AL from TL",
+  "src": [{"doc": "PM", "page": 190}],
+  "open": [],
+  "start": {
+    "regs": {"a": "1121", "t": "2220", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 0},
+    "code": "32",
+    "mem": {}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9001", "a": "11ff", "h": 1, "n": 1, "z": 0, "v": 0, "c": 1},
+    "bus": [],
+    "cycles": 1
+  }
+},
+{
+  "id": "op-ca-001",
+  "do": "step",
+  "title": "incrementing a register marks the read",
+  "src": [{"doc": "PM", "page": 116}, {"doc": "PM", "page": 255}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "ca",
+    "mem": {"011a": "7f"}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9001", "n": 1, "z": 0, "v": 1},
+    "bus": [["r", "011a", "7f", 1], ["w", "011a", "80", 0]],
+    "cycles": 3
+  }
+},
+{
+  "id": "op-a3-001",
+  "do": "step",
+  "title": "clearing a bit in the fixed direct area",
+  "src": [{"doc": "PM", "page": 85}, {"doc": "PM", "page": 250}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "a3 35",
+    "mem": {"0035": "ff"}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9002"},
+    "bus": [["r", "0035", "ff", 1], ["w", "0035", "f7", 0]],
+    "cycles": 4
+  }
+},
+{
+  "id": "op-b7-001",
+  "do": "step",
+  "title": "a bit branch backwards sets Z from the bit",
+  "src": [{"doc": "PM", "page": 61}, {"doc": "PM", "page": 250}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 0, "v": 0, "c": 1},
+    "code": "b7 80 f0",
+    "mem": {"0300": "7f"}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "8ff3", "z": 1},
+    "bus": [["r", "0300", "7f", 0]],
+    "cycles": 5
+  }
+},
+{
+  "id": "op-45-001",
+  "do": "step",
+  "title": "writing 0078 changes RP and DP",
+  "src": [{"doc": "PM", "page": 26}, {"doc": "PM", "page": 247}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "45 78",
+    "mem": {}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9002", "rp": 22, "dp": 2},
+    "bus": [["w", "0078", "b2", 0]],
+    "cycles": 3
+  }
+},
+{
+  "id": "op-ed-001",
+  "do": "step",
+  "title": "a vector call reads its vector before it pushes",
+  "src": [{"doc": "PM", "page": 83}, {"doc": "PM", "page": 255}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "ed",
+    "mem": {"ffca": "a5 5a"}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "a55a", "sp": "03fe"},
+    "bus": [["r", "ffca", "a5", 0], ["r", "ffcb", "5a", 0], ["w", "03ff", "01", 0], ["w", "03fe", "90", 0]],
+    "cycles": 7
+  }
+},
+{
+  "id": "op-30-001",
+  "do": "step",
+  "title": "return from interrupt restores every field",
+  "src": [{"doc": "PM", "page": 184}, {"doc": "PM", "page": 257}],
+  "open": [],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "30",
+    "mem": {"0400": "fa 4b 81 23"}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "8123", "sp": "0404", "rp": 31, "dp": 2, "h": 0, "i": 1, "il": 0, "n": 1, "z": 0, "v": 1, "c": 1},
+    "bus": [["r", "0400", "fa", 0], ["r", "0401", "4b", 0], ["r", "0402", "81", 0], ["r", "0403", "23", 0]],
+    "cycles": 8
+  }
+},
+{
+  "id": "op-11-001",
+  "do": "step",
+  "title": "division leaves the remainder in T",
+  "src": [{"doc": "PM", "page": 45}, {"doc": "PM", "page": 114}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "0123", "t": "ffff", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "11",
+    "mem": {}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9001", "a": "00e1", "t": "003c", "z": 0},
+    "bus": [],
+    "cycles": 17
+  }
+},
+{
+  "id": "op-11-002",
+  "do": "step",
+  "title": "dividing by zero sets Z",
+  "src": [{"doc": "PM", "page": 45}, {"doc": "PM", "page": 114}],
+  "open": [{"item": "h", "point": "P001"}, {"item": "a", "point": "P002"}, {"item": "t", "point": "P002"}],
+  "start": {
+    "regs": {"a": "0000", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 0, "v": 0, "c": 1},
+    "code": "11",
+    "mem": {}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9001", "z": 1},
+    "bus": [],
+    "cycles": 17
+  }
+},
+{
+  "id": "op-44-001",
+  "do": "step",
+  "title": "the one opcode without an instruction",
+  "src": [{"doc": "PM", "page": 261}],
+  "open": [],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "44",
+    "mem": {}
+  },
+  "expect": {
+    "kind": "undefined"
+  }
+},
+{
+  "id": "interrupt-001",
+  "do": "step",
+  "title": "the lower number wins between equal levels",
+  "src": [{"doc": "PM", "page": 33}, {"doc": "PM", "page": 259}],
+  "open": [],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 1, "il": 3, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "00",
+    "mem": {"ffee": "b0 01"},
+    "irq": {"requests": [2, 6, 9], "levels": {"2": 2, "6": 1, "9": 1}}
+  },
+  "expect": {
+    "kind": "interrupt",
+    "request": 6,
+    "regs": {"pc": "b001", "sp": "03fc", "il": 1},
+    "bus": [["r", "ffee", "b0", 0], ["r", "ffef", "01", 0], ["w", "03ff", "00", 0], ["w", "03fe", "90", 0], ["w", "03fd", "f5", 0], ["w", "03fc", "1d", 0]],
+    "cycles": 9
+  }
+},
+{
+  "id": "interrupt-002",
+  "do": "step",
+  "title": "a request at the present level waits",
+  "src": [{"doc": "PM", "page": 27}],
+  "open": [{"item": "h", "point": "P001"}],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 1, "il": 1, "n": 0, "z": 1, "v": 0, "c": 1},
+    "code": "00",
+    "mem": {},
+    "irq": {"requests": [4], "levels": {"4": 1}}
+  },
+  "expect": {
+    "kind": "instruction",
+    "regs": {"pc": "9001"},
+    "bus": [],
+    "cycles": 1
+  }
+},
+{
+  "id": "reset-001",
+  "do": "reset",
+  "title": "a reset clears the registers and takes its vector",
+  "src": [{"doc": "PM", "page": 38}, {"doc": "PM", "page": 258}],
+  "open": [],
+  "start": {
+    "regs": {"a": "a1b2", "t": "c3d4", "ix": "0310", "ep": "0320", "sp": "0400", "pc": "9000", "rp": 3, "dp": 5, "h": 1, "i": 0, "il": 2, "n": 0, "z": 1, "v": 0, "c": 1},
+    "mem": {"fffd": "00 c0 10"}
+  },
+  "expect": {
+    "kind": "reset",
+    "regs": {"pc": "c010", "a": "0000", "t": "0000", "ix": "0000", "ep": "0000", "sp": "0000", "rp": 0, "dp": 0, "h": 0, "i": 0, "il": 3, "n": 0, "z": 0, "v": 0, "c": 0},
+    "bus": [["r", "fffd", "00", 0], ["r", "fffe", "c0", 0], ["r", "ffff", "10", 0]],
+    "cycles": 7
+  }
+}
+]
+}
