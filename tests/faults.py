@@ -38,7 +38,8 @@ METHODS = {
     "comparison": ["-m", "tests.compare", "--steps", "200000"],
     "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
-                    "tests.test_bench", "tests.test_clock"],
+                    "tests.test_bench", "tests.test_clock",
+                    "tests.test_clock_from_the_manual"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -613,6 +614,17 @@ IN_THE_CLOCKS = [
           "    (void)reg;\n    (void)s;\n"),
     Fault("one of the watchdog's two bytes isn't enough", WDT,
           "(!has_high && !has_low)", "(!has_high || !has_low)"),
+    Fault("writing TCLR clears the time-base timer's flag as well", TBT,
+          "    if (value & TCLR)\n",
+          "    if (value & TCLR)\n        s->flag = 0;\n    if (value & TCLR)\n"),
+    Fault("the sub-CR clock can be switched off in its own mode", CLOCKS,
+          "        return on || needed ? bit : 0;",
+          "        return on || (needed && s->mode != s->wanted) ? bit : 0;"),
+    Fault("the PLL stays on in sub-CR clock mode", CLOCKS,
+          "    default:\n        return BIT(SUB_CR_CLOCK);",
+          "    default:\n        return BIT(SUB_CR_CLOCK) | BIT(PLL_CLOCK);"),
+    Fault("a reset by the program or the watchdog clears WATR", CLOCKS,
+          "    if (cause != F2MC8_RESET_POWER_ON)", "    if (cause == F2MC8_RESET_PIN)"),
     Fault("the PLL stays ready without its main CR clock", CLOCKS,
           "    if (!(s->enabled & BIT(MAIN_CR_CLOCK)))\n", "    if (false)\n"),
     Fault("a new clock doesn't count as an event for a block that it reaches", CLOCK,

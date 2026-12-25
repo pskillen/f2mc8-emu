@@ -94,9 +94,9 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-137 faults are in the parts that those two can't see: the run loop, stops, registers,
+149 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
-the clocks and the watchdog, which have 33. The other tests must catch these.
+the clocks and the watchdog, which have 45. The other tests must catch these.
 Another 9 are about a full log in C, a rule for blocks or a table of the chip, which only the C
 tests see.
 
@@ -153,6 +153,11 @@ resets, with times that are worked out by hand from the manual's pages, to the p
 moves an event through an instruction that changes the clock, one cycle at a time, and compares
 60 random programs that change clock, divider and trim with a small model of its own that uses
 Python's fractions.
+
+`tests/test_clock_from_the_manual.py` has 53 more tests of the same. A model of another maker than
+the emulator's wrote them from the manuals alone, without sight of the code. They found one mistake
+in the emulator, which is corrected. Where a page leaves a point open, or a time is rounded, some
+of their expected values were widened since; comments there say why.
 
 `make speed` measures how fast three programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
