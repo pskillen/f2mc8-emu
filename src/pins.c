@@ -196,12 +196,16 @@ static void attend(f2mc8 *m, uint32_t pin)
     put(m->pins.attended, pin, true);
 }
 
-/* The chip's side of these pins of a port has changed, and somebody wants to know. */
-static void follow(f2mc8 *m, uint32_t n, uint32_t moved)
+/*
+ * The chip's side of these pins of a port has changed, and somebody wants to know. It is
+ * kept out of settle_port, which every write to a port goes through, for the speed of that.
+ */
+__attribute__((noinline)) static void follow(f2mc8 *m, uint32_t n, uint32_t moved)
 {
     struct pins *p = &m->pins;
     uint32_t pin;
 
+    assert(!p->telling);
     for (pin = 8 * n; moved != 0; pin++, moved >>= 1) {
         if (!(moved & 1))
             continue;
@@ -239,7 +243,6 @@ void f2mc8_drive(f2mc8 *m, uint32_t port, uint8_t low, uint8_t high)
 {
     if (m->rehearsal)
         return;
-    assert(!m->pins.telling);
     m->pins.port_low[port] = low;
     m->pins.port_high[port] = high;
     settle_port(m, port);
