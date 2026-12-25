@@ -55,6 +55,8 @@ Also missing:
 - **interrupts from peripherals**: only the time-base timer raises a request yet;
 - **the pins from outside**: the [board](board.md) can drive and pull pins, but nothing on
   these chips reads them yet;
+- **the reset output**: a reset by the watchdog or by the program doesn't pull PF2 low, as it does
+  on a chip ([clocks.md](clocks.md#the-watchdog));
 - **flash writes by the program**: they stop with `unbuilt`. `Machine.load` is the
   way in.
 

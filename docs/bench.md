@@ -313,6 +313,8 @@ are over:
   and then 256 µs and 7 cycles. That is so for every reset but a power-on, whether a peripheral, a
   write or the reset pin made it.
 - The chip lets go of its pins at the end of that cycle, before the waits.
+- PF2 stays as it is: the reset output, which a chip pulls low during such a reset, isn't modelled
+  ([clocks.md](clocks.md#the-watchdog)). Don't wait for that pulse in a test.
 - The cause is in `stop.detail`. With `allow="reset"` there is no error and no `stop`, but
   `reset_ps` is there all the same.
 
