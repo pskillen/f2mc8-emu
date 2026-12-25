@@ -23,8 +23,13 @@ measurements on a chip can settle that.
 [`ref/refcpu.py`](../ref/refcpu.py) is a slow, plain model of the processor that shares
 no code or table with the emulator. The emulator's core was written by one AI model,
 and the second model by one of another vendor. It had the published documents and a
-description of the interface, and never saw the core. Where the documents don't settle something, the
-second model says so in its result, instead of choosing quietly.
+description of the interface, and never saw the core.
+
+Where the documents don't settle something, the second model says so in its result in
+most cases, instead of choosing quietly. It names no doubt about H after CMP, CMPW,
+ADDCW, SUBCW, INC Ri, DEC Ri, INCW A and DECW A (assumption 2), about a direct word at
+the edge of a bank (10), a store into the next instruction (4), or new bank pointers
+(15), nor about RETI with SP = 0077 (9).
 
 [`tests/compare.py`](../tests/compare.py) puts both in the same random state, takes the
 same step on both, and wants everything to be equal:
@@ -50,6 +55,10 @@ A point without a rule fails, and so does a long run in which a rule was never u
 | H after INCW A and DECW A. The second model sets it by the lowest four bits; the documents name no H there | 1 |
 | DAA outside its table | 5 |
 | An interrupt entry or a RETI with the stack over 0078 | 9 |
+
+In the last two rows the second model gives no result of its own. The value that the
+core must have comes from the text of the assumption alone, so agreement there shows
+only that the core does what this project wrote down, not that a second reading agrees.
 
 ```sh
 make -j2 compare                            # 10 million steps in 8 parts, two at a time
