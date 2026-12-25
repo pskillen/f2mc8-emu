@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "f2mc8emu"
+version = "0.0.0"
+description = "Software emulator for the F2MC-8FX MB95630H series of microcontrollers"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md"]
+authors = [{ name = "Patrick Skillen" }]
+dependencies = []
+
+[tool.setuptools]
+packages = ["f2mc8emu"]
