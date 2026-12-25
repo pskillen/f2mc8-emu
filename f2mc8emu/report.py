@@ -129,4 +129,4 @@ def find_unusual(assumed, notes, endings, wrong_mode):
 
 
 def _times(count):
-    return {0: "from the next reset on", 1: "once"}.get(count, f"{count:,} times")
+    return {0: "no reset has read one yet", 1: "once"}.get(count, f"{count:,} times")

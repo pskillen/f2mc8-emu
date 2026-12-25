@@ -113,7 +113,12 @@ class HalvesTest(unittest.TestCase):
         m = Machine(image=good)
         m.load(wrong)
         self.assertEqual((m.assumed, whats(m)), ({}, [13]))
-        self.assertIn("other than 00 (from the next reset on)", str(m.report()))
+        self.assertIn("other than 00 (no reset has read one yet)", str(m.report()))
+        m.load(good)  # now none will
+        m.reset()
+        self.assertEqual((m.assumed, whats(m)), ({}, [13]))
+        self.assertIn("other than 00 (no reset has read one yet)", str(m.report()))
+        m.load(wrong)
         m.reset()
         self.assertEqual([(item.what, item.count) for item in m.report().unusual], [(13, 1)])
         m = Machine(image=wrong)
