@@ -2,7 +2,8 @@
  * A chip that nobody makes, for this project's own tests: a port, interrupt levels and
  * two of src/blocks/test.c, which hold the same request with their second lines. Both
  * can claim P07, and the second listens to a pin that the first one's events move. PB3 is
- * an open-drain pin.
+ * an open-drain pin. The pins of port 0 have analogue inputs, which a reset leaves switched
+ * off on the real chips and on here.
  */
 #include "../blocks/blocks.h"
 
@@ -50,6 +51,8 @@ static const struct use uses[] = {
 static const struct io_register registers[REGISTERS] = {
     R(0x0000, "PDR0", 0x00, PORT, PORT_DATA),
     R(0x0001, "DDR0", 0x00, PORT, PORT_DIRECTION),
+    R(0x0002, "PUL0", 0x00, PORT, PORT_PULL_UP),
+    R(0x0003, "AIDRL", 0xFF, PORT, PORT_AIDRL),
     TEST(0x0010, 0x0030, "A", TEST_A),
     TEST(0x0020, 0x0032, "B", TEST_B),
     R(0x0078, "", 0x00, UNMODELLED, 0),
@@ -62,18 +65,19 @@ static const struct io_register registers[REGISTERS] = {
 };
 
 static const struct port ports[PORTS] = {
-    [PORT_0] = {'0', 0xFF, 0x00, 0xFF},
+    [PORT_0] = {'0', 0xFF, 0x00, 0xFF, .analogue = 0xFF},
     [PORT_A] = {'A', 0x0F, 0x00, 0x0F},
     [PORT_B] = {'B', 0x0F, 0x08, 0x07},
 };
 
 static uint8_t own_pins(uint32_t port, uint8_t sysc)
 {
+    (void)port;
     (void)sysc;
-    return port == 0 ? 0xFF : 0x00;
+    return 0xFF;
 }
 
 const struct chip f2mc8_test_chip = {
     "test", {0x0090, 0x048F}, {{0x1000, 0x1FFF}, {0x8000, 0xFFFF}},
-    registers, uses, sizeof uses / sizeof uses[0], ports, own_pins,
+    registers, uses, sizeof uses / sizeof uses[0], ports, own_pins, 0xFF,
 };

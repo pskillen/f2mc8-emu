@@ -214,13 +214,16 @@ class StopTest(unittest.TestCase):
                    pc=CODE, addr=0xFEF, register="WICR", access="read")
 
     def test_reading_pins(self):
-        for addr, name, pins in ((0x00, "PDR0", 0xFF), (0x28, "PDRF", 0x07), (0x2A, "PDRG", 0x06)):
+        for addr, name, pin, number in (
+            (0x02, "PDR1", "P10", 8), (0x28, "PDRF", "PF0", 24), (0x2A, "PDRG", "PG1", 33),
+        ):
             with self.subTest(name):
-                self.check(machine(load(addr)), "unbuilt-mode", f"read of {name}",
-                           pc=CODE, addr=addr, register=name, access="read", detail=pins)
+                m = machine(load(addr))
+                self.check(m, "pin-floating", f"read of {name}", pc=CODE, addr=addr,
+                           register=name, access="read", pin=pin, detail=number)
         # BBS only tests the bit, so it isn't a read-modify-write.
-        self.check(machine(b"\xb8\x00\x00"), "unbuilt-mode", "read of PDR0", pc=CODE, addr=0,
-                   register="PDR0", access="read", detail=0xFF)
+        self.check(machine(b"\xb8\x02\x00"), "pin-floating", "read of PDR1", pc=CODE, addr=2,
+                   register="PDR1", access="read", pin="P10", detail=8)
 
     def test_stack_floor(self):
         m = machine(SP_0400, PUSHW_A, PUSHW_A)
@@ -307,8 +310,8 @@ class NoteTest(unittest.TestCase):
 
 class RegisterTest(unittest.TestCase):
     def test_reset_values_can_be_read_with_a_note(self):
-        m = machine(load(0x0FE8), load(0x0057), load(0x0042))
-        for value in (0xC3, 0x20, 0x05):
+        m = machine(load(0x0FEF), load(0x0057), load(0x0042))
+        for value in (0x40, 0x20, 0x05):
             m.run(max_instructions=1)
             self.assertEqual(m.reg.a & 0xFF, value)
         self.assertEqual(m.notes, {"unbuilt-read": 3})
@@ -335,18 +338,14 @@ class RegisterTest(unittest.TestCase):
         self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
 
     def test_what_only_a_power_on_resets(self):
-        # WATR keeps everything, SYSC its two low bits: MN702-00009 p. 70 and 607.
-        m = machine(store(0x05, 0x12), store(0x0FE8, 0x02), load(0x05), load(0x0FE8))
-        m.log_register(0x05)
-        m.log_register(0x0FE8)
-        m.run(max_instructions=4)
-        for cause, watr, reason in (("pin", 0x12, "unbuilt"),
-                                    ("power-on", 0xFF, "instruction-limit")):
+        # WATR keeps everything: MN702-00009 p. 70. tests/test_ports.py has SYSC.
+        m = machine(store(0x05, 0x12), load(0x05))
+        m.run(max_instructions=2)
+        for cause, watr in (("pin", 0x12), ("power-on", 0xFF)):
             m.reset(cause)
-            m.reg.pc = CODE + 10
-            m.run(max_instructions=1)
+            m.reg.pc = CODE + 5
+            self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
             self.assertEqual(m.reg.a & 0xFF, watr, cause)
-            self.assertEqual(m.run(max_instructions=1).reason, reason, cause)
 
     def test_bank_pointers(self):
         m = machine(store(0x0078, 0x1A), load(0x0078))
@@ -1100,16 +1099,16 @@ class PinTest(unittest.TestCase):
         self.assertEqual(len(m.log), 3)  # no program wrote DDR0 back
 
     def test_pins_that_sysc_gives_away(self):
-        drive = store_dir(0x29, 0x07) + store_dir(0x2B, 0x06)  # ports F and G are outputs
+        # Ports F and G are outputs, and PF2 has data 1 while it changes: MN702-00009 p. 607.
+        drive = store_dir(0x29, 0x07) + store_dir(0x2B, 0x06) + store_dir(0x28, 0x04)
         pins = ("PF0", "PF1", "PF2", "PG1", "PG2")
         for chip, pf2 in (("mb95f636k", 0), ("mb95f636h", None)):
-            m = machine(drive, store(0x0FE8, 0x02), chip=chip)
+            m = machine(drive, store(0x0FE8, 0x02), store_dir(0x28, 0x00), chip=chip)
             m.record_pins(*pins)
-            m.log_register(0x0FE8)
             m.run(max_instructions=2)
             self.assertEqual(self.levels(m), [("PF0", 0), ("PF1", 0), ("PG1", 0), ("PG2", 0)])
             m.log.clear()
-            m.run(max_instructions=2)
+            m.run(max_instructions=4)
             wanted = {pin: None for pin in pins if pin != "PF2"} | ({"PF2": 0} if pf2 == 0 else {})
             self.assertEqual({e.pin: e.level for e in m.log if isinstance(e, PinChange)}, wanted)
 

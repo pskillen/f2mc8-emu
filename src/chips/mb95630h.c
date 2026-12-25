@@ -201,12 +201,16 @@ static const struct io_register registers[REGISTERS] = {
     ROW(0x0FE8, "SYSC", 0xC3, 0x00, 0x03, PORT, PORT_SYSC),
 };
 
-/* The pins, those with an open drain, and those with a pull-up. */
+/*
+ * The pins, those with an open drain, and those with a pull-up, 002-04627 p. 8-11. Then the
+ * bit of PUL1 that has no resistor, p. 45, the pins with an analogue input, p. 9, 10 and 37,
+ * and the reset pin, p. 11 and 52.
+ */
 static const struct port ports[PORTS] = {
-    [PORT_0] = {'0', 0xFF, 0x00, 0xFF},
-    [PORT_1] = {'1', 0xFF, 0x04, 0xFB},
+    [PORT_0] = {'0', 0xFF, 0x00, 0xFF, .analogue = 0xFF},
+    [PORT_1] = {'1', 0xFF, 0x04, 0xFB, .pull_up_only = 0x04},
     [PORT_6] = {'6', 0xFF, 0x03, 0xFC},
-    [PORT_F] = {'F', 0x07, 0x04, 0x00},
+    [PORT_F] = {'F', 0x07, 0x04, 0x00, .reset = 0x04},
     [PORT_G] = {'G', 0x06, 0x00, 0x06},
 };
 
@@ -231,7 +235,7 @@ static uint8_t own_pins_h(uint32_t port, uint8_t sysc)
 
 #define MEMBER(name, ram_last, flash_first, own) \
     {name, {0x0090, ram_last}, {{0x1000, 0x1FFF}, {flash_first, 0xFFFF}}, \
-     registers, uses, sizeof uses / sizeof uses[0], ports, own}
+     registers, uses, sizeof uses / sizeof uses[0], ports, own, 0x00}
 
 static const struct chip chips[] = {
     MEMBER("mb95f632h", 0x018F, 0xF000, own_pins_h),

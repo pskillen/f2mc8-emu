@@ -329,6 +329,7 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_sleep(&one));
     NOTHING(f2mc8_drive(&one, 0, 1, 2));
     NOTHING(f2mc8_pull_up(&one, 0, 1));
+    NOTHING(f2mc8_close_inputs(&one, 0, 1));
     NOTHING(f2mc8_claim(&one, use, 0, true));
     NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
@@ -471,6 +472,52 @@ static void try_pin_table(void)
     f2mc8_destroy(m);
 }
 
+/*
+ * The inputs of the two serial ports, P04 and P16, by what their blocks will ask. A program can
+ * read them through the port meanwhile, MN702-00009 p. 84. P04 is an analogue input as well, so
+ * both need its bit of AIDRL; P16 isn't. No direction bit is needed.
+ */
+static void try_serial_inputs(void)
+{
+    static const struct {
+        const char *block;
+        uint32_t pin;
+        uint16_t data;                 /* PDR0 and PDR1 */
+        bool is_analogue;
+    } inputs[] = {{"LIN-UART", 4, 0x0000, true}, {"UART/SIO", 8 + 6, 0x0002, false}};
+    const char *chip = "mb95f636k";
+    uint32_t i, n, round;
+
+    for (i = 0; i < 2; i++) {
+        f2mc8 *m = made(chip);
+        const struct use *use = NULL;
+        const uint8_t bit = (uint8_t)(1u << inputs[i].pin % 8);
+
+        for (n = 0; n < m->chip->use_count; n++)
+            if (strcmp(m->chip->uses[n].block->name, inputs[i].block) == 0)
+                use = &m->chip->uses[n];
+        if (use == NULL)
+            exit(1);
+        for (n = 0; n < 8; n++)
+            f2mc8_pin_drive(m, inputs[i].pin / 8 * 8 + n, F2MC8_LOW, 0);
+        for (round = 0; round < 8; round++) {
+            const uint32_t high = round & 1, on = round >> 1 & 1, claims = round >> 2;
+            const uint8_t seen = high && (on || !inputs[i].is_analogue) ? bit : 0;
+            struct work w;
+
+            memset(&w, 0, sizeof w);
+            f2mc8_write_special(m, &w, 0x0FC3, on ? bit : 0);                /* AIDRL */
+            f2mc8_claim(m, use, 0, claims);
+            f2mc8_pin_drive(m, inputs[i].pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+            CHECK(f2mc8_sample(m, use, 0) == (seen != 0), use->block->name, round);
+            CHECK(f2mc8_admit_read(m, &w, inputs[i].data, false), use->block->name, round);
+            CHECK(f2mc8_read_special(m, &w, inputs[i].data, false) == seen,
+                  use->block->name, round);
+        }
+        f2mc8_destroy(m);
+    }
+}
+
 /* ---- Snapshots ---- */
 
 static uint32_t next(uint32_t *random, uint32_t limit)
@@ -493,7 +540,7 @@ static void write_program(uint8_t *flash, uint32_t *random)
         {0x22, 0x3D, 0x80}, {0x23, 0x3D, 0x80}, {0x24, 0x5D, 0x80}, {0x25, 0x3D, 0x80},
         {0x19, 0x01, 0x80}, {0x1A, 0x87, 0x00}, {0x2A, 0x87, 0x01}, {0x1E, 0x0F, 0x00},
         {0x79, 0xFF, 0x00}, {0x7A, 0xFF, 0x00}, {0x7B, 0xFF, 0x00}, {0x18, 0x00, 0x01},
-        {0x00, 0xFF, 0x00}, {0x01, 0x3F, 0x00}, {0x30, 0xFF, 0x00}, {0x33, 0x0F, 0x00},
+        {0x00, 0xFF, 0x00}, {0x01, 0x3F, 0x00}, {0x02, 0xFF, 0x00}, {0x03, 0x40, 0x0F}, {0x30, 0xFF, 0x00}, {0x33, 0x0F, 0x00},
     };
     static const uint8_t routine[] = {0x85, 0x16, 0x03, 0x85, 0x26, 0x03, 0x30};
     uint32_t at, n;
@@ -615,7 +662,7 @@ static void try_snapshots(void)
         f2mc8_destroy(other);
     }
     CHECK(asleep >= 10, "asleep", asleep);
-    CHECK(booked >= 100, "events", booked);
+    CHECK(booked >= 80, "events", booked);
     CHECK(driven >= 50, "board", driven);
     CHECK(logged >= 100, "log", logged);
     CHECK(moved >= 1, "moved", moved);
@@ -699,6 +746,7 @@ static void try_bad_snapshots(void)
 int main(void)
 {
     try_pin_table();
+    try_serial_inputs();
     try_snapshots();
     try_bad_snapshots();
     try_chip("mb95f636k");

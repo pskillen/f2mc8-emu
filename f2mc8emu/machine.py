@@ -194,8 +194,6 @@ def _explain(stop):
             return f"{did}, which isn't modelled; log_register({stop.addr:#06x}) allows writes"
         case "unbuilt-read":
             return f"{did}, which isn't modelled; it still has its reset value"
-        case "unbuilt-mode" if stop.access == "read":
-            return f"{did}, which gives the pins' levels; those aren't modelled in this version"
         case "pin-conflict":
             return f"{stop.pin} is driven low from one side and high from another"
         case "pin-floating":

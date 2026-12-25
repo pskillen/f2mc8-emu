@@ -79,7 +79,11 @@ enum assumption {
     ASSUME_TRIM_STEP = 22,
     ASSUME_SUB_CR_OFF = 23,
     ASSUME_SLEEP_ENDS = 24,
-    ASSUMPTIONS = 25
+    ASSUME_LATCH_OR_PIN = 25,      /* 25 to 28: src/blocks/port.c and src/pins.c */
+    ASSUME_CLOSED_INPUT = 26,
+    ASSUME_BIT_WITHOUT_PIN = 27,
+    ASSUME_RESET_PIN_LOW = 28,
+    ASSUMPTIONS = 29
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
@@ -187,6 +191,9 @@ struct port {
     uint8_t pins;                  /* bits that have a pin */
     uint8_t open_drain;            /* pins that are never driven high */
     uint8_t pull_up;               /* pins that have a pull-up resistor */
+    uint8_t pull_up_only;          /* bits of the pull-up register without a resistor behind */
+    uint8_t analogue;              /* pins whose input AIDRL switches on, by the same bits */
+    uint8_t reset;                 /* the reset pin: it can be read when it is no port pin */
 };
 
 struct area {
@@ -203,6 +210,7 @@ struct chip {
     const struct port *ports;                  /* PORTS of them */
     /* The pins that are port pins while SYSC holds this value. */
     uint8_t (*own_pins)(uint32_t port, uint8_t sysc);
+    uint8_t aidrl;                 /* what a reset puts there */
 };
 
 const struct chip *f2mc8_find_chip(const char *name);
@@ -226,10 +234,12 @@ struct pins {
     uint8_t claimed[PORTS], claim_low[PORTS], claim_high[PORTS];
     uint8_t low[PORTS], high[PORTS];
     uint8_t pull_up[PORTS];
+    uint8_t closed[PORTS];         /* inputs that are switched off: all of the chip sees low */
     /* The board's side. */
     uint8_t board_low[PORTS], board_high[PORTS];
     uint8_t board_up[PORTS], board_down[PORTS];
     uint8_t wired[PINS];           /* the next pin on the same wire, in a ring; itself if none */
+    uint8_t on_wires[PORTS];       /* pins that have such a next one */
 
     uint8_t recorded[PORTS], watched[PORTS];
     uint8_t attended[PORTS];       /* pins for which somebody needs to know a new level */
@@ -486,6 +496,12 @@ bool f2mc8_log_is_full(const f2mc8 *m);
  * tried out for admit.
  */
 
+/* As f2mc8_assume does, in functions that get a const machine or have the step's work. */
+static inline void f2mc8_rests_on(struct work *w, uint32_t point)
+{
+    w->info.assumed[point / 64] |= (uint64_t)1 << (point % 64);
+}
+
 /* The state of a use. */
 static inline void *f2mc8_state(const f2mc8 *m, const struct use *u)
 {
@@ -599,6 +615,12 @@ void f2mc8_sleep(f2mc8 *m);
 void f2mc8_drive(f2mc8 *m, uint32_t port, uint8_t low, uint8_t high);
 /* The pull-up resistors of a port that are switched on. */
 void f2mc8_pull_up(f2mc8 *m, uint32_t port, uint8_t pins);
+/*
+ * The pins of a port whose inputs are switched off, as AIDRL does. For a port read and for
+ * every block they are low then, whatever level they have: 002-04627 p. 34-36. So a block
+ * that samples a pin or listens to it has nothing to do about AIDRL.
+ */
+void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins);
 
 /*
  * A block names a pin by its role in struct use. One that it has claimed is released until
@@ -629,6 +651,9 @@ uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port);
  */
 bool f2mc8_admit_pin(const f2mc8 *m, struct work *w, uint32_t pin);
 bool f2mc8_peek_pin(const f2mc8 *m, uint32_t pin);
+/* For several pins of a port at once, a bit for each. The other bits of a peek are 0. */
+bool f2mc8_admit_pins(const f2mc8 *m, struct work *w, uint32_t port, uint8_t pins);
+uint8_t f2mc8_peek_pins(const f2mc8 *m, uint32_t port, uint8_t pins);
 
 /* ---- Pins, for the core ---- */
 

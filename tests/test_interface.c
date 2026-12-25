@@ -947,7 +947,7 @@ int main(void)
     test_a_stop_address_after_a_pin();
     test_pin_and_bench_arguments();
     test_log_entry_sizes();
-    test_random_code_on("mb95f636k", 0x17D);   /* all but division, unbuilt-read and two more */
+    test_random_code_on("mb95f636k", 0x107D);  /* no block has a mode that this version lacks */
     test_random_code_on("test", 0x13D);
     test_struct_sizes();
     test_seed_decides_memory();

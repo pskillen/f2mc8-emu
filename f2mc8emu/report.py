@@ -35,6 +35,10 @@ ASSUMPTIONS = {
     22: Assumption("How much a trim step changes", False),
     23: Assumption("A watchdog whose sub-CR clock is switched off", False),
     24: Assumption("How soon a sleep begins and ends", True),
+    25: Assumption("A pin that a peripheral drives, read while its direction bit is 1", False),
+    26: Assumption("The level of an input that is switched off", False),
+    27: Assumption("Port register bits without a pin", False),
+    28: Assumption("Data 0 for the reset pin while it can't output a reset", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it

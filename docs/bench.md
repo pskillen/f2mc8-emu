@@ -32,12 +32,16 @@ class PortTest(unittest.TestCase):
         bench.pin("P05").drive(0)
         self.assertEqual(bench.read("PDR0", rmw=True), 0x20)
 
-    def test_what_is_not_modelled(self):
-        """A plain read shows the pins, which this version can't do yet."""
+    def test_a_plain_read_shows_the_pins(self):
+        """P. 84. Nothing decides the level of a pin that is left open."""
         bench = Bench()
+        bench.write("DDR1", 0xDF)                  # all but P15 are outputs
+        bench.pin("P15").pull(1)
+        self.assertEqual(bench.read("PDR1"), 0x20)
+        bench.pin("P15").pull(None)
         with self.assertRaises(StopError) as caught:
-            bench.read("PDR0")
-        self.assertEqual(caught.exception.stop.reason, "unbuilt-mode")
+            bench.read("PDR1")
+        self.assertEqual(caught.exception.stop.reason, "pin-floating")
 
 
 if __name__ == "__main__":
