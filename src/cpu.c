@@ -369,6 +369,8 @@ static void settle(f2mc8 *m, struct work *w)
 {
     if (m->next_due <= m->time_ps)
         f2mc8_deliver(m, w, m->time_ps);
+    if ((m->assuming | w->info.assumed[0] | w->noted) == 0)
+        return;
     f2mc8_take_marks(m, w);
     if (w->info.assumed[0] != 0)
         add_marks(m->assumed, w->info.assumed[0], 0);
