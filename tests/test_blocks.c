@@ -410,6 +410,66 @@ static void try_chip(const char *chip)
     f2mc8_destroy(m);
 }
 
+/* The tables of src/chips/mb95630h.c for pins and requests, against a list of their own. */
+static void try_pin_table(void)
+{
+    /* 002-04627 p. 8-11. O: open drain, U: it has a pull-up. */
+    static const char *const list[] = {
+        "PG2 U", "PG1 U", "P67 U", "P66 U", "P65 U", "P64 U",                       /* p. 8 */
+        "P63 U", "P62 U", "P61 O", "P60 O", "P00 U", "P01 U",                       /* p. 9 */
+        "P02 U", "P03 U", "P04 U", "P05 U", "P06 U", "P07 U", "P10 U",              /* p. 10 */
+        "P11 U", "P12 O", "P13 U", "P14 U", "P15 U", "P16 U", "P17 U", "PF2 O",     /* p. 11 */
+        "PF0 -", "PF1 -",
+    };
+    /* Request lines: p. 56. Pins by role: p. 9 (TO1x), 10 (TO0x, SOT, SIN) and 11 (UI0, UO0). */
+    static const struct {
+        const char *block;
+        uint8_t requests[LINES];
+        const char *pins[2];
+    } blocks[] = {
+        {"time-base timer", {19, NO_LINE}, {NULL, NULL}},
+        {"composite timer", {5, 6}, {"P05", "P06"}},        /* channel 0: lower, upper */
+        {"composite timer", {22, 14}, {"P62", "P63"}},      /* channel 1 */
+        {"LIN-UART", {7, 8}, {"P04", "P03"}},               /* reception, transmission */
+        {"UART/SIO", {4, NO_LINE}, {"P16", "P15"}},
+    };
+    const char *chip = "mb95f636k";
+    f2mc8 *m = made(chip);
+    uint32_t found = 0, pin, n, i;
+
+    for (i = 0; i < sizeof list / sizeof list[0]; i++) {
+        char name[4] = {0};
+
+        memcpy(name, list[i], 3);
+        CHECK(f2mc8_pin_find(m, name, &pin) == F2MC8_OK, name, i);
+        CHECK((m->chip->ports[pin / 8].open_drain >> pin % 8 & 1) == (list[i][4] == 'O'), name, i);
+        CHECK((m->chip->ports[pin / 8].pull_up >> pin % 8 & 1) == (list[i][4] == 'U'), name, i);
+    }
+    for (pin = 0; pin < PINS; pin++)
+        found += m->pins.names[pin][0] != 0;
+    CHECK(found == i, "pins", found);
+
+    for (n = 0, i = 0; n < m->chip->use_count; n++) {
+        const struct use *use = &m->chip->uses[n];
+        uint32_t role;
+
+        if (use->requests[0] == NO_LINE && use->requests[1] == NO_LINE && use->pins == NULL)
+            continue;
+        if (i == sizeof blocks / sizeof blocks[0] || strcmp(use->block->name, blocks[i].block)) {
+            CHECK(false, use->block->name, n);
+            break;
+        }
+        CHECK(memcmp(use->requests, blocks[i].requests, LINES) == 0, use->block->name, n);
+        CHECK(use->block->roles == (blocks[i].pins[0] == NULL ? 0 : 2), use->block->name, n);
+        for (role = 0; role < use->block->roles; role++)
+            CHECK(strcmp(f2mc8_pin_name(m, use->pins[role]), blocks[i].pins[role]) == 0,
+                  use->block->name, role);
+        i++;
+    }
+    CHECK(i == sizeof blocks / sizeof blocks[0], "blocks", i);
+    f2mc8_destroy(m);
+}
+
 /* ---- Snapshots ---- */
 
 static uint32_t next(uint32_t *random, uint32_t limit)
@@ -563,6 +623,25 @@ static void try_snapshots(void)
 }
 
 /* Refused, and then nothing has changed. */
+/* One of another version of the library, but whole: its checksum is right. */
+static void try_old_snapshot(const char *chip, f2mc8 *m, uint8_t *data, size_t size)
+{
+    enum { VERSION = 16, CHECKSUM = 48 };      /* where src/snapshot.c has them */
+    static f2mc8 before;
+    uint64_t sum = 0xCBF29CE484222325u;
+    size_t i;
+
+    CHECK(strcmp((const char *)data + VERSION, f2mc8_version()) == 0, "version", 0);
+    data[VERSION] ^= 1;
+    memset(data + CHECKSUM, 0, sizeof sum);
+    for (i = 0; i < size; i++)
+        sum = (sum ^ data[i]) * 0x100000001B3u;
+    memcpy(data + CHECKSUM, &sum, sizeof sum);
+    before = *m;
+    CHECK(f2mc8_restore(m, data, size) == F2MC8_E_UNSUPPORTED, "version", 1);
+    CHECK(same(m, &before), "version", 2);
+}
+
 static void try_bad_snapshots(void)
 {
     static const char *const others[] = {"mb95f636k", "cpu"};
@@ -609,6 +688,8 @@ static void try_bad_snapshots(void)
         f2mc8_destroy(other);
         f2mc8_snapshot(from, data, size);
     }
+    f2mc8_snapshot(from, data, size);
+    try_old_snapshot(chip, m, data, size);
     f2mc8_destroy(m);
     f2mc8_destroy(from);
     free(data);
@@ -616,6 +697,7 @@ static void try_bad_snapshots(void)
 
 int main(void)
 {
+    try_pin_table();
     try_snapshots();
     try_bad_snapshots();
     try_chip("mb95f636k");

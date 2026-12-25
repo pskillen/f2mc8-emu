@@ -333,6 +333,60 @@ class PageTest(unittest.TestCase):
         bench = Bench()
         self.assertEqual(bench.read("TBTC"), 0)
         self.assertEqual(bench.machine.notes, {"unbuilt-read": 1})
+        # Which of them stop, by the page.
+        listed = self.section("can't, and stop with\n`unbuilt`: ", ". For the others")
+        stopped = set()
+        for name in bench._addresses:
+            try:
+                bench.read(name, allow="unbuilt-mode")
+            except StopError as error:
+                self.assertEqual(error.stop.reason, "unbuilt")
+                stopped.add(name)
+        self.assertEqual(set(re.findall(r"[A-Z]+\d?", listed)), stopped)
+
+    def section(self, start, end):
+        text = (Path(__file__).resolve().parent.parent / "docs/bench.md").read_text("utf-8")
+        return text.split(start)[1].split(end)[0]
+
+    def test_open_drain_pins(self):
+        listed = self.section("These are P12,", "(002").replace("and", ",")
+        bench = Bench(image={0xFFBE: b"\x12\x34"})
+        self.assertEqual((bench.read(0xFFBE), bench.read(0xFFBD)), (0x12, 0xFF))
+        for port, letter in enumerate("016"):
+            bench.write(f"PDR{letter}", 0xFF)
+            bench.write(f"DDR{letter}", 0xFF)
+            released = [n for n in range(8) if bench.pin(f"P{letter}{n}").output is None]
+            self.assertEqual(released, [[], [2], [0, 1]][port])
+        self.assertEqual(re.findall(r"P\w\d", listed), ["P60", "P61", "PF2"])
+
+    def test_two_writes_of_a_word(self):
+        # What is due at the end of both comes between them on the bench, and else after them.
+        m = chip("MOVW A,#0x0007\nMOV 0x11,#4\nMOV 0x12,#0x80\nMOVW 0x16,A\nNOP")
+        m.run(max_instructions=4)
+        by_program = Bench("test")
+        by_program.machine = m
+        bench = Bench("test")
+        bench.write("DLYLA", 4)
+        bench.write("SLOT0A", 0x80)
+        bench.write("LINESA", 0, cycles=4)
+        bench.write("COUNTA", 7)
+        self.assertEqual((by_program.read("COUNTA"), bench.read("COUNTA")), (8, 7))
+
+    def test_a_bit_instruction_with_an_event_inside(self):
+        # The page's way, against a program: one repeat of slot 0 ends inside SETB.
+        for delay in (1, 2, 3, 4):
+            m = chip(f"MOV 0x11,#{delay}\nMOV 0x12,#0x80\nSETB 0x12:4\nNOP")
+            m.run(max_instructions=3)
+            by_program = Bench("test")
+            by_program.machine = m
+            bench = Bench("test")
+            bench.write("DLYLA", delay)
+            bench.write("SLOT0A", 0x80)
+            bench.idle(3)
+            value = bench.read("SLOT0A", rmw=True)
+            bench.write("SLOT0A", value | 0x10, cycles=1)
+            for register in ("SLOT0A", "COUNTA"):
+                self.assertEqual(by_program.read(register), bench.read(register), delay)
 
 
 if __name__ == "__main__":

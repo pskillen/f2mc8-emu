@@ -598,6 +598,24 @@ static void test_watched_pins(void)
     }
 }
 
+/* Of several watched pins that have moved the stop has the first. */
+static void test_two_watched_pins(void)
+{
+    static const uint8_t code[] = {0x85, 0x01, 0x03, 0x00};    /* MOV 0x01,#3; NOP */
+    f2mc8_run_args args = {.size = sizeof args, .max_instructions = 2};
+    f2mc8_stop stop = {.size = sizeof stop};
+    f2mc8 *m = NULL;
+
+    CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+    start_at(m, 0x100, 0x400, code, sizeof code);
+    f2mc8_pin_watch(m, pin_named(m, "P01"), 1);
+    f2mc8_pin_watch(m, pin_named(m, "P00"), 1);
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_PIN);
+    CHECK(stop.detail == pin_named(m, "P00"));
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.reason != F2MC8_STOP_PIN);
+    f2mc8_destroy(m);
+}
+
 /* A run goes on after a stop for a pin, and counts its stop address where it starts. */
 static void test_a_stop_address_after_a_pin(void)
 {
@@ -871,6 +889,7 @@ int main(void)
     test_steps_of_a_sleeper();
     test_full_log();
     test_watched_pins();
+    test_two_watched_pins();
     test_a_stop_address_after_a_pin();
     test_pin_and_bench_arguments();
     test_log_entry_sizes();

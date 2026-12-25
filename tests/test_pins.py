@@ -481,6 +481,79 @@ class TimedTest(unittest.TestCase):
         self.assertGreater(len(values), 6)
         self.assertIn("gave 0 or 1", str(bench.machine.report()))
 
+    def test_what_a_listener_is_told(self):
+        # It can't tell a conflict from a floating pin, and one into the other is no change.
+        bench = self.listening()
+        told = [(bench.read("CHANGESA"), bench.read("HEARDA"))]
+        steps = (
+            lambda pin: pin.drive(1),
+            lambda pin: bench.write("PDR0", 0x00),
+            lambda pin: bench.write("DDR0", 0x40, allow=CLASH),  # a conflict
+            lambda pin: pin.pull(None),
+            lambda pin: pin.release(),  # the port's 0 alone
+            lambda pin: bench.write("DDR0", 0x00),  # it floats
+            lambda pin: pin.drive(0),
+        )
+        for step in steps:
+            step(bench.pin("P06"))
+            told.append((bench.read("CHANGESA", allow=CLASH), bench.read("HEARDA", allow=CLASH)))
+        self.assertEqual(told, [(0, 0), (1, 1), (1, 1), (2, 3), (2, 3), (3, 0), (4, 3), (5, 0)])
+    def test_from_a_conflict_to_a_floating_pin(self):
+        # Two pins of one port are one wire and driven against each other, until one write lets
+        # both go. Nothing decided the level before, and nothing does now.
+        bench = Bench("test")
+        bench.wire("P06", "P07")
+        bench.write("PDR0", 0x40)
+        bench.write("INA", 0x01)
+        bench.write("DDR0", 0xC0, allow=CLASH)
+        bench.write("DDR0", 0x00, allow=CLASH)
+        self.assertEqual(bench.pin("P06").level, None)
+        self.assertEqual((bench.read("CHANGESA"), bench.read("HEARDA")), (0, 0))
+
+    def test_a_sample_in_a_conflict(self):
+        # It is a conflict, and not a floating pin besides.
+        bench = Bench("test")
+        bench.write("DLYLA", 1)
+        bench.write("DDR0", 0x40)
+        bench.pin("P06").drive(1, at=bench.time_ps + CYCLE - 1)
+        bench.write("SLOT0A", SAMPLE)
+        with self.assertRaisesRegex(StopError, "pin-conflict"):
+            bench.idle(1)
+        self.assertEqual(bench.read("COUNTA", allow=CLASH), 1)
+        bench.pin("P06").release()
+        bench.idle(1)
+
+    def test_a_conflict_that_comes_back(self):
+        # It begins again at the time at which it ends for good, but it has lasted before.
+        bench = Bench("test")
+        bench.write("DDR0", 0x01)
+        pin, start = bench.pin("P00"), bench.time_ps
+        for offset, level in ((10, 1), (20, None), (30, 1), (30, None)):
+            pin.release(at=start + offset) if level is None else pin.drive(level, at=start + offset)
+        with self.assertRaisesRegex(StopError, "pin-conflict"):
+            bench.idle(1)
+        bench.idle(1)
+
+    def test_a_conflict_comes_before_a_limit(self):
+        m = chip("MOV 0x01,#1\nNOP\nNOP")
+        m.pin("P00").drive(1)
+        self.assertEqual(m.run(max_cycles=4).reason, "pin-conflict")
+        m = chip("MOV 0x01,#1\nNOP\nNOP")
+        m.pin("P00").drive(1)
+        self.assertEqual(m.run(max_instructions=1).reason, "pin-conflict")
+
+    def test_an_event_moves_a_pin_that_is_read(self):
+        # Assumption 16, though neither block has to do with what the other one does.
+        # Nobody attends to PA0: the board leaves it alone, and the second block doesn't listen.
+        source = "MOV 0x11,#{}\nMOV 0x12,#0xb0\n" + 8 * "NOP\n" + "MOV 0x12,#0xb0\nMOV A,0x2B\n"
+        for delay, marks in ((1, 1), (2, 1), (3, 1), (4, 0), (5, 0)):
+            m = chip(source.format(delay) + 4 * "NOP\n")
+            m.run(max_instructions=11)
+            self.assertEqual((m.pin("PA0").output, m.assumed.get(16, 0)), (1, 0))
+            m.run(max_instructions=5)
+            self.assertEqual((m.pin("PA0").output, m.reg.a & 0xFF), (0, 1))
+            self.assertEqual(m.assumed.get(16, 0), marks, delay)
+
     def test_a_conflict_that_is_over(self):
         m = chip("MOV 0x19,#0x81\nDIVU A\nMOV 0x19,#0x80\nNOP")
         m.reg.a = 1
@@ -582,6 +655,31 @@ class DeviceTest(unittest.TestCase):
         self.assertEqual(order[:3], [("both", "P00", 0), ("both", "P01", 0), ("one", "P01", 0)])
         self.assertEqual([level for name, _, level in order if name == "one"], [0, 1, None])
         self.assertEqual(len(order), 9)
+
+    def test_several_devices_in_order_of_time(self):
+        # Two pins move in turn during one long instruction.
+        order = []
+
+        class Noting:
+            def on_pin(self, machine, change):
+                order.append((change.time_ps, change.pin))
+
+        m = chip("""
+            MOV 0x11,#8
+            MOV 0x12,#0xb8
+            MOV 0x11,#5
+            MOV 0x13,#0xb8
+            DIVU A
+            NOP
+        """)
+        m.reg.a = 1
+        m.attach(Noting(), "PA0")
+        m.attach(Noting(), "PA1")
+        m.run(max_instructions=6)
+        self.assertGreater(len(order), 4)
+        self.assertEqual(order, sorted(order))
+        self.assertEqual({pin for _, pin in order}, {"PA0", "PA1"})
+        self.assertNotEqual([pin for _, pin in order], sorted(pin for _, pin in order))
 
     def test_an_answer_with_a_delay(self):
         m = chip("MOV 0x1A,#1\n" + self.PROGRAM.replace("MOV A,0x1B", "MOV A,0x1C"))
