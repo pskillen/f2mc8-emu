@@ -91,8 +91,8 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
         w->detail = WTE;
         return false;
     }
-    if ((access->value & WTE) != FEED || s->hardware)
-        return true;
+    if (s->started && (s->hardware || (access->value & WTE) != FEED))
+        return true;                   /* that changes no bit, p. 103 and 109 */
     if (s->started && select != s->select) {
         w->reason = F2MC8_STOP_RESERVED_SETTING;       /* p. 107 and 109 */
         w->detail = select ^ s->select;
@@ -121,14 +121,15 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
 
     (void)w;
     (void)reg;
-    if ((value & WTE) != FEED)
-        return;                        /* that has no effect, p. 108 */
     if (s->started) {
-        s->count = 0;                  /* the clock that it counts runs on */
+        if ((value & WTE) == FEED)
+            s->count = 0;              /* the clock that it counts runs on */
         return;
     }
+    /* p. 105 selects the clock first. Any value but the key only does that. */
     s->select = value & (CS | CSP);
-    start(m, u, s);
+    if ((value & WTE) == FEED)
+        start(m, u, s);
 }
 
 static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)

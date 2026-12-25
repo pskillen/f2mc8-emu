@@ -65,8 +65,9 @@ safe (p. 104):
 | 010 | 2^19 cycles of the source clock | half of that |
 | xx1 | 2^16 cycles of the sub-CR clock | 655 ms to 1.31 s at 100 kHz; 437 ms to 2.62 s over all chips |
 
-- The first write of 5 to the low four bits starts it, each later one clears it. Any other value
-  there has no effect at all.
+- The first write of 5 to the low four bits starts it, each later one clears it. With any other
+  value there, a write selects the clock as long as no watchdog runs, and does nothing once one
+  does (p. 105-109). The clock in the write that starts it is the one that counts.
 - Clearing the time-base timer clears a watchdog that counts from it, and the clock too, so the
   reset then comes two whole periods later (p. 98). One on the sub-CR clock isn't touched.
 - While the processor sleeps it is cleared and stands still, unless the hardware started it with

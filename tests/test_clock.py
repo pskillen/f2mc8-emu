@@ -720,13 +720,15 @@ class WatchdogTest(ClockCase):
             bench.write("WDTC", FEED, cycles=4, allow="reset")
             self.assertEqual(bench.machine.reset_ps, late * (AWAKE + 2 * 262_144 * US))
 
-    def test_only_0101_does_anything(self):
+    def test_only_0101_starts_or_feeds_it(self):
+        # p. 105-109. Before that a write selects the clock, and afterwards it changes nothing.
         bench = Bench()
         for value in range(0x100):
-            if value & 0x0F != FEED:
+            if value & 0x0F != FEED and value & 0xA0 != 0x80:
                 bench.write("WDTC", value)
-                self.assertEqual(bench.read("WDTC"), 0)
+                self.assertEqual(bench.read("WDTC"), value & 0xE0)
         bench.idle(ms=2000)
+        self.assertEqual(bench.machine.reset_ps, 0)
         bench.write("WDTC", 0x40 | FEED)
         bench.idle(ms=100)
         for value in range(0x100):
@@ -737,10 +739,23 @@ class WatchdogTest(ClockCase):
         # 2,000 ms after 604 µs is between edges 15 and 16 of 131.072 ms.
         self.assertEqual(reset, AWAKE + 17 * 131_072 * US)
 
+    def test_the_clock_selected_first(self):
+        # p. 105 has it as a step of its own, and p. 107 has all bits written together: the
+        # write that starts the watchdog counts.
+        for first, second, period in ((0x40, 0x40, 131_072), (0x40, 0x00, 262_144),
+                                      (0xE0, 0x40, 131_072), (0x00, CSP, 655_360)):
+            bench = Bench()
+            bench.write("WDTC", first)
+            self.assertEqual(bench.read("WDTC"), first)
+            bench.write("WDTC", second | FEED)
+            self.assertEqual(bench.read("WDTC"), second)
+            self.assertEqual(self.reset_of(bench, 2 * SECOND), AWAKE + 2 * period * US)
+
     def test_what_is_refused(self):
         bench = Bench()
         for select in (0x80, 0xC0):
-            self.refused(bench, "WDTC", select | FEED, "unbuilt-mode", 0x80)
+            for key in range(0x10):
+                self.refused(bench, "WDTC", select | key, "unbuilt-mode", 0x80)
         with self.assertRaises(StopError) as caught:
             bench.read("WDTC", rmw=True)
         self.assertEqual(caught.exception.stop.reason, "reserved-setting")
@@ -814,9 +829,17 @@ class WatchdogTest(ClockCase):
                 bench.write("WDTC", 0x8F)
                 self.assertEqual(bench.read("WDTC"), 0x30)
                 self.assertEqual(self.reset_of(bench, 2 * SECOND), AWAKE + 2 * 655_360 * US)
-                # It starts again by itself.
+                # It starts again by itself. After its first edge only the right key feeds it.
                 again = bench.time_ps - 28 * US
                 bench.idle(ms=700)
+                start = bench.machine.snapshot()
+                for value in range(0x100):
+                    if value & 0x0F != FEED:
+                        bench.write("WDTC", value)
+                self.assertEqual(bench.read("WDTC"), 0x30)
+                self.assertEqual(self.reset_of(bench, again + 2 * SECOND),
+                                 again + 2 * 655_360 * US)
+                bench.machine.restore(start)
                 bench.write("WDTC", FEED)
                 self.assertEqual(self.reset_of(bench, again + 2 * SECOND),
                                  again + 3 * 655_360 * US)
@@ -1039,8 +1062,6 @@ class AllValuesTest(ClockCase):
                 return "unbuilt-mode", stops
             return 0x11 | value & 0x04 | (0x22 if value & 2 else 0)
         if name == "WDTC":
-            if value & 0x0F != FEED:
-                return 0
             return ("unbuilt-mode", 0x80) if value & 0xA0 == 0x80 else value & 0xE0
         if name == "CRTDA":
             changed = value & 0x1F

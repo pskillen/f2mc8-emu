@@ -571,15 +571,22 @@ IN_THE_CLOCKS = [
           "    if (s->count != 0) {",
           "    if (s->count == 0) {"),
     Fault("feeding the watchdog restarts its clock", WDT,
-          "        s->count = 0;                  /* the clock that it counts runs on */\n",
-          "        s->count = 0;\n"
+          "        if ((value & WTE) == FEED)\n"
+          "            s->count = 0;              /* the clock that it counts runs on */\n",
+          "        if ((value & WTE) != FEED)\n            return;\n        s->count = 0;\n"
           "        f2mc8_book(m, u, 0, f2mc8_now(m) + (f2mc8_edge_time(m, "
           "count_clock(s), s->edge + 1) -\n"
           "                                           f2mc8_edge_time(m, "
           "count_clock(s), s->edge)));\n"),
     Fault("any value feeds the watchdog", WDT,
-          "    if ((value & WTE) != FEED)\n        return;",
-          "    if ((value & WTE) != FEED && !s->started)\n        return;"),
+          "        if ((value & WTE) == FEED)\n            s->count = 0; ",
+          "            s->count = 0; "),
+    Fault("a clock selected before the watchdog starts is dropped", WDT,
+          "    s->select = value & (CS | CSP);\n    if",
+          "    if ((value & WTE) == FEED)\n        s->select = value & (CS | CSP);\n    if"),
+    Fault("a wrong key feeds a watchdog started by hardware", WDT,
+          "        if ((value & WTE) == FEED)\n            s->count = 0; ",
+          "        if ((value & WTE) == FEED || s->hardware)\n            s->count = 0; "),
     Fault("the first 0101 doesn't start the watchdog", WDT,
           "    s->started = 1;",
           "    s->started = s->hardware != 0;"),
