@@ -320,6 +320,7 @@ class ProgramTest(unittest.TestCase):
             ("x = 5\nMOV A,x", "05 05"),
             ("MOV A,x\n.org 5\nx:", "60 00 05"),  # not known yet, so extended
             ("JMP 5", "21 00 05"),
+            ("equ = 5\nJMP equ + 1", "21 00 06"),  # equ is a name like any other
             ("JMP ext(5)", "21 00 05"),
         ):
             with self.subTest(text):
@@ -334,6 +335,10 @@ class ErrorTest(unittest.TestCase):
             (".ascii 1", r"no directive \.ascii"),
             ("RET A", "RET doesn't take that; there is RET$"),
             ("SETB 1", "there is SETB dir:b$"),
+            ("BEQ", "^line 2: BEQ: BEQ doesn't take that; there is BEQ rel$"),
+            ("bne #1", "BNE doesn't take that; there is BNE rel$"),
+            ("x equ 5", "there is no equ; write x = 5$"),
+            ("Two\tEQU  1 + 1 ; 2", "there is no equ; write Two = 1 \\+ 1$"),
             ("CALLV", "there is CALLV #0 to #7$"),
             ("MOVW A,R0", "MOVW doesn't take that"),
             ("INC R8", "INC doesn't take that; there is INC Ri$"),

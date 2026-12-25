@@ -142,13 +142,14 @@ _MNEMONICS = {key[0] for key in _BY_KINDS}
 _FIXED = {kind for key in _BY_KINDS for kind in key[1:]} - {"address", "#", "dir:b", "@IX+off"}
 
 
-def _usage(mnemonic):
-    """The operands that a mnemonic takes, for an error."""
+def _usage(written):
+    """The operands that a mnemonic takes, for an error. The name stays as it was written."""
+    mnemonic = ALIASES.get(written, written)
     found = []
     for name in NAMES:
         if name and name.split()[0] == mnemonic:
             text = re.sub(r"dir:\d", "dir:b", re.sub(r"#\d$", "#0 to #7", name))
-            text = re.sub(r"\bR\d", "Ri", text)
+            text = re.sub(r"\bR\d", "Ri", text).replace(mnemonic, written, 1)
             if text not in found:
                 found.append(text)
     return "; ".join(found)
@@ -354,6 +355,9 @@ class _Assembler:
             self.define(constant[1], self.known(constant[2]))
         elif text:
             word, *rest = text.split(None, 1)
+            equ = rest and re.fullmatch(r"equ\s+(.+)", rest[0], re.IGNORECASE)
+            if equ and ALIASES.get(word.upper(), word.upper()) not in _MNEMONICS:
+                raise _Wrong(f"there is no equ; write {word} = {equ[1]}")
             operands = [part.strip() for part in rest[0].split(",")] if rest else []
             if "" in operands:
                 raise _Wrong("an operand is missing beside a comma")
@@ -412,10 +416,10 @@ class _Assembler:
         else:
             raise _Wrong(f"there is no directive {word}; there are .org, .db and .dw")
 
-    def instruction(self, mnemonic, operands):
-        mnemonic = ALIASES.get(mnemonic, mnemonic)
+    def instruction(self, written, operands):
+        mnemonic = ALIASES.get(written, written)
         if mnemonic not in _MNEMONICS:
-            raise _Wrong(f"there is no instruction {mnemonic}")
+            raise _Wrong(f"there is no instruction {written}")
         kinds, texts = [], []
         for operand in operands:
             kind, text = _read_operand(operand)
@@ -423,7 +427,7 @@ class _Assembler:
             texts += text
         forms = _BY_KINDS.get((mnemonic, *kinds))
         if forms is None:
-            raise _Wrong(f"{mnemonic} doesn't take that; there is {_usage(mnemonic)}")
+            raise _Wrong(f"{written} doesn't take that; there is {_usage(written)}")
         if "dir" in forms or "ext" in forms:
             form, texts[0] = self.choose(forms, texts[0])  # no value comes before an address
             forms = {None: form}
