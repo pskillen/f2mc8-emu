@@ -1,9 +1,9 @@
 # How the emulator is checked
 
-There is no real chip behind any of this yet, and no other emulator or simulator is
-used for comparison. So the processor is checked in several ways that fail for different reasons, and this
-page says what each can and can't show. What is simplified in the chip around the
-processor is in [`blocks.md`](blocks.md).
+There is no real chip behind any of this yet, and no other emulator or simulator is used
+for comparison. So the processor is checked in several ways that fail for different
+reasons, and this page says what each can and can't show. What is simplified in the chip
+around the processor is in [`blocks.md`](blocks.md).
 
 ## The processor
 
@@ -23,7 +23,8 @@ measurements on a chip can settle that.
 [`ref/refcpu.py`](../ref/refcpu.py) is a slow, plain model of the processor that shares
 no code or table with the emulator. The emulator's core was written by one AI model,
 and the second model by one of another vendor. It had the published documents and a
-description of the interface, and never saw the core.
+description of the interface, and never saw the core. It was revised once by the same
+model, after a check against the documents that sent back questions with page numbers.
 
 Where the documents don't settle something, the second model says so in its result in
 most cases, instead of choosing quietly. It names no doubt about H after CMP, CMPW,
@@ -44,11 +45,12 @@ The states lean to where mistakes are likely: carries, page ends, bank pointers,
 over FFFF, stacks at the ends of RAM and over 0078, code that overwrites itself.
 
 **Open points aren't skipped.** For each, a rule in the script names the entry of the
-[assumptions](assumptions.md) that settles it, and works out from its text what the
-core must do. The core must do exactly that. It must also mark the entries of the rules
-that the step uses, and no others; only the marks for the flag H are left out. The run
-prints how often each rule was used and how often it changed the second model's result.
-A point without a rule fails, and so does a long run in which a rule was never used. The rules that change a result are these:
+[assumptions](assumptions.md) that settles it, and works out from its text what the core
+must do. The core must do exactly that. It must also mark the entries of the rules that
+the step uses, and no others; only the marks for the flag H are left out. The run prints
+how often each rule was used and how often it changed the second model's result. A point
+without a rule fails, and so does a long run in which a rule was never used. The rules
+that change a result are these:
 
 | Rule | Assumption |
 |---|---|
