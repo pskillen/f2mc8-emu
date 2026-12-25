@@ -580,6 +580,23 @@ class CallTest(unittest.TestCase):
             m.call(0x0000, sp=0x400)
         self.assertEqual(everything(m), before)
 
+    def test_an_interrupted_call_stays_in_the_routine(self):
+        m = self.machine(PUSHW_A, NOP * 200, b"\x50", RET)
+        before, take = m.instructions, m._take_log
+
+        def interrupted():
+            take()
+            if m.instructions > before:
+                raise KeyboardInterrupt
+
+        with unittest.mock.patch.object(m, "_take_log", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                m.call(self.ROUTINE, a=0x1234, sp=0x400, max_cycles=100)
+        self.assertGreater(m.reg.pc, self.ROUTINE)
+        self.assertEqual((m.reg.sp, m.ram[0x3FC:0x400]), (0x3FC, b"\x12\x34\0\0"))
+        m.run_until(pc=0x0000)
+        self.assertEqual((m.reg.a, m.reg.sp), (0x1234, 0x400))
+
     def test_a_routine_that_doesnt_return(self):
         m = self.machine(PUSHW_A, jump(self.ROUTINE + 1))
         with self.assertRaisesRegex(StopError, "cycle-limit.*instead of returning from a000"):

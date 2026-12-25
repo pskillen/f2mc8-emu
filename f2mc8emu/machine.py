@@ -425,6 +425,9 @@ class Machine:
 
         Registers that aren't given keep their values. Afterwards PC is what it was.
         If the routine doesn't return, StopError is raised and the machine stays there.
+        An interrupt from the keyboard also leaves PC and SP as they are in the routine, with
+        the return address 0000 on the stack. Set both before you use the machine again, or
+        finish the routine with run_until(pc=0x0000).
         """
         if _address(addr) == 0x0000:
             raise ValueError("there is no routine at 0000: it is the address that call returns to")
