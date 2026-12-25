@@ -24,11 +24,14 @@ from tests.compare import part_of
 ROOT = Path(__file__).resolve().parent.parent
 CPU, MACHINE, ACCESS, HEADER = "src/cpu.c", "src/machine.c", "src/access.c", "src/machine.h"
 CHIP, ISA = "src/chips/mb95630h.c", "isa/f2mc8fx.toml"
+CLOCK, SCHED, PORT = "src/clock.c", "src/sched.c", "src/blocks/port.c"
+LEVELS = "src/blocks/interrupts.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
     "comparison": ["-m", "tests.compare", "--steps", "200000"],
-    "other tests": ["-m", "unittest", "tests.test_machine", "tests.test_running"],
+    "other tests": ["-m", "unittest", "tests.test_machine", "tests.test_running",
+                    "tests.test_time"],
 }
 PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
@@ -80,8 +83,8 @@ IN_THE_PROCESSOR = [
     Fault("MOVW @A,T stores the low byte twice", CPU,
           "store(m, w, next, where, (uint8_t)(m->t >> 8));",
           "store(m, w, next, where, (uint8_t)m->t);"),
-    Fault("a write to 0078 loses DP", ACCESS, "        m->psh = value;\n        return;",
-          "        m->psh = value & 0xF8;\n        return;"),
+    Fault("a write to 0078 loses DP", CPU, "            m->psh = value;",
+          "            m->psh = value & 0xF8;"),
     Fault("a read of 0078 gives the byte behind it", ACCESS,
           "    if (addr == PSH_ADDRESS)\n        return m->psh;",
           "    if (addr == PSH_ADDRESS)\n        return m->mem[addr];"),
@@ -155,13 +158,14 @@ IN_THE_PROCESSOR = [
     Fault("every vector is one word too low", CPU,
           "(0xFFFA - 2 * request)", "(0xFFF8 - 2 * request)"),
     Fault("of equal levels the highest number wins", CPU,
-          "m->levels[n] < limit) {\n            best = n;\n            limit = m->levels[n];",
-          "m->levels[n] < limit) {\n            best = n;\n            limit = m->levels[n] + 1u;"),
+          "n = 0;\n\n    while (!(requests >> n & 1))\n        n++;",
+          "n = REQUESTS - 1;\n\n    while (!(requests >> n & 1))\n        n--;"),
     Fault("a level equal to IL is taken", CPU,
-          "m->levels[n] < limit) {", "m->levels[n] <= limit) {"),
-    Fault("I is ignored", CPU, "m->requests == 0 || !(ccr & CCR_I)", "m->requests == 0"),
-    Fault("request 23 is never seen", CPU, "for (n = 0; n < REQUESTS; n++) {",
-          "for (n = 0; n < REQUESTS - 1; n++) {"),
+          "level < limit; level++", "level <= limit; level++"),
+    Fault("I is ignored", CPU, "if (!(ccr & CCR_I))", "if (false)"),
+    Fault("the level of request 23 is never seen", CPU,
+          "for (n = 0; n < REQUESTS; n++)\n        f2mc8_set_level",
+          "for (n = 0; n < REQUESTS - 1; n++)\n        f2mc8_set_level"),
     Fault("an entry leaves IL alone", CPU,
           "m->ccr = (uint8_t)((m->ccr & ~CCR_IL) | m->levels[request] << CCR_IL_SHIFT);", ""),
     Fault("an entry clears I", CPU, "(m->ccr & ~CCR_IL) | m->levels",
@@ -177,8 +181,9 @@ IN_THE_PROCESSOR = [
           "(uint16_t)(m->sp - 1 - next) < 2"),
     # Marks: a false one for each assumption whose marks are compared
     Fault("a request that I or IL let through before is marked", CPU,
-          "(CCR_I | CCR_IL)) &&\n        request_taken(m, m->ccr_before) != request)",
-          "(CCR_I | CCR_IL)))"),
+          "|| m->levels_moved) &&\n        request_taken(m, m->levels_moved ? m->at_level_before "
+          ": m->at_level, m->ccr_before) !=\n            request)",
+          "|| m->levels_moved))"),
     Fault("a store three bytes ahead is marked", CPU, "(uint16_t)(addr - next) < 2",
           "(uint16_t)(addr - next) < 3"),
     Fault("DAA marks a line of its table", CPU,
@@ -199,8 +204,8 @@ IN_THE_PROCESSOR = [
     Fault("the doubt after an entry never ends", CPU,
           "    m->entered = 0;\n    return true;", "    return true;"),
     Fault("a mode byte of 00 is marked", CPU,
-          "        assume(&w, ASSUME_MODE_BYTE);\n    }",
-          "    }\n    assume(&w, ASSUME_MODE_BYTE);"),
+          "        assume(w, ASSUME_MODE_BYTE);\n    }",
+          "    }\n    assume(w, ASSUME_MODE_BYTE);"),
     Fault("a new DP is marked at R0 to R7", CPU, "if ((m->psh ^ m->psh_before) >> PSH_RP_SHIFT)",
           "if (m->psh != m->psh_before)"),
     Fault("the bank that RETI brings back is marked", CPU,
@@ -210,10 +215,10 @@ IN_THE_PROCESSOR = [
     Fault("a reset leaves SP alone", CPU, "m->a = m->t = m->ix = m->ep = m->sp = 0;",
           "m->a = m->t = m->ix = m->ep = 0;"),
     Fault("a reset doesn't read the mode byte first", CPU,
-          "    m->mode = read_byte(m, &w, MODE_ADDRESS, false);\n"
-          "    m->pc = read_word(m, &w, 0xFFFE, 0xFFFF);",
-          "    m->pc = read_word(m, &w, 0xFFFE, 0xFFFF);\n"
-          "    m->mode = read_byte(m, &w, MODE_ADDRESS, false);"),
+          "    m->mode = read_byte(m, w, MODE_ADDRESS, false);\n    m->step_pc = m->pc;\n"
+          "    m->pc = read_word(m, w, 0xFFFE, 0xFFFF);",
+          "    m->step_pc = m->pc;\n    m->pc = read_word(m, w, 0xFFFE, 0xFFFF);\n"
+          "    m->mode = read_byte(m, w, MODE_ADDRESS, false);"),
     Fault("mode bytes 01 to FE start", CPU, "if (m->mode != 0) {", "if (m->mode == 0xFF) {"),
     Fault("the I/O area ends at 1000", CPU, "addr >= 0x0F80 && addr < 0x1000",
           "addr >= 0x0F80 && addr <= 0x1000"),
@@ -223,29 +228,72 @@ IN_THE_PROCESSOR = [
 
 AROUND_IT = [
     Fault("a run goes one step past its cycle limit", CPU,
-          "m->cycles - first_cycle >= limits.max_cycles",
-          "m->cycles - first_cycle > limits.max_cycles"),
+          "m->cycles + m->slept >= last_cycle", "m->cycles + m->slept > last_cycle"),
     Fault("a breakpoint ignores the stack pointer", CPU,
           "(!(limits.flags & F2MC8_RUN_STOP_SP) || m->sp == limits.stop_sp)", "true"),
     Fault("a push at the stack floor stops", CPU, "if (addr < m->stack_floor)",
           "if (addr <= m->stack_floor)"),
     Fault("the mark for H is lost", CPU, "        assume(w, m->h_doubt);", "        (void)w;"),
-    Fault("PDR0 and DDR0 change places", CHIP, "0xFF, 0x00, 0x0000, 0x0001}",
-          "0xFF, 0x00, 0x0001, 0x0000}"),
-    Fault("ILR0 is 00 after a reset", CHIP, 'R(0x0079, "ILR0", 0xFF)', 'R(0x0079, "ILR0", 0x00)'),
-    Fault("a pin reset clears WATR", CHIP, 'KEPT(0x0005, "WATR", 0xFF, 0xFF)',
-          'KEPT(0x0005, "WATR", 0xFF, 0x00)'),
+    Fault("PDR0 and DDR0 change places", CHIP,
+          'PORT_DATA + 2 * n), \\\n    B(addr + 1, "DDR" name, 0x00, PORT, PORT_DIRECTION +',
+          'PORT_DIRECTION + 2 * n), \\\n    B(addr + 1, "DDR" name, 0x00, PORT, PORT_DATA +'),
+    Fault("WICR is 00 after a reset", CHIP, 'R(0x0FEF, "WICR", 0x40)', 'R(0x0FEF, "WICR", 0x00)'),
+    Fault("a pin reset clears WATR", CHIP, 'ROW(0x0005, "WATR", 0xFF, 0x00, 0xFF',
+          'ROW(0x0005, "WATR", 0xFF, 0x00, 0x00'),
     Fault("the MB95F636K has 2 KB of RAM", CHIP, 'MEMBER("mb95f636k", 0x048F',
           'MEMBER("mb95f636k", 0x088F'),
-    Fault("P12 is driven high", CHIP, "{'1', 0xFF, 0x04,", "{'1', 0xFF, 0x00,"),
-    Fault("reading a pin gives the data bit", ACCESS, "        if (rmw)\n            return true;",
-          "        if (rmw || w != NULL)\n            return true;"),
+    Fault("P12 is driven high", CHIP, "{'1', 0xFF, 0x04}", "{'1', 0xFF, 0x00}"),
+    Fault("reading a pin gives the data bit", PORT, "|| access->rmw)",
+          "|| access->rmw || w != NULL)"),
     Fault("a write to flash is lost without a word", ACCESS,
           "    case F2MC8_MEM_FLASH:\n        w->reason = F2MC8_STOP_UNBUILT;\n"
           "        return false;",
           "    case F2MC8_MEM_FLASH:\n        return true;"),
     Fault("log entries are stamped with extras in both counts", ACCESS,
           "entry->cycles = m->cycles;", "entry->cycles = m->cycles_with_extras;"),
+    # Time
+    Fault("the remainder of the time is dropped", HEADER, "m->rest %= m->parts;", "m->rest = 0;"),
+    Fault("the time of a past cycle is rounded up", CLOCK,
+          "(n * m->part - m->rest + m->parts - 1) / m->parts",
+          "(n * m->part - m->rest) / m->parts"),
+    Fault("extras never drive time", CPU, "m->time_with_extras ? w->info.extras : 0", "0"),
+    Fault("a power-on waits for the faster oscillator", CLOCK,
+          "sub_cr > main_cr ? sub_cr : main_cr", "sub_cr < main_cr ? sub_cr : main_cr"),
+    Fault("the prescaler is a cycle early", CLOCK, "return tick >> clock;",
+          "return (tick + 1) >> clock;"),
+    # Events
+    Fault("at one time the last slot goes first", SCHED, "m->due[n] < m->next_due",
+          "m->due[n] <= m->next_due && m->due[n] != NEVER"),
+    Fault("an event acts at the end of the instruction", HEADER,
+          "return m->event_ps != NEVER ? m->event_ps : m->time_ps;", "return m->time_ps;"),
+    Fault("the log isn't put in order", SCHED, "m->log_count > own && own > w->log_start",
+          "own > LOG_SIZE"),
+    Fault("an event in an instruction that uses its block isn't marked", SCHED,
+          "if (w->touched >> (n / SLOTS) & 1)", "if (false)"),
+    Fault("taking an event back when it is due isn't marked", SCHED, "m->overtaken = true;",
+          "m->overtaken = false;"),
+    # Requests
+    Fault("taking a request clears it", CPU, "    m->interrupts++;",
+          "    m->interrupts++;\n    m->requests &= ~(1u << request);"),
+    Fault("one line lowers a request that two hold", SCHED, "if (m->holding[request] != 0)",
+          "if (up)"),
+    Fault("requests are urgent after a reset", LEVELS, "f2mc8_state(m, u), reg, 0xFF)",
+          "f2mc8_state(m, u), reg, 0x00)"),
+    Fault("the levels in a register are in reverse", LEVELS, "value >> 2 * i & 3",
+          "value >> (6 - 2 * i) & 3"),
+    Fault("a request that a new level lets through isn't marked", CPU,
+          "(CCR_I | CCR_IL)) || m->levels_moved) &&", "(CCR_I | CCR_IL))) &&"),
+    Fault("a request of level 3 ends a sleep", HEADER, "m->requests & ~m->at_level[3]",
+          "m->requests"),
+    # The doubt about H that goes through an interrupt
+    Fault("an entry is taken for a use of H", CPU,
+          "m->h_doubt != 0 && !f2mc8_stack_doubt(m, (uint16_t)(m->sp + 1), m->h_doubt)",
+          "m->h_doubt != 0"),
+    Fault("RETI forgets the doubt about H", CPU, "m->h_doubt = doubt_back;", "m->h_doubt = 0;"),
+    Fault("a routine that reads the stacked H isn't marked", CPU,
+          "        assume(w, f2mc8_doubt_at(m, addr));", "        (void)w;"),
+    Fault("a new byte over the stacked H keeps the doubt", MACHINE,
+          "if (at >= addr && at - addr < n)", "if (at >= addr && at - addr < n && n > 1)"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
