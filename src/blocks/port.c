@@ -98,13 +98,21 @@ static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
 }
 
 /*
- * The pins that a plain read of the data shows, p. 84: an input, or one that a peripheral
- * drives. The other bits come from the latch. By the drawings, 002-04627 p. 34-52, the
- * direction alone decides: assumption 25.
+ * The pins that a plain read of the data shows: the inputs, p. 84. The other bits come from the
+ * latch, also under the output of a peripheral. The drawings, 002-04627 p. 34-54, have the
+ * direction alone decide: assumption 25.
  */
 static uint8_t shown(const f2mc8 *m, const struct ports *s, uint32_t n)
 {
-    return m->chip->ports[n].pins & ((uint8_t)~s->direction[n] | f2mc8_claimed(m, n));
+    return m->chip->ports[n].pins & (uint8_t)~s->direction[n];
+}
+
+/* Where that reads otherwise than the level of a pin that a peripheral drives. */
+static bool hides_an_output(const f2mc8 *m, const struct ports *s, uint32_t n)
+{
+    const uint8_t both = s->direction[n] & f2mc8_claimed(m, n);
+
+    return both != 0 && ((f2mc8_peek_pins(m, n, both) ^ s->data[n]) & both);
 }
 
 __attribute__((noinline)) static uint8_t peek_data(const f2mc8 *m, const struct ports *s,
@@ -137,11 +145,9 @@ __attribute__((noinline)) static bool admit_read(const f2mc8 *m, const struct us
     const uint32_t n = reg / 2;
 
     if (reg < PORT_PULL_UP && reg % 2 == PORT_DATA) {
-        const uint8_t both = shown(m, s, n) & s->direction[n];
-
         if (!f2mc8_admit_pins(m, w, n, shown(m, s, n)))
             return false;
-        if (both != 0 && ((f2mc8_peek_pins(m, n, both) ^ s->data[n]) & both))
+        if (hides_an_output(m, s, n))
             f2mc8_rests_on(w, ASSUME_LATCH_OR_PIN);
     }
     if (peek(m, u, reg, false) & (uint8_t)~bits_of(m, reg))

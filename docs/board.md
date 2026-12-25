@@ -72,9 +72,13 @@ A plain read of a data register, such as `MOV A,PDR0`, has for each bit
 
 | if the pin | the bit is |
 |---|---|
-| is an output of the port, with its direction bit at 1 | what was last written to it, even if the board shorts the pin |
-| is an input, or an output that a peripheral drives | the pin's level (MN702-00009 p. 84) |
+| has its direction bit at 1 | what was last written to it, even if the board shorts the pin |
+| has its direction bit at 0, whether it is an input or a peripheral drives it | the pin's level (MN702-00009 p. 84) |
 | is an input that is switched off | 0, whatever the level is, and also if it floats |
+
+So a program that wants to see the output of a peripheral, such as a timer, leaves the direction
+bit at 0. With a 1 there the two documents don't agree, and a read that hides another level counts
+as [assumption 25](assumptions.md).
 
 SETB and CLRB get what was last written, for all bits (p. 84). BBC and BBS only look, so they
 read like MOV.

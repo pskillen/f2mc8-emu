@@ -344,11 +344,13 @@ and titles below, and says which of them a test should worry about.
 ### 25. A pin that a peripheral drives, read while its direction bit is 1
 
 - **Open:** what a plain read of the port's data register shows. MN702-00009 p. 84 says that
-  the output of a peripheral can be read there. In the drawings of the ports (002-04627
-  p. 34-54) a direction bit of 1 selects the stored data bit, whoever drives the pin.
-- **Choice:** the level of the pin.
-- **Why:** the text speaks of just this case, and the drawings leave other things out.
-- **Marked when:** such a read shows something else than the stored bit.
+  the output of a peripheral can be read there, without a word on the direction bit. In the
+  drawings of the ports (002-04627 p. 34-54) a direction bit of 1 selects the stored data bit,
+  whoever drives the pin.
+- **Choice:** the stored bit. With the direction bit at 0 the read shows the pin.
+- **Why:** then both documents can be right, as the direction bits are 0 after a reset and a
+  peripheral's output doesn't need them. With the pin's level the drawings would be wrong.
+- **Marked when:** the stored bit differs from the pin's level in such a read.
 - **Chip test:** have a timer toggle its output with the direction bit at 1 and the data bit at
   0, and read the port in a loop.
 

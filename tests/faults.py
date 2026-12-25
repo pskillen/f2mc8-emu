@@ -480,11 +480,12 @@ AROUND_IT = [
 ]
 
 IN_THE_PORTS = [
-    Fault("a plain read gives the latch while a peripheral has the pin", PORT,
-          "((uint8_t)~s->direction[n] | f2mc8_claimed(m, n))", "(uint8_t)~s->direction[n]"),
+    Fault("a plain read gives the pin while a peripheral has it, whatever the direction", PORT,
+          "    return m->chip->ports[n].pins & (uint8_t)~s->direction[n];",
+          "    return m->chip->ports[n].pins & ((uint8_t)~s->direction[n] | f2mc8_claimed(m, n));"),
     Fault("a plain read gives the pin also for an output of the port", PORT,
-          "((uint8_t)~s->direction[n] | f2mc8_claimed(m, n))",
-          "((uint8_t)~s->direction[n] | f2mc8_claimed(m, n) | 0xFF)"),
+          "    return m->chip->ports[n].pins & (uint8_t)~s->direction[n];",
+          "    return m->chip->ports[n].pins & ((uint8_t)~s->direction[n] | 0xFF);"),
     Fault("a bit instruction reads the pins", PORT, "    if (rmw)  ", "    if (rmw && n > PORTS)  "),
     Fault("a bit instruction stops at a floating pin", PORT, "return access->rmw || admit_read",
           "return admit_read"),

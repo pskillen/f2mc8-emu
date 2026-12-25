@@ -71,9 +71,9 @@ static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
 }
 
 /*
- * The pins that a plain read of the data shows, MN702-00009 p. 84: an input, or one that a
- * peripheral has, whatever the direction. The other bits come from the latch, and for a bit
- * instruction all of them do.
+ * The pins that a plain read of the data shows: an input, or one that a peripheral has, whatever
+ * the direction, so that a test sees what became of it. The ports of a real chip give the latch
+ * there: assumption 25. The other bits come from the latch, and for a bit instruction all do.
  */
 static uint8_t shown(const f2mc8 *m, const struct use *u, const struct state *s)
 {

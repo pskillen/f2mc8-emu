@@ -221,9 +221,9 @@ class EveryValueTest(unittest.TestCase):
 class MisreadingTest(unittest.TestCase):
     """What is easily got wrong, one test each."""
 
-    def test_a_read_has_three_cases_and_a_bit_instruction_one(self):
-        # MN702-00009 p. 84: the pin of an input, the latch of an output, the pin of an output
-        # that a peripheral has; a bit instruction gets the latch each time.
+    def test_a_read_depends_on_the_direction_and_a_bit_instruction_doesnt(self):
+        # MN702-00009 p. 84, 002-04627 p. 34: the pin of an input, the latch of an output. A bit
+        # instruction gets the latch each time.
         bench = Bench("test")
         bench.write("PDR0", 0x80)
         bench.write("DDR0", 0x7F)
@@ -233,16 +233,21 @@ class MisreadingTest(unittest.TestCase):
         bench.write("DDR0", 0xFF)
         self.assertEqual((bench.read("PDR0"), bench.read("PDR0", rmw=True)), (0x80, 0x80))
         self.assertEqual(bench.machine.assumed.get(LATCH_OR_PIN, 0), 0)
-        bench.write("OUTA", 0x80)  # low
-        for direction in (0xFF, 0x7F):
-            bench.write("DDR0", direction)
-            self.assertEqual((bench.read("PDR0"), bench.read("PDR0", rmw=True)), (0x00, 0x80))
-        # With the direction bit at 1 the drawings have the latch there: assumption 25.
-        self.assertEqual(bench.machine.assumed[LATCH_OR_PIN], 1)
-        bench.write("DDR0", 0xFF)
-        bench.write("OUTA", 0x81)  # high, as the latch
-        self.assertEqual(bench.read("PDR0"), 0x80)
-        self.assertEqual(bench.machine.assumed[LATCH_OR_PIN], 1)
+
+    def test_the_output_of_a_peripheral_is_read_with_the_direction_bit_at_0(self):
+        # With a 1 there, a read of the latch that differs from the pin is assumption 25.
+        bench = Bench("test")
+        marks = 0
+        for latch, output, direction in itertools.product((0, 1), repeat=3):
+            with self.subTest(latch=latch, output=output, direction=direction):
+                bench.write("PDR0", latch << 7)
+                bench.write("DDR0", 0x7F | direction << 7)
+                bench.write("OUTA", 0x80 | output)
+                self.assertEqual(bench.pin("P07").level, output)
+                self.assertEqual(bench.read("PDR0") >> 7, latch if direction else output)
+                self.assertEqual(bench.read("PDR0", rmw=True) >> 7, latch)
+                marks += direction and latch != output
+                self.assertEqual(bench.machine.assumed.get(LATCH_OR_PIN, 0), marks)
 
     def test_a_pull_up_ends_at_a_low_output_and_not_every_pin_has_one(self):
         # MN702-00009 p. 85; 002-04627 p. 9-11 and 45.
