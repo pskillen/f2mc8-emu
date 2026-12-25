@@ -18,7 +18,8 @@ Time passes with the cycles, and a test can do something [at a given time](docs/
 [Devices](docs/board.md) written in Python can watch what the chip does to its pins and
 answer, and a program reads the answer: [`examples/keypad.py`](examples/keypad.py) has a keypad
 and a program that scans it. A machine can go back to a snapshot.
-The [clocks](docs/clocks.md), the time-base timer, sleep, resets and the watchdog work.
+The [clocks](docs/clocks.md), the time-base timer, sleep, resets and the watchdog work,
+and the [composite timers](docs/composite-timer.md) as interval timers.
 There are no other timers, serial ports or interrupts from pins yet. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`

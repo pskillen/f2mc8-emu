@@ -32,7 +32,7 @@ is where MN702-00009 starts to describe the registers.
 | Watchdog | **built**, by software and by hardware; the watch prescaler as its clock stops with `unbuilt-mode` | WDTC | 107 |
 | Watch prescaler | stops | WPCR | 120 |
 | Wild registers | stops | WREN, WROR, WRARH0, WRARL0, WRDR0, WRARH1, WRARL1, WRDR1, WRARH2, WRARL2, WRDR2 | 129 |
-| 8/16-bit composite timers | stops | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
+| 8/16-bit composite timers | **built** as interval timers; PWM, PWC, input capture, the external clock and the LIN-UART's signal stop with `unbuilt-mode`; [composite-timer.md](composite-timer.md) | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
 | External interrupts | stops | EIC00, EIC10, EIC20, EIC30, EIC01 | 184 |
 | Interrupt pin selection | stops | WICR | 193 |
 | LIN-UART | stops | SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1, BGR0 | 244 |
@@ -52,7 +52,8 @@ is where MN702-00009 starts to describe the registers.
 
 Also missing:
 
-- **interrupts from peripherals**: only the time-base timer raises a request yet;
+- **interrupts from peripherals**: only the time-base timer and the composite timers raise
+  requests yet;
 - **the reset output**: no reset pulls PF2 low, as most do on a chip ([Pins](#pins));
 - **the reset pin**: the board can drive PF2, but that doesn't reset the chip. Use
   `Machine.reset("pin")`;
