@@ -99,6 +99,7 @@ memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, th
 the clocks and the watchdog, which have 45. The other tests must catch these.
 Another 61 are in the composite timers and in how a device answers them, and only the tests of the
 timers run against them.
+Another 38 are in the UART/SIO, and only its own tests run against them.
 Another 12 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -179,6 +180,11 @@ that is read while a timer has its pin, pull-ups, and snapshots.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
+
+`tests/test_uartsio.py` has the [UART/SIO](uart-sio.md): each edge and flag by hand from the pages,
+the limits of the other side's rate from both sides, and all 256 values of each register in eight
+states. A second UART in Python, made in another way, agrees with it over 120 random sequences of
+bytes, formats, rates, gaps, disturbances and wrong frames.
 
 ## The chip around the processor
 

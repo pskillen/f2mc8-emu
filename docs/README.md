@@ -7,6 +7,7 @@
 | [`time.md`](time.md) | written | time, events, the order of things between two instructions, interrupts, sleep |
 | [`clocks.md`](clocks.md) | written | the machine clock, its waits and trim, the time-base timer, the watchdog, sleep |
 | [`composite-timer.md`](composite-timer.md) | written | the composite timers as interval timers, and what of them stops |
+| [`uart-sio.md`](uart-sio.md) | written | the UART/SIO: rates, flags, what the receiver tolerates, what stops |
 | [`assembler.md`](assembler.md) | written | the assembler for test programs, and the disassembler |
 | [`test-cases.md`](test-cases.md) | written | the format of the instruction test cases, and how to run them |
 | [`accuracy.md`](accuracy.md) | written, for the processor | how the emulator is checked, and what that can't show |
