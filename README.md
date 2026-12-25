@@ -8,12 +8,14 @@ It was written to test firmware for an MB95F636K-based handset.
 
 ## Status
 
-**Nothing runs yet.** The repository holds a build, a test and a
-library that can only report its version. There is no processor, no memory and no
-peripheral model, so it can't load or run firmware.
+**The processor runs; the chip around it doesn't exist yet.** Every F2MC-8FX
+instruction works, with its cycle count, flags and memory accesses, and so do
+interrupt entry and reset. They run on a bare processor with 64 KB of plain
+memory. There is no memory map, no peripheral and no way to load a firmware
+image, so it can't test firmware yet.
 
-The plan is a core in C99 with no dependencies, driven from a Python package
-that uses only the standard library.
+The core is C99 with no dependencies. The Python package that drives it uses only
+the standard library.
 
 ## What it isn't
 
@@ -26,7 +28,7 @@ that uses only the standard library.
 
 ## What a passing test will and won't prove
 
-Once there is something to run, a passing test will show that your firmware
+Once the chip is modelled, a passing test will show that your firmware
 behaves as expected on this model of the chip. That is good for catching
 mistakes in logic, sequence and use of the peripherals.
 
@@ -34,8 +36,8 @@ It won't prove that the firmware works on a real chip. The model is written from
 published documents, which have gaps and errors, and no real chip has been
 compared with it. Analogue behaviour, electrical limits and exact timing are
 beyond what a test here can settle. Where the documents leave a point open, the
-choice made will be written down in the project's assumptions list. Test on
-hardware before you rely on anything.
+choice made is in the [assumptions list](docs/assumptions.md). Test on hardware
+before you rely on anything.
 
 ## Build and test
 
@@ -55,7 +57,14 @@ UndefinedBehaviorSanitizer libraries.
 To try the library from the top of the checkout:
 
 ```sh
-python3 -c 'import f2mc8emu; print(f2mc8emu.library_version())'
+python3 - <<'EOF'
+from f2mc8emu.testing import Cpu
+
+cpu = Cpu()
+cpu.pc, cpu.a, cpu.t = 0x9000, 0x0C, 0x0B
+cpu.mem[0x9000] = 0x01  # MULU A
+print(cpu.step().cycles, hex(cpu.a))  # 8 0x84
+EOF
 ```
 
 The Python package finds the library in the checkout's `build/` directory, or
@@ -67,8 +76,10 @@ be used from a checkout: an installed package would not include the library.
 | Path | Holds |
 |---|---|
 | `include/` | the C interface |
+| `isa/` | the instruction set as a table |
 | `src/` | the C library |
 | `f2mc8emu/` | the Python package |
+| `tools/` | the generator that turns the table into C |
 | `tests/` | the tests |
 | `docs/` | documentation; [the index](docs/README.md) says what is planned |
 

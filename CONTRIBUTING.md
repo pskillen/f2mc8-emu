@@ -21,9 +21,10 @@ chip does.
 ## When the documents don't settle it
 
 If a document is silent, unclear or contradicts itself, don't choose quietly. Add an
-entry to the assumptions list saying what is open, what you chose, why, and what
-measurement would settle it. The list will be `docs/assumptions.md`; if your
-change is the first to need it, create it.
+entry to [`docs/assumptions.md`](docs/assumptions.md) saying what is open, what you
+chose, why, and what measurement would settle it. Give it the next number, and
+have the core mark each step that relies on it (`enum assumption` in
+`src/machine.h`).
 
 ## What must stay out
 

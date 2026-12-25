@@ -1,0 +1,1102 @@
+/*
+ * The processor: one instruction, one interrupt entry, one reset, and running.
+ *
+ * Pages without a document number are of 002-07004.
+ *
+ * A step first finds out everything that could stop it, then acts. Until it is
+ * certain to happen it writes only to a struct work, so a step that stops has
+ * left the machine as it was.
+ */
+#include <string.h>
+
+#include "machine.h"
+
+#include "decoder.h"
+
+struct work {
+    f2mc8_step_info info;
+    uint64_t noted;                /* bit n: trouble n was met and passed over */
+    /* Why the step doesn't happen: */
+    uint32_t reason;
+    uint32_t detail;
+    uint16_t addr;
+    uint8_t access;
+    uint8_t value;
+};
+
+static void begin(struct work *w)
+{
+    w->info.kind = F2MC8_STEP_STOPPED;
+    w->info.request = F2MC8_NO_REQUEST;
+    w->info.cycles = 0;
+    w->info.extras = 0;
+    w->info.opcode = 0;
+    w->info.length = 0;
+    w->info.bus_count = 0;
+    w->info.assumed[0] = w->info.assumed[1] = 0;
+    w->noted = 0;
+    w->reason = F2MC8_STOP_NONE;
+    w->detail = 0;
+    w->addr = 0;
+    w->access = 0;
+    w->value = 0;
+}
+
+static void assume(struct work *w, uint32_t point)
+{
+    w->info.assumed[point / 64] |= (uint64_t)1 << (point % 64);
+}
+
+/* True if the step must stop, false if the caller asked for a count instead. */
+static bool stops(const f2mc8 *m, struct work *w, uint32_t reason)
+{
+    if (m->policy[reason] == F2MC8_POLICY_NOTE) {
+        w->noted |= (uint64_t)1 << reason;
+        return false;
+    }
+    w->reason = reason;
+    return true;
+}
+
+/* ---- Addresses ---- */
+
+/* No page says what happens past either end of memory. */
+static uint16_t offset(struct work *w, uint16_t base, int delta)
+{
+    int32_t sum = (int32_t)base + delta;
+
+    if (sum < 0 || sum > 0xFFFF)
+        assume(w, ASSUME_ADDRESS_WRAP);
+    return (uint16_t)sum;
+}
+
+static int sign_extend(uint8_t byte)
+{
+    return byte < 0x80 ? byte : byte - 0x100;
+}
+
+/*
+ * p. 14. Whether a new RP or DP already counts for the instruction right after
+ * the one that wrote it isn't said.
+ */
+static uint16_t direct(const f2mc8 *m, struct work *w, uint8_t operand)
+{
+    if (operand < 0x80)
+        return operand;
+    if ((m->psh ^ m->psh_before) & PSH_DP)
+        assume(w, ASSUME_BANK_AFTER_CHANGE);
+    return (uint16_t)(operand + 0x80 * (m->psh & PSH_DP));
+}
+
+/* p. 13 */
+static uint16_t general_register(const f2mc8 *m, struct work *w, uint8_t opcode)
+{
+    if ((m->psh ^ m->psh_before) >> PSH_RP_SHIFT)
+        assume(w, ASSUME_BANK_AFTER_CHANGE);
+    return (uint16_t)(0x0100 + 8 * (m->psh >> PSH_RP_SHIFT) + (opcode & 7));
+}
+
+/* ---- Data accesses ---- */
+
+static void record(struct work *w, uint16_t addr, uint8_t value, uint8_t kind, bool rmw)
+{
+    f2mc8_access *access = &w->info.bus[w->info.bus_count++];
+
+    access->addr = addr;
+    access->value = value;
+    access->kind = kind;
+    access->rmw = rmw;
+}
+
+static uint8_t read_byte(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
+{
+    uint8_t value = addr == PSH_ADDRESS ? m->psh : m->mem[addr];
+
+    record(w, addr, value, F2MC8_READ, rmw);
+    return value;
+}
+
+static void write_byte(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
+{
+    record(w, addr, value, F2MC8_WRITE, false);
+    if (addr == PSH_ADDRESS)
+        m->psh = value;
+    else
+        m->mem[addr] = value;
+    m->info[addr] |= F2MC8_MEM_WRITTEN;
+}
+
+/*
+ * A store that the program carries on past. The bus list, p. 245-259, shows up
+ * to two of the bytes after an instruction being read before it ends.
+ */
+static void store(f2mc8 *m, struct work *w, uint16_t next, uint16_t addr, uint8_t value)
+{
+    if ((uint16_t)(addr - next) < 2)
+        assume(w, ASSUME_STORE_AHEAD);
+    write_byte(m, w, addr, value);
+}
+
+/* Words lie high byte first, p. 17, and are accessed in that order. */
+static uint16_t read_word(const f2mc8 *m, struct work *w, uint16_t addr, uint16_t second)
+{
+    uint8_t high = read_byte(m, w, addr, false);
+
+    return (uint16_t)(high << 8 | read_byte(m, w, second, false));
+}
+
+/* ---- The stack ---- */
+
+/* Bytes are given in the order in which they are pushed. */
+static bool may_push(const f2mc8 *m, struct work *w, const uint8_t *bytes, int n)
+{
+    int i;
+
+    if (m->stack_floor == 0)
+        return true;
+    for (i = 0; i < n; i++) {
+        uint16_t addr = (uint16_t)(m->sp - 1 - i);
+
+        if (addr < m->stack_floor) {
+            w->reason = F2MC8_STOP_STACK_FLOOR;
+            w->detail = m->stack_floor;
+            w->addr = addr;
+            w->access = F2MC8_WRITE;
+            w->value = bytes[i];
+            return false;
+        }
+    }
+    return true;
+}
+
+static void push(f2mc8 *m, struct work *w, const uint8_t *bytes, int n)
+{
+    int i;
+
+    for (i = 0; i < n; i++) {
+        m->sp = offset(w, m->sp, -1);
+        if (m->sp < m->lowest_sp)
+            m->lowest_sp = m->sp;
+        write_byte(m, w, m->sp, bytes[i]);
+    }
+}
+
+static uint16_t pop_word(f2mc8 *m, struct work *w)
+{
+    uint16_t second = offset(w, m->sp, 1);
+    uint16_t value = read_word(m, w, m->sp, second);
+
+    m->sp = offset(w, second, 1);
+    return value;
+}
+
+/* ---- Arithmetic ---- */
+
+struct result {
+    uint32_t value;
+    uint8_t flags;                 /* N, Z, V and C, whether or not they get used */
+    bool half;                     /* carry or borrow between bits 3 and 4, p. 27 */
+};
+
+/* `top` is the highest bit of the operands: 0x80 or 0x8000. */
+static struct result judged(uint32_t value, uint32_t top, bool overflow, bool carry, bool half)
+{
+    struct result r;
+
+    r.value = value;
+    r.flags = (uint8_t)((value & top ? CCR_N : 0) | (value == 0 ? CCR_Z : 0) |
+                        (overflow ? CCR_V : 0) | (carry ? CCR_C : 0));
+    r.half = half;
+    return r;
+}
+
+static struct result add(uint32_t left, uint32_t right, uint32_t carry, uint32_t top)
+{
+    uint32_t mask = 2 * top - 1;
+    uint32_t sum = left + right + carry;
+    uint32_t value = sum & mask;
+
+    return judged(value, top, (~(left ^ right) & (left ^ value) & top) != 0, sum > mask,
+                  (left & 15) + (right & 15) + carry > 15);
+}
+
+static struct result subtract(uint32_t left, uint32_t right, uint32_t borrow, uint32_t top)
+{
+    uint32_t value = (left - right - borrow) & (2 * top - 1);
+
+    return judged(value, top, ((left ^ right) & (left ^ value) & top) != 0,
+                  left < right + borrow, (left & 15) < (right & 15) + borrow);
+}
+
+static struct result logical(uint32_t value, uint32_t top)
+{
+    return judged(value, top, false, false, false);
+}
+
+/*
+ * DAA, p. 99-100. The table there leaves out what no addition of two decimal
+ * numbers can give; the same rule is carried on.
+ */
+static struct result adjust_after_add(struct work *w, uint8_t value, bool carry, bool half)
+{
+    uint8_t correction = 0;
+    struct result r;
+
+    if (half ? (value & 15) > 3 || (carry && value > 0x3F) : carry && value > 0x2F)
+        assume(w, ASSUME_ADJUST_OUTSIDE_TABLE);
+    if (half || (value & 15) > 9)
+        correction |= 0x06;
+    if (carry || value > 0x99)
+        correction |= 0x60;
+    r = add(value, correction, 0, 0x80);
+    r.flags = (uint8_t)((r.flags & ~CCR_C) | (correction & 0x60 ? CCR_C : 0));
+    return r;
+}
+
+/* DAS, p. 102-103 */
+static struct result adjust_after_subtract(uint8_t value, bool carry, bool half)
+{
+    struct result r = subtract(value, (half ? 0x06u : 0) + (carry ? 0x60u : 0), 0, 0x80);
+
+    r.flags = (uint8_t)((r.flags & ~CCR_C) | (carry ? CCR_C : 0));
+    return r;
+}
+
+/* ---- H ---- */
+
+/* p. 27 promises H only after an addition or a subtraction. */
+static void settle_h(f2mc8 *m, enum h_rule rule, bool half)
+{
+    switch (rule) {
+    case H_PROMISED:
+    case H_COMPUTED:
+        m->ccr = (uint8_t)((m->ccr & ~CCR_H) | (half ? CCR_H : 0));
+        m->h_doubt = rule == H_PROMISED ? 0 : ASSUME_H_COMPUTED;
+        break;
+    case H_KEPT_IF_0:                  /* the examples on p. 100-101 and 103 show these */
+    case H_KEPT_IF_1:
+        if ((m->ccr & CCR_H) == (rule == H_KEPT_IF_1 ? CCR_H : 0))
+            break;
+        /* fall through */
+    case H_KEPT:
+        if (m->h_doubt == 0)
+            m->h_doubt = ASSUME_H_KEPT;
+        break;
+    }
+}
+
+static void use_h(const f2mc8 *m, struct work *w)
+{
+    if (m->h_doubt != 0)
+        assume(w, m->h_doubt);
+}
+
+/* ---- Counting ---- */
+
+/*
+ * The known extras of an instruction: p. 259 says that the instruction before it
+ * may lengthen it by a cycle, and that accesses to the I/O area may take longer.
+ */
+static uint32_t extra_cycles(const f2mc8_step_info *info)
+{
+    uint32_t extras = 1;
+    int i;
+
+    for (i = 0; i < info->bus_count; i++) {
+        uint16_t addr = info->bus[i].addr;
+
+        if (addr < 0x0080 || (addr >= 0x0F80 && addr < 0x1000))
+            extras++;
+    }
+    return extras;
+}
+
+static void add_marks(uint64_t *counts, uint64_t marks, uint32_t first)
+{
+    for (; marks != 0; marks >>= 1, first++)
+        counts[first] += marks & 1;
+}
+
+static void count(f2mc8 *m, struct work *w, uint32_t kind, uint32_t cycles)
+{
+    w->info.kind = kind;
+    w->info.cycles = cycles;
+    m->cycles += cycles;
+    m->cycles_with_extras += cycles + w->info.extras;
+    if (w->info.assumed[0] != 0)
+        add_marks(m->assumed, w->info.assumed[0], 0);
+    if (w->noted != 0)
+        add_marks(m->notes, w->noted, 0);
+}
+
+/* ---- One instruction ---- */
+
+static bool fetch(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
+{
+    uint8_t kind = m->info[addr] & F2MC8_MEM_KIND;
+
+    if (kind != F2MC8_MEM_RAM && kind != F2MC8_MEM_FLASH) {
+        w->reason = F2MC8_STOP_FETCH_FORBIDDEN;
+        w->detail = kind;
+        w->addr = addr;
+        w->access = F2MC8_FETCH;
+        return false;
+    }
+    *byte = m->mem[addr];
+    return true;
+}
+
+/* False if it doesn't happen; w then says why, and the machine is as before. */
+static bool instruction(f2mc8 *m, struct work *w)
+{
+    const struct row *row;
+    uint8_t code[3] = {0, 0, 0};
+    uint8_t constant = 0;              /* #d8, or a branch distance */
+    uint8_t pushed[2];
+    uint16_t where = 0;                /* address of the operand in memory */
+    uint16_t second = 0;               /* and of its second byte */
+    uint16_t word, next, pc;
+    uint16_t old_a = m->a;
+    uint16_t a = m->a;                 /* the new A: only the low byte counts if AH stays */
+    uint32_t left = 0, right = 0;
+    uint32_t carry = m->ccr & CCR_C;
+    struct result r = {0, 0, false};
+    uint32_t cycles;
+    bool jump = false;                 /* a conditional branch is taken */
+    bool rmw;
+    int i;
+
+    /* Fetch. */
+    if (!fetch(m, w, m->pc, &code[0]))
+        return false;
+    row = &rows[code[0]];
+    if (row->op == OP_UNDEFINED) {
+        w->addr = m->pc;
+        w->access = F2MC8_FETCH;
+        if (stops(m, w, F2MC8_STOP_UNDEFINED_OPCODE))
+            return false;
+        assume(w, ASSUME_UNDEFINED_OPCODE);
+    }
+    for (i = 1; i < row->length; i++)
+        if (!fetch(m, w, offset(w, m->pc, i), &code[i]))
+            return false;
+    next = pc = offset(w, m->pc, row->length);
+    word = (uint16_t)(code[1] << 8 | code[2]);
+    rmw = row->data == DATA_MODIFY;
+
+    /* Find the operand. */
+    switch (row->form) {
+    case FORM_D8:
+    case FORM_REL:
+        constant = code[1];
+        break;
+    case FORM_DIR:
+    case FORM_DIR_B:
+        where = direct(m, w, code[1]);
+        break;
+    case FORM_DIR_D8:
+    case FORM_DIR_B_REL:
+        where = direct(m, w, code[1]);
+        constant = code[2];
+        break;
+    case FORM_IX:
+        where = offset(w, m->ix, sign_extend(code[1]));
+        break;
+    case FORM_IX_D8:
+        where = offset(w, m->ix, sign_extend(code[1]));
+        constant = code[2];
+        break;
+    case FORM_EP:
+        where = m->ep;
+        break;
+    case FORM_EP_D8:
+        where = m->ep;
+        constant = code[1];
+        break;
+    case FORM_REG:
+        where = general_register(m, w, code[0]);
+        break;
+    case FORM_REG_D8:
+        where = general_register(m, w, code[0]);
+        constant = code[1];
+        break;
+    case FORM_EXT:
+        where = word;
+        break;
+    case FORM_AT:
+        where = m->a;
+        break;
+    case FORM_VECTOR:                  /* p. 42 */
+        where = (uint16_t)(0xFFC0 + 2 * (code[0] & 7));
+        break;
+    default:
+        break;
+    }
+    if (row->data == DATA_READ_WORD || row->data == DATA_WRITE_WORD ||
+        row->data == DATA_VECTOR_PUSH) {
+        /* p. 228-229 say dir+1, but not what becomes of the bank. */
+        if (row->form == FORM_DIR &&
+            (code[1] == 0xFF || (code[1] == 0x7F && (m->psh & PSH_DP) != 0)))
+            assume(w, ASSUME_DIRECT_WORD_EDGE);
+        second = offset(w, where, 1);
+    }
+
+    /* The last things that can stop it. */
+    if (row->data == DATA_PUSH || row->data == DATA_VECTOR_PUSH) {
+        uint16_t value = row->op == OP_PUSH_A ? m->a : row->op == OP_PUSH_IX ? m->ix : next;
+
+        pushed[0] = (uint8_t)value;
+        pushed[1] = (uint8_t)(value >> 8);
+        if (!may_push(m, w, pushed, 2))
+            return false;
+    }
+    if (row->op == OP_DIVIDE && m->a == 0) {
+        if (stops(m, w, F2MC8_STOP_DIVIDE_BY_ZERO))
+            return false;
+        assume(w, ASSUME_DIVIDE_BY_ZERO);
+    }
+
+    /* From here on it happens. */
+    for (i = 0; i < row->length; i++)
+        m->info[(uint16_t)(m->pc + i)] |= F2MC8_MEM_RUN;
+
+    /* Read the operands, for operations that take a value from the operand. */
+    switch (row->form) {
+    case FORM_T:                       /* T is on the left, p. 231 */
+        left = m->t;
+        right = m->a;
+        break;
+    case FORM_DIR_D8:
+    case FORM_IX_D8:
+    case FORM_EP_D8:
+    case FORM_REG_D8:                  /* memory is on the left, p. 233 */
+        if (row->data == DATA_READ)
+            left = read_byte(m, w, where, false);
+        right = constant;
+        break;
+    default:
+        left = m->a;
+        if (row->data == DATA_READ || row->data == DATA_MODIFY)
+            right = read_byte(m, w, where, rmw);
+        else if (row->data == DATA_READ_WORD)
+            right = read_word(m, w, where, second);
+        else if (row->form == FORM_D8)
+            right = constant;
+        else
+            right = word;
+        break;
+    }
+
+    switch ((enum op)row->op) {        /* no default: the compiler reports a missing case */
+    case OP_NOTHING:
+    case OP_UNDEFINED:
+        break;
+
+    /* Bytes */
+    case OP_LOAD:
+        a = (uint16_t)right;
+        r = logical(right, 0x80);
+        break;
+    case OP_ADD:
+        r = add(left & 0xFF, right & 0xFF, carry, 0x80);
+        a = (uint16_t)r.value;
+        break;
+    case OP_SUBTRACT:
+        r = subtract(left & 0xFF, right & 0xFF, carry, 0x80);
+        a = (uint16_t)r.value;
+        break;
+    case OP_COMPARE:
+        r = subtract(left & 0xFF, right & 0xFF, 0, 0x80);
+        break;
+    case OP_AND:
+        r = logical(left & right & 0xFF, 0x80);
+        a = (uint16_t)r.value;
+        break;
+    case OP_OR:
+        r = logical((left | right) & 0xFF, 0x80);
+        a = (uint16_t)r.value;
+        break;
+    case OP_XOR:
+        r = logical((left ^ right) & 0xFF, 0x80);
+        a = (uint16_t)r.value;
+        break;
+    case OP_ROTATE_LEFT:
+        r = logical((old_a << 1 & 0xFF) | carry, 0x80);
+        r.flags |= old_a & 0x80 ? CCR_C : 0;
+        a = (uint16_t)r.value;
+        break;
+    case OP_ROTATE_RIGHT:
+        r = logical((old_a & 0xFF) >> 1 | carry << 7, 0x80);
+        r.flags |= old_a & 0x01 ? CCR_C : 0;
+        a = (uint16_t)r.value;
+        break;
+    case OP_ADJUST_ADD:
+        use_h(m, w);
+        r = adjust_after_add(w, (uint8_t)old_a, carry != 0, (m->ccr & CCR_H) != 0);
+        a = (uint16_t)r.value;
+        break;
+    case OP_ADJUST_SUBTRACT:
+        use_h(m, w);
+        r = adjust_after_subtract((uint8_t)old_a, carry != 0, (m->ccr & CCR_H) != 0);
+        a = (uint16_t)r.value;
+        break;
+    case OP_INCREMENT:
+        r = add(right, 1, 0, 0x80);
+        store(m, w, next, where, (uint8_t)r.value);
+        break;
+    case OP_DECREMENT:
+        r = subtract(right, 1, 0, 0x80);
+        store(m, w, next, where, (uint8_t)r.value);
+        break;
+    case OP_STORE:
+        store(m, w, next, where, (uint8_t)old_a);
+        break;
+    case OP_STORE_T:
+        store(m, w, next, where, (uint8_t)m->t);
+        break;
+    case OP_STORE_D8:
+        store(m, w, next, where, constant);
+        break;
+
+    /* Words */
+    case OP_LOAD_WORD:
+        a = (uint16_t)right;
+        r = logical(right, 0x8000);
+        break;
+    case OP_ADD_WORD:
+        r = add(left, right, carry, 0x8000);
+        a = (uint16_t)r.value;
+        break;
+    case OP_SUBTRACT_WORD:
+        r = subtract(left, right, carry, 0x8000);
+        a = (uint16_t)r.value;
+        break;
+    case OP_COMPARE_WORD:
+        assume(w, ASSUME_ONE_CYCLE);
+        r = subtract(left, right, 0, 0x8000);
+        break;
+    case OP_AND_WORD:
+        r = logical(left & right, 0x8000);
+        a = (uint16_t)r.value;
+        break;
+    case OP_OR_WORD:
+        r = logical(left | right, 0x8000);
+        a = (uint16_t)r.value;
+        break;
+    case OP_XOR_WORD:
+        r = logical(left ^ right, 0x8000);
+        a = (uint16_t)r.value;
+        break;
+    case OP_STORE_WORD:
+        store(m, w, next, where, (uint8_t)(old_a >> 8));
+        store(m, w, next, second, (uint8_t)old_a);
+        break;
+    case OP_STORE_WORD_T:
+        store(m, w, next, where, (uint8_t)(m->t >> 8));
+        store(m, w, next, second, (uint8_t)m->t);
+        break;
+    case OP_MULTIPLY:                  /* p. 168 */
+        a = (uint16_t)((old_a & 0xFF) * (m->t & 0xFF));
+        break;
+    case OP_DIVIDE:                    /* p. 45: T by A, both whole */
+        r.flags = old_a == 0 ? CCR_Z : 0;
+        if (old_a != 0) {
+            a = m->t / old_a;
+            m->t = m->t % old_a;
+        }
+        break;
+
+    /* Registers */
+    case OP_A_TO_SP:
+        m->sp = old_a;
+        break;
+    case OP_A_TO_IX:
+        m->ix = old_a;
+        break;
+    case OP_A_TO_EP:
+        m->ep = old_a;
+        break;
+    case OP_A_TO_PS:
+        m->psh = (uint8_t)(old_a >> 8);
+        m->ccr = (uint8_t)old_a;
+        r.flags = (uint8_t)(old_a & 0x0F);
+        r.half = (old_a & CCR_H) != 0;
+        break;
+    case OP_PC_TO_A:                   /* p. 44: the next instruction's address */
+        a = next;
+        break;
+    case OP_SP_TO_A:
+        a = m->sp;
+        break;
+    case OP_IX_TO_A:
+        a = m->ix;
+        break;
+    case OP_EP_TO_A:
+        a = m->ep;
+        break;
+    case OP_PS_TO_A:
+        use_h(m, w);
+        a = (uint16_t)(m->psh << 8 | m->ccr);
+        break;
+    case OP_D16_TO_SP:
+        m->sp = word;
+        break;
+    case OP_D16_TO_IX:
+        m->ix = word;
+        break;
+    case OP_D16_TO_EP:
+        m->ep = word;
+        break;
+    case OP_SWAP:
+        a = old_a >> 8;
+        break;
+    case OP_EXCHANGE_T:
+        a = m->t;
+        break;
+    case OP_EXCHANGE_PC:
+        a = next;
+        pc = old_a;
+        break;
+    case OP_EXCHANGE_SP:
+        assume(w, ASSUME_ONE_CYCLE);
+        a = m->sp;
+        m->sp = old_a;
+        break;
+    case OP_EXCHANGE_IX:
+        a = m->ix;
+        m->ix = old_a;
+        break;
+    case OP_EXCHANGE_EP:
+        a = m->ep;
+        m->ep = old_a;
+        break;
+    case OP_INCREMENT_A:
+        r = add(old_a, 1, 0, 0x8000);
+        a = (uint16_t)r.value;
+        break;
+    case OP_DECREMENT_A:
+        r = subtract(old_a, 1, 0, 0x8000);
+        a = (uint16_t)r.value;
+        break;
+    case OP_INCREMENT_SP:
+        m->sp++;
+        break;
+    case OP_DECREMENT_SP:
+        m->sp--;
+        break;
+    case OP_INCREMENT_IX:
+        m->ix++;
+        break;
+    case OP_DECREMENT_IX:
+        m->ix--;
+        break;
+    case OP_INCREMENT_EP:
+        m->ep++;
+        break;
+    case OP_DECREMENT_EP:
+        m->ep--;
+        break;
+
+    /* Bits */
+    case OP_SET_BIT:
+        store(m, w, next, where, (uint8_t)(right | 1u << (code[0] & 7)));
+        break;
+    case OP_CLEAR_BIT:
+        store(m, w, next, where, (uint8_t)(right & ~(1u << (code[0] & 7))));
+        break;
+    case OP_BRANCH_BIT_CLEAR:
+    case OP_BRANCH_BIT_SET: {
+        bool set = right >> (code[0] & 7) & 1;
+
+        r.flags = set ? 0 : CCR_Z;
+        jump = set == (row->op == OP_BRANCH_BIT_SET);
+        break;
+    }
+    case OP_SET_I:
+        m->ccr |= CCR_I;
+        break;
+    case OP_CLEAR_I:
+        m->ccr &= (uint8_t)~CCR_I;
+        break;
+
+    /* Branches, p. 234 */
+    case OP_BRANCH_C_CLEAR:
+        jump = !(m->ccr & CCR_C);
+        break;
+    case OP_BRANCH_C_SET:
+        jump = m->ccr & CCR_C;
+        break;
+    case OP_BRANCH_N_CLEAR:
+        jump = !(m->ccr & CCR_N);
+        break;
+    case OP_BRANCH_N_SET:
+        jump = m->ccr & CCR_N;
+        break;
+    case OP_BRANCH_Z_CLEAR:
+        jump = !(m->ccr & CCR_Z);
+        break;
+    case OP_BRANCH_Z_SET:
+        jump = m->ccr & CCR_Z;
+        break;
+    case OP_BRANCH_NOT_LESS:
+        jump = !(m->ccr & CCR_N) == !(m->ccr & CCR_V);
+        break;
+    case OP_BRANCH_LESS:
+        jump = !(m->ccr & CCR_N) != !(m->ccr & CCR_V);
+        break;
+    case OP_JUMP_A:
+        pc = old_a;
+        break;
+    case OP_JUMP:
+        pc = word;
+        break;
+
+    /* The stack */
+    case OP_CALL:
+        push(m, w, pushed, 2);
+        pc = word;
+        break;
+    case OP_CALL_VECTOR:               /* the vector is read first, p. 255 */
+        pc = read_word(m, w, where, second);
+        push(m, w, pushed, 2);
+        break;
+    case OP_RETURN:
+        pc = pop_word(m, w);
+        break;
+    case OP_RETURN_INTERRUPT: {        /* PS comes first, p. 257 */
+        uint16_t sp = m->sp;
+        uint16_t ps = pop_word(m, w);
+
+        pc = pop_word(m, w);
+        if ((uint16_t)(PSH_ADDRESS - 1 - sp) < 3)
+            assume(w, ASSUME_STACK_OVER_PSH);
+        m->psh = (uint8_t)(ps >> 8);
+        m->ccr = (uint8_t)ps;
+        r.flags = (uint8_t)(ps & 0x0F);
+        r.half = (ps & CCR_H) != 0;
+        break;
+    }
+    case OP_PUSH_A:
+    case OP_PUSH_IX:
+        if ((uint16_t)(m->sp - 1 - next) < 2 || (uint16_t)(m->sp - 2 - next) < 2)
+            assume(w, ASSUME_STORE_AHEAD);
+        push(m, w, pushed, 2);
+        break;
+    case OP_POP_A:
+        a = pop_word(m, w);
+        break;
+    case OP_POP_IX:
+        m->ix = pop_word(m, w);
+        break;
+    }
+
+    /* What the row says about flags, T and A. */
+    m->ccr = (uint8_t)((m->ccr & ~row->changed) | (r.flags & row->computed) | row->ones);
+    settle_h(m, (enum h_rule)row->h, r.half);
+    if (row->t == T_FROM_AL)
+        m->t = (uint16_t)((m->t & 0xFF00) | (old_a & 0x00FF));
+    else if (row->t == T_FROM_A)
+        m->t = old_a;
+    if (row->ah == AH_KEPT)
+        m->a = (uint16_t)((old_a & 0xFF00) | (a & 0x00FF));
+    else if (row->ah == AH_FROM_AL)
+        m->a = (uint16_t)(old_a << 8 | (a & 0x00FF));
+    else
+        m->a = a;
+
+    cycles = row->cycles;
+    if (jump) {
+        pc = offset(w, next, sign_extend(constant));
+        cycles = row->cycles_taken;
+    }
+    m->pc = pc;
+    w->info.opcode = code[0];
+    w->info.length = row->length;
+    w->info.extras = extra_cycles(&w->info);
+    m->instructions++;
+    count(m, w, F2MC8_STEP_INSTRUCTION, cycles);
+    return true;
+}
+
+/* ---- Interrupts ---- */
+
+/* p. 27 and 33; between equal levels the lowest number wins, MN702-00009 p. 72. */
+static uint32_t request_taken(const f2mc8 *m, uint8_t ccr)
+{
+    uint32_t best = F2MC8_NO_REQUEST;
+    uint32_t limit = (ccr & CCR_IL) >> CCR_IL_SHIFT;
+    uint32_t n;
+
+    if (m->requests == 0 || !(ccr & CCR_I))
+        return best;
+    for (n = 0; n < REQUESTS; n++) {
+        if ((m->requests >> n & 1) && m->levels[n] < limit) {
+            best = n;
+            limit = m->levels[n];
+        }
+    }
+    return best;
+}
+
+static uint32_t next_request(const f2mc8 *m, struct work *w)
+{
+    uint32_t request;
+
+    if (m->requests == 0)
+        return F2MC8_NO_REQUEST;
+    request = request_taken(m, m->ccr);
+    if (((m->ccr ^ m->ccr_before) & (CCR_I | CCR_IL)) &&
+        request_taken(m, m->ccr_before) != request)
+        assume(w, ASSUME_ACCEPT_AFTER_CHANGE);
+    if (m->entered && request != F2MC8_NO_REQUEST)
+        assume(w, ASSUME_ACCEPT_AFTER_ENTRY);
+    return request;
+}
+
+/* p. 259 */
+static bool enter_interrupt(f2mc8 *m, struct work *w, uint32_t request)
+{
+    const uint16_t vector = (uint16_t)(0xFFFA - 2 * request);      /* 002-04627 p. 56 */
+    const uint16_t sp = m->sp;
+    const uint8_t pushed[4] = {
+        (uint8_t)m->pc, (uint8_t)(m->pc >> 8), m->ccr, m->psh,
+    };
+    uint16_t pc;
+
+    if (!may_push(m, w, pushed, 4))
+        return false;
+    use_h(m, w);
+    if ((uint16_t)(sp - 1 - PSH_ADDRESS) < 3)
+        assume(w, ASSUME_STACK_OVER_PSH);
+    pc = read_word(m, w, vector, (uint16_t)(vector + 1));
+    push(m, w, pushed, 4);
+    m->pc = pc;
+    m->ccr = (uint8_t)((m->ccr & ~CCR_IL) | m->levels[request] << CCR_IL_SHIFT);
+    m->ccr_before = m->ccr;
+    m->psh_before = m->psh;
+    m->entered = 1;
+    m->interrupts++;
+    w->info.request = request;
+    count(m, w, F2MC8_STEP_INTERRUPT, 9);
+    return true;
+}
+
+static bool next_instruction(f2mc8 *m, struct work *w)
+{
+    const uint8_t ccr = m->ccr;
+    const uint8_t psh = m->psh;
+
+    if (!instruction(m, w))
+        return false;
+    m->ccr_before = ccr;
+    /* RETI brings back the interrupted program's PS, p. 37: that must count. */
+    m->psh_before = rows[w->info.opcode].op == OP_RETURN_INTERRUPT ? m->psh : psh;
+    m->entered = 0;
+    return true;
+}
+
+int f2mc8_irq_due(const f2mc8 *m, uint32_t *request)
+{
+    if (m == NULL || request == NULL)
+        return F2MC8_E_ARG;
+    *request = request_taken(m, m->ccr);
+    return F2MC8_OK;
+}
+
+int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels)
+{
+    uint32_t n;
+
+    if (m == NULL || levels == NULL || requests >> REQUESTS != 0)
+        return F2MC8_E_ARG;
+    for (n = 0; n < REQUESTS; n++)
+        if (levels[n] > 3)
+            return F2MC8_E_ARG;
+    m->log_was_full = false;
+    m->requests = requests;
+    memcpy(m->levels, levels, REQUESTS);
+    return F2MC8_OK;
+}
+
+/* ---- Results for the caller ---- */
+
+static void tell_stop(const f2mc8 *m, const struct work *w, uint32_t reason, f2mc8_stop *stop)
+{
+    f2mc8_stop s;
+
+    if (stop == NULL)
+        return;
+    memset(&s, 0, sizeof s);
+    s.reason = reason;
+    s.pc = m->pc;
+    s.opcode = (m->info[m->pc] & F2MC8_MEM_KIND) == F2MC8_MEM_IO ? 0 : m->mem[m->pc];
+    if (reason == F2MC8_STOP_NOT_STARTED) {
+        if (m->state == NO_VALID_START) {
+            s.detail = 1;
+            s.value = m->mode;
+        }
+    } else if (reason != F2MC8_STOP_NONE && reason == w->reason) {
+        s.detail = w->detail;
+        s.addr = w->addr;
+        s.access = w->access;
+        s.value = w->value;
+    }
+    s.cycles = m->cycles;
+    s.cycles_with_extras = m->cycles_with_extras;
+    s.time_ps = F2MC8_NO_TIME;
+    f2mc8_give(stop, &s, sizeof s);
+}
+
+static void tell_step(const struct work *w, f2mc8_step_info *info)
+{
+    f2mc8_step_info i;
+
+    if (info == NULL)
+        return;
+    memset(&i, 0, sizeof i);
+    i.kind = w->info.kind;
+    i.request = w->info.request;
+    if (i.kind != F2MC8_STEP_STOPPED) {
+        i.cycles = w->info.cycles;
+        i.extras = w->info.extras;
+        i.opcode = w->info.opcode;
+        i.length = w->info.length;
+        i.bus_count = w->info.bus_count;
+        memcpy(i.bus, w->info.bus, w->info.bus_count * sizeof i.bus[0]);
+        memcpy(i.assumed, w->info.assumed, sizeof i.assumed);
+    }
+    f2mc8_give(info, &i, sizeof i);
+}
+
+static bool can_tell(const f2mc8_step_info *info, const f2mc8_stop *stop)
+{
+    return (info == NULL || f2mc8_can_give(info)) && (stop == NULL || f2mc8_can_give(stop));
+}
+
+/* ---- Steps ---- */
+
+int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop)
+{
+    struct work w;
+
+    if (m == NULL || what > F2MC8_DO_INTERRUPT || !can_tell(info, stop))
+        return F2MC8_E_ARG;
+    if (what == F2MC8_DO_INTERRUPT && request >= REQUESTS)
+        return F2MC8_E_ARG;
+
+    m->log_was_full = false;
+    memset(&w, 0, sizeof w);
+    begin(&w);
+    if (m->state != STARTED) {
+        w.reason = F2MC8_STOP_NOT_STARTED;
+    } else {
+        if (what == F2MC8_DO_NEXT)
+            request = next_request(m, &w);
+        else if (what == F2MC8_DO_INSTRUCTION)
+            request = F2MC8_NO_REQUEST;
+        if (request != F2MC8_NO_REQUEST)
+            enter_interrupt(m, &w, request);
+        else
+            next_instruction(m, &w);
+    }
+    tell_step(&w, info);
+    tell_stop(m, &w, w.reason, stop);
+    return F2MC8_OK;
+}
+
+/* Registers: p. 38. Sequence: p. 258. Mode byte: MN702-00009 p. 2. */
+int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop)
+{
+    struct work w;
+
+    if (m == NULL || cause > F2MC8_RESET_PIN || !can_tell(info, stop))
+        return F2MC8_E_ARG;
+
+    memset(&w, 0, sizeof w);
+    begin(&w);
+    m->mode = read_byte(m, &w, MODE_ADDRESS, false);
+    m->pc = read_word(m, &w, 0xFFFE, 0xFFFF);
+    m->a = m->t = m->ix = m->ep = m->sp = 0;
+    m->psh = m->psh_before = 0;
+    m->ccr = m->ccr_before = CCR_RESET;
+    m->h_doubt = 0;
+    m->entered = 0;
+    m->log_was_full = false;
+    m->lowest_sp = NO_PUSH;
+    m->state = STARTED;
+    if (m->mode != 0) {
+        m->state = NO_VALID_START;
+        w.reason = F2MC8_STOP_NOT_STARTED;
+        assume(&w, ASSUME_MODE_BYTE);
+    }
+    m->resets++;
+    count(m, &w, F2MC8_STEP_RESET, 7);
+    tell_step(&w, info);
+    tell_stop(m, &w, w.reason, stop);
+    return F2MC8_OK;
+}
+
+/* ---- Running ---- */
+
+int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
+{
+    f2mc8_run_args limits;
+    struct work w;
+    uint64_t first_cycle, first_instruction;
+    uint32_t reason;
+    bool moved;                        /* false only at a boundary where stop_pc is passed */
+
+    if (m == NULL || !f2mc8_can_give(stop) || !f2mc8_take(&limits, sizeof limits, args))
+        return F2MC8_E_ARG;
+    if ((limits.flags & ~(F2MC8_RUN_STOP_PC | F2MC8_RUN_STOP_SP)) || limits.reserved != 0)
+        return F2MC8_E_ARG;
+    if ((limits.flags & F2MC8_RUN_STOP_SP) && !(limits.flags & F2MC8_RUN_STOP_PC))
+        return F2MC8_E_ARG;
+    if (limits.max_cycles == 0 && limits.max_instructions == 0)
+        return F2MC8_E_ARG;
+
+    memset(&w, 0, sizeof w);
+    first_cycle = m->cycles;
+    first_instruction = m->instructions;
+    moved = m->log_was_full;
+    for (;;) {
+        uint32_t request;
+
+        begin(&w);
+        if (m->state != STARTED) {
+            reason = F2MC8_STOP_NOT_STARTED;
+            break;
+        }
+        if (limits.max_cycles != 0 && m->cycles - first_cycle >= limits.max_cycles) {
+            reason = F2MC8_STOP_CYCLES;
+            break;
+        }
+        if (limits.max_instructions != 0 &&
+            m->instructions - first_instruction >= limits.max_instructions) {
+            reason = F2MC8_STOP_INSTRUCTIONS;
+            break;
+        }
+        request = next_request(m, &w);
+        if (request != F2MC8_NO_REQUEST) {
+            if (!enter_interrupt(m, &w, request)) {
+                reason = w.reason;
+                break;
+            }
+            moved = true;
+            continue;
+        }
+        if (moved && (limits.flags & F2MC8_RUN_STOP_PC) && m->pc == limits.stop_pc &&
+            (!(limits.flags & F2MC8_RUN_STOP_SP) || m->sp == limits.stop_sp)) {
+            reason = F2MC8_STOP_PC;
+            break;
+        }
+        if (!next_instruction(m, &w)) {
+            reason = w.reason;
+            break;
+        }
+        moved = true;
+    }
+    m->log_was_full = reason == F2MC8_STOP_LOG_FULL;
+    tell_stop(m, &w, reason, stop);
+    return F2MC8_OK;
+}

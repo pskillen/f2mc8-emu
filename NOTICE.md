@@ -5,7 +5,7 @@ draws on, and how each is used.
 
 ## Documents
 
-The emulator's behaviour is to be written from three published documents:
+The emulator's behaviour is written from three published documents:
 
 | Number | Title | Used for |
 |---|---|---|

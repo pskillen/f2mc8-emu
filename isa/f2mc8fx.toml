@@ -1,0 +1,428 @@
+# The F2MC-8FX instruction set, one row for each of the 256 opcodes.
+#
+# tools/gen_decoder.py checks this file and turns it into the C decoder.
+#
+# A row is: opcode, name, operand form, length in bytes, table cycles, flags,
+# T, AH, data accesses, operation.
+#
+#   form      where the operand is. "t": it is T. "at": memory at A. "ep", "ix",
+#             "dir", "ext", "reg": memory. "d8", "d16": a constant. "target": an
+#             address to go to.
+#   cycles    a pair is [branch not taken, branch taken].
+#   flags     H N Z V C in that order. A letter: set from the result. 0 or 1:
+#             always that. "-": not changed. For H, "h" is computed but not
+#             promised by the document (assumption 2), "-" is kept and not
+#             promised (assumption 1), "e" and "E" are kept, and an example
+#             shows it, for H = 0 with "e" and for H = 1 with "E".
+#   T         "AL": TL takes the old AL. "A": T takes the old A. "result": a
+#             result of the operation. "-": not changed.
+#   AH        "-": A is written as a byte, AH stays. "word": A is written whole.
+#             "AL": AH takes the old AL.
+#   data      data accesses in order. "modify" is a read marked
+#             read-modify-write, then a plain write.
+#   operation what src/cpu.c does.
+#
+# Each group gives the pages it was taken from, as printed on them. Assumption
+# numbers refer to docs/assumptions.md.
+
+document = "002-07004 Rev. *B"
+
+[[group]]
+title = "Byte loads into A. The old AL moves to TL."
+pages = [24, 132, 228, 237, 246, 247, 248, 251, 254]
+rows = [
+  [0x04, "MOV A,#d8",     "d8",  2, 2, "-NZ--", "AL", "-", "-",    "load"],
+  [0x05, "MOV A,dir",     "dir", 2, 3, "-NZ--", "AL", "-", "read", "load"],
+  [0x06, "MOV A,@IX+off", "ix",  2, 3, "-NZ--", "AL", "-", "read", "load"],
+  [0x07, "MOV A,@EP",     "ep",  1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x08, "MOV A,R0",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x09, "MOV A,R1",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x0A, "MOV A,R2",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x0B, "MOV A,R3",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x0C, "MOV A,R4",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x0D, "MOV A,R5",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x0E, "MOV A,R6",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x0F, "MOV A,R7",      "reg", 1, 2, "-NZ--", "AL", "-", "read", "load"],
+  [0x60, "MOV A,ext",     "ext", 3, 4, "-NZ--", "AL", "-", "read", "load"],
+  [0x92, "MOV A,@A",      "at",  1, 2, "-NZ--", "AL", "-", "read", "load"],
+]
+
+[[group]]
+title = "Word loads into A. The old A moves to T."
+pages = [22, 140, 229, 237, 251, 252, 254]
+rows = [
+  [0xE4, "MOVW A,#d16",    "d16", 3, 3, "-NZ--", "A", "word", "-",         "load_word"],
+  [0xC5, "MOVW A,dir",     "dir", 2, 4, "-NZ--", "A", "word", "read word", "load_word"],
+  [0xC6, "MOVW A,@IX+off", "ix",  2, 4, "-NZ--", "A", "word", "read word", "load_word"],
+  [0xC7, "MOVW A,@EP",     "ep",  1, 3, "-NZ--", "A", "word", "read word", "load_word"],
+  [0xC4, "MOVW A,ext",     "ext", 3, 5, "-NZ--", "A", "word", "read word", "load_word"],
+  [0x93, "MOVW A,@A",      "at",  1, 3, "-NZ--", "A", "word", "read word", "load_word"],
+]
+
+[[group]]
+title = "Byte stores."
+pages = [130, 134, 136, 228, 229, 237, 238, 247, 248, 251, 253, 254]
+rows = [
+  [0x45, "MOV dir,A",       "dir",    2, 3, "-----", "-", "-", "write", "store"],
+  [0x46, "MOV @IX+off,A",   "ix",     2, 3, "-----", "-", "-", "write", "store"],
+  [0x47, "MOV @EP,A",       "ep",     1, 2, "-----", "-", "-", "write", "store"],
+  [0x48, "MOV R0,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x49, "MOV R1,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x4A, "MOV R2,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x4B, "MOV R3,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x4C, "MOV R4,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x4D, "MOV R5,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x4E, "MOV R6,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x4F, "MOV R7,A",        "reg",    1, 2, "-----", "-", "-", "write", "store"],
+  [0x61, "MOV ext,A",       "ext",    3, 4, "-----", "-", "-", "write", "store"],
+  [0x82, "MOV @A,T",        "at",     1, 2, "-----", "-", "-", "write", "store_t"],
+  [0x85, "MOV dir,#d8",     "dir,d8", 3, 4, "-----", "-", "-", "write", "store_d8"],
+  [0x86, "MOV @IX+off,#d8", "ix,d8",  3, 4, "-----", "-", "-", "write", "store_d8"],
+  [0x87, "MOV @EP,#d8",     "ep,d8",  2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x88, "MOV R0,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x89, "MOV R1,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x8A, "MOV R2,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x8B, "MOV R3,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x8C, "MOV R4,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x8D, "MOV R5,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x8E, "MOV R6,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+  [0x8F, "MOV R7,#d8",      "reg,d8", 2, 3, "-----", "-", "-", "write", "store_d8"],
+]
+
+[[group]]
+title = "Word stores."
+pages = [138, 152, 228, 229, 237, 238, 251, 252, 254]
+rows = [
+  [0xD4, "MOVW ext,A",     "ext", 3, 5, "-----", "-", "-", "write word", "store_word"],
+  [0xD5, "MOVW dir,A",     "dir", 2, 4, "-----", "-", "-", "write word", "store_word"],
+  [0xD6, "MOVW @IX+off,A", "ix",  2, 4, "-----", "-", "-", "write word", "store_word"],
+  [0xD7, "MOVW @EP,A",     "ep",  1, 3, "-----", "-", "-", "write word", "store_word"],
+  [0x83, "MOVW @A,T",      "at",  1, 3, "-----", "-", "-", "write word", "store_word_t"],
+]
+
+[[group]]
+title = "Moves between registers. MOVW PS,A replaces every flag, H included."
+pages = [44, 142, 144, 146, 148, 150, 154, 158, 162, 166, 229, 230, 238, 249, 255]
+rows = [
+  [0xE1, "MOVW SP,A", "-", 1, 1, "-----", "-", "-",    "-", "a_to_sp"],
+  [0xE2, "MOVW IX,A", "-", 1, 1, "-----", "-", "-",    "-", "a_to_ix"],
+  [0xE3, "MOVW EP,A", "-", 1, 1, "-----", "-", "-",    "-", "a_to_ep"],
+  [0x71, "MOVW PS,A", "-", 1, 1, "HNZVC", "-", "-",    "-", "a_to_ps"],
+  [0xF0, "MOVW A,PC", "-", 1, 2, "-----", "-", "word", "-", "pc_to_a"],
+  [0xF1, "MOVW A,SP", "-", 1, 1, "-----", "-", "word", "-", "sp_to_a"],
+  [0xF2, "MOVW A,IX", "-", 1, 1, "-----", "-", "word", "-", "ix_to_a"],
+  [0xF3, "MOVW A,EP", "-", 1, 1, "-----", "-", "word", "-", "ep_to_a"],
+  [0x70, "MOVW A,PS", "-", 1, 1, "-----", "-", "word", "-", "ps_to_a"],
+]
+
+[[group]]
+title = "Word constants into SP, IX and EP."
+pages = [156, 160, 164, 229, 230, 238, 254]
+rows = [
+  [0xE5, "MOVW SP,#d16", "d16", 3, 3, "-----", "-", "-", "-", "d16_to_sp"],
+  [0xE6, "MOVW IX,#d16", "d16", 3, 3, "-----", "-", "-", "-", "d16_to_ix"],
+  [0xE7, "MOVW EP,#d16", "d16", 3, 3, "-----", "-", "-", "-", "d16_to_ep"],
+]
+
+[[group]]
+title = "Exchanges. Page 212 gives XCHW A,SP two cycles; pages 230 and 249 give one (assumption 11)."
+pages = [45, 202, 204, 206, 208, 210, 212, 214, 230, 235, 238, 245, 249, 250]
+rows = [
+  [0x10, "SWAP",      "-", 1, 1, "-----", "-",  "AL",   "-", "swap"],
+  [0x42, "XCH A,T",   "t", 1, 1, "-----", "AL", "-",    "-", "exchange_t"],
+  [0x43, "XCHW A,T",  "t", 1, 1, "-----", "A",  "word", "-", "exchange_t"],
+  [0xF4, "XCHW A,PC", "-", 1, 3, "-----", "-",  "word", "-", "exchange_pc"],
+  [0xF5, "XCHW A,SP", "-", 1, 1, "-----", "-",  "word", "-", "exchange_sp"],
+  [0xF6, "XCHW A,IX", "-", 1, 1, "-----", "-",  "word", "-", "exchange_ix"],
+  [0xF7, "XCHW A,EP", "-", 1, 1, "-----", "-",  "word", "-", "exchange_ep"],
+]
+
+[[group]]
+title = "Byte addition with carry."
+pages = [27, 49, 51, 230, 239, 245, 246, 247, 248]
+rows = [
+  [0x22, "ADDC A",         "t",   1, 1, "HNZVC", "-", "-", "-",    "add"],
+  [0x24, "ADDC A,#d8",     "d8",  2, 2, "HNZVC", "-", "-", "-",    "add"],
+  [0x25, "ADDC A,dir",     "dir", 2, 3, "HNZVC", "-", "-", "read", "add"],
+  [0x26, "ADDC A,@IX+off", "ix",  2, 3, "HNZVC", "-", "-", "read", "add"],
+  [0x27, "ADDC A,@EP",     "ep",  1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x28, "ADDC A,R0",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x29, "ADDC A,R1",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x2A, "ADDC A,R2",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x2B, "ADDC A,R3",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x2C, "ADDC A,R4",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x2D, "ADDC A,R5",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x2E, "ADDC A,R6",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+  [0x2F, "ADDC A,R7",      "reg", 1, 2, "HNZVC", "-", "-", "read", "add"],
+]
+
+[[group]]
+title = "Byte subtraction with borrow. SUBC A takes AL from TL."
+pages = [27, 190, 192, 230, 231, 239, 245, 246, 247, 248]
+rows = [
+  [0x32, "SUBC A",         "t",   1, 1, "HNZVC", "-", "-", "-",    "subtract"],
+  [0x34, "SUBC A,#d8",     "d8",  2, 2, "HNZVC", "-", "-", "-",    "subtract"],
+  [0x35, "SUBC A,dir",     "dir", 2, 3, "HNZVC", "-", "-", "read", "subtract"],
+  [0x36, "SUBC A,@IX+off", "ix",  2, 3, "HNZVC", "-", "-", "read", "subtract"],
+  [0x37, "SUBC A,@EP",     "ep",  1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x38, "SUBC A,R0",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x39, "SUBC A,R1",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x3A, "SUBC A,R2",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x3B, "SUBC A,R3",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x3C, "SUBC A,R4",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x3D, "SUBC A,R5",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x3E, "SUBC A,R6",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+  [0x3F, "SUBC A,R7",      "reg", 1, 2, "HNZVC", "-", "-", "read", "subtract"],
+]
+
+[[group]]
+title = "Byte comparison with A. CMP A takes AL from TL."
+pages = [91, 93, 231, 232, 241, 245, 246, 247, 248]
+rows = [
+  [0x12, "CMP A",         "t",   1, 1, "hNZVC", "-", "-", "-",    "compare"],
+  [0x14, "CMP A,#d8",     "d8",  2, 2, "hNZVC", "-", "-", "-",    "compare"],
+  [0x15, "CMP A,dir",     "dir", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x16, "CMP A,@IX+off", "ix",  2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x17, "CMP A,@EP",     "ep",  1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x18, "CMP A,R0",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x19, "CMP A,R1",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x1A, "CMP A,R2",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x1B, "CMP A,R3",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x1C, "CMP A,R4",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x1D, "CMP A,R5",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x1E, "CMP A,R6",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+  [0x1F, "CMP A,R7",      "reg", 1, 2, "hNZVC", "-", "-", "read", "compare"],
+]
+
+[[group]]
+title = "Byte AND."
+pages = [55, 57, 232, 240, 245, 246, 247, 248]
+rows = [
+  [0x62, "AND A",         "t",   1, 1, "-NZ0-", "-", "-", "-",    "and"],
+  [0x64, "AND A,#d8",     "d8",  2, 2, "-NZ0-", "-", "-", "-",    "and"],
+  [0x65, "AND A,dir",     "dir", 2, 3, "-NZ0-", "-", "-", "read", "and"],
+  [0x66, "AND A,@IX+off", "ix",  2, 3, "-NZ0-", "-", "-", "read", "and"],
+  [0x67, "AND A,@EP",     "ep",  1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x68, "AND A,R0",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x69, "AND A,R1",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x6A, "AND A,R2",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x6B, "AND A,R3",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x6C, "AND A,R4",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x6D, "AND A,R5",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x6E, "AND A,R6",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+  [0x6F, "AND A,R7",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "and"],
+]
+
+[[group]]
+title = "Byte OR."
+pages = [172, 174, 232, 233, 241, 245, 246, 247, 248]
+rows = [
+  [0x72, "OR A",         "t",   1, 1, "-NZ0-", "-", "-", "-",    "or"],
+  [0x74, "OR A,#d8",     "d8",  2, 2, "-NZ0-", "-", "-", "-",    "or"],
+  [0x75, "OR A,dir",     "dir", 2, 3, "-NZ0-", "-", "-", "read", "or"],
+  [0x76, "OR A,@IX+off", "ix",  2, 3, "-NZ0-", "-", "-", "read", "or"],
+  [0x77, "OR A,@EP",     "ep",  1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x78, "OR A,R0",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x79, "OR A,R1",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x7A, "OR A,R2",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x7B, "OR A,R3",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x7C, "OR A,R4",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x7D, "OR A,R5",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x7E, "OR A,R6",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+  [0x7F, "OR A,R7",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "or"],
+]
+
+[[group]]
+title = "Byte exclusive OR."
+pages = [216, 218, 232, 241, 245, 246, 247, 248]
+rows = [
+  [0x52, "XOR A",         "t",   1, 1, "-NZ0-", "-", "-", "-",    "xor"],
+  [0x54, "XOR A,#d8",     "d8",  2, 2, "-NZ0-", "-", "-", "-",    "xor"],
+  [0x55, "XOR A,dir",     "dir", 2, 3, "-NZ0-", "-", "-", "read", "xor"],
+  [0x56, "XOR A,@IX+off", "ix",  2, 3, "-NZ0-", "-", "-", "read", "xor"],
+  [0x57, "XOR A,@EP",     "ep",  1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x58, "XOR A,R0",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x59, "XOR A,R1",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x5A, "XOR A,R2",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x5B, "XOR A,R3",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x5C, "XOR A,R4",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x5D, "XOR A,R5",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x5E, "XOR A,R6",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+  [0x5F, "XOR A,R7",      "reg", 1, 2, "-NZ0-", "-", "-", "read", "xor"],
+]
+
+[[group]]
+title = "Comparison of memory with a constant."
+pages = [95, 233, 242, 253, 254]
+rows = [
+  [0x95, "CMP dir,#d8",     "dir,d8", 3, 4, "hNZVC", "-", "-", "read", "compare"],
+  [0x96, "CMP @IX+off,#d8", "ix,d8",  3, 4, "hNZVC", "-", "-", "read", "compare"],
+  [0x97, "CMP @EP,#d8",     "ep,d8",  2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x98, "CMP R0,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x99, "CMP R1,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x9A, "CMP R2,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x9B, "CMP R3,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x9C, "CMP R4,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x9D, "CMP R5,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x9E, "CMP R6,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+  [0x9F, "CMP R7,#d8",      "reg,d8", 2, 3, "hNZVC", "-", "-", "read", "compare"],
+]
+
+[[group]]
+title = "Word arithmetic between T and A. Page 97 gives CMPW A two cycles; pages 231 and 245 give one (assumption 11)."
+pages = [53, 59, 97, 176, 194, 220, 230, 231, 239, 240, 241, 245]
+rows = [
+  [0x23, "ADDCW A", "t", 1, 1, "hNZVC", "-", "word", "-", "add_word"],
+  [0x33, "SUBCW A", "t", 1, 1, "hNZVC", "-", "word", "-", "subtract_word"],
+  [0x13, "CMPW A",  "t", 1, 1, "hNZVC", "-", "-",    "-", "compare_word"],
+  [0x63, "ANDW A",  "t", 1, 1, "-NZ0-", "-", "word", "-", "and_word"],
+  [0x73, "ORW A",   "t", 1, 1, "-NZ0-", "-", "word", "-", "or_word"],
+  [0x53, "XORW A",  "t", 1, 1, "-NZ0-", "-", "word", "-", "xor_word"],
+]
+
+[[group]]
+title = "Multiply and divide."
+pages = [45, 114, 168, 231, 240, 258]
+rows = [
+  [0x01, "MULU A", "-", 1, 8,  "-----", "-",      "word", "-", "multiply"],
+  [0x11, "DIVU A", "-", 1, 17, "--Z--", "result", "word", "-", "divide"],
+]
+
+[[group]]
+title = "Rotation through C, and decimal adjustment, whose worked examples leave H as it was."
+pages = [99, 100, 102, 103, 186, 188, 231, 232, 242, 255]
+rows = [
+  [0x02, "ROLC A", "-", 1, 1, "-NZ-C", "-", "-", "-", "rotate_left"],
+  [0x03, "RORC A", "-", 1, 1, "-NZ-C", "-", "-", "-", "rotate_right"],
+  [0x84, "DAA",    "-", 1, 1, "eNZVC", "-", "-", "-", "adjust_add"],
+  [0x94, "DAS",    "-", 1, 1, "ENZVC", "-", "-", "-", "adjust_subtract"],
+]
+
+[[group]]
+title = "Step by one."
+pages = [104, 106, 108, 110, 112, 116, 118, 120, 122, 124, 231, 233, 239, 240, 248, 255]
+rows = [
+  [0xC8, "INC R0",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xC9, "INC R1",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xCA, "INC R2",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xCB, "INC R3",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xCC, "INC R4",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xCD, "INC R5",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xCE, "INC R6",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xCF, "INC R7",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "increment"],
+  [0xD8, "DEC R0",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xD9, "DEC R1",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xDA, "DEC R2",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xDB, "DEC R3",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xDC, "DEC R4",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xDD, "DEC R5",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xDE, "DEC R6",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xDF, "DEC R7",  "reg", 1, 3, "hNZV-", "-", "-",    "modify", "decrement"],
+  [0xC0, "INCW A",  "-",   1, 1, "-NZ--", "-", "word", "-",      "increment_a"],
+  [0xC1, "INCW SP", "-",   1, 1, "-----", "-", "-",    "-",      "increment_sp"],
+  [0xC2, "INCW IX", "-",   1, 1, "-----", "-", "-",    "-",      "increment_ix"],
+  [0xC3, "INCW EP", "-",   1, 1, "-----", "-", "-",    "-",      "increment_ep"],
+  [0xD0, "DECW A",  "-",   1, 1, "-NZ--", "-", "word", "-",      "decrement_a"],
+  [0xD1, "DECW SP", "-",   1, 1, "-----", "-", "-",    "-",      "decrement_sp"],
+  [0xD2, "DECW IX", "-",   1, 1, "-----", "-", "-",    "-",      "decrement_ix"],
+  [0xD3, "DECW EP", "-",   1, 1, "-----", "-", "-",    "-",      "decrement_ep"],
+]
+
+[[group]]
+title = "Single bits in the direct area. Z shows the tested bit inverted."
+pages = [61, 63, 85, 196, 230, 234, 238, 242, 250]
+rows = [
+  [0xA0, "CLRB dir:0",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA1, "CLRB dir:1",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA2, "CLRB dir:2",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA3, "CLRB dir:3",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA4, "CLRB dir:4",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA5, "CLRB dir:5",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA6, "CLRB dir:6",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA7, "CLRB dir:7",    "dir:b",     2, 4, "-----", "-", "-", "modify", "clear_bit"],
+  [0xA8, "SETB dir:0",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xA9, "SETB dir:1",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xAA, "SETB dir:2",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xAB, "SETB dir:3",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xAC, "SETB dir:4",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xAD, "SETB dir:5",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xAE, "SETB dir:6",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xAF, "SETB dir:7",    "dir:b",     2, 4, "-----", "-", "-", "modify", "set_bit"],
+  [0xB0, "BBC dir:0,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB1, "BBC dir:1,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB2, "BBC dir:2,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB3, "BBC dir:3,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB4, "BBC dir:4,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB5, "BBC dir:5,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB6, "BBC dir:6,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB7, "BBC dir:7,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_clear"],
+  [0xB8, "BBS dir:0,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+  [0xB9, "BBS dir:1,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+  [0xBA, "BBS dir:2,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+  [0xBB, "BBS dir:3,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+  [0xBC, "BBS dir:4,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+  [0xBD, "BBS dir:5,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+  [0xBE, "BBS dir:6,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+  [0xBF, "BBS dir:7,rel", "dir:b,rel", 3, 5, "--Z--", "-", "-", "read",   "branch_bit_set"],
+]
+
+[[group]]
+title = "Branches on flags. The second cycle count is for a branch that is taken."
+pages = [65, 67, 69, 71, 73, 75, 77, 79, 234, 242, 256]
+rows = [
+  [0xF8, "BNC rel", "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_c_clear"],
+  [0xF9, "BC rel",  "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_c_set"],
+  [0xFA, "BP rel",  "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_n_clear"],
+  [0xFB, "BN rel",  "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_n_set"],
+  [0xFC, "BNZ rel", "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_z_clear"],
+  [0xFD, "BZ rel",  "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_z_set"],
+  [0xFE, "BGE rel", "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_not_less"],
+  [0xFF, "BLT rel", "rel", 2, [2, 4], "-----", "-", "-", "-", "branch_less"],
+]
+
+[[group]]
+title = "Jumps, calls and returns."
+pages = [44, 47, 81, 83, 126, 128, 182, 184, 234, 235, 238, 242, 243, 249, 255, 256, 257]
+rows = [
+  [0xE0, "JMP @A",   "-",      1, 3, "-----", "-", "-", "-",           "jump_a"],
+  [0x21, "JMP ext",  "target", 3, 4, "-----", "-", "-", "-",           "jump"],
+  [0x31, "CALL ext", "target", 3, 6, "-----", "-", "-", "push",        "call"],
+  [0xE8, "CALLV #0", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0xE9, "CALLV #1", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0xEA, "CALLV #2", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0xEB, "CALLV #3", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0xEC, "CALLV #4", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0xED, "CALLV #5", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0xEE, "CALLV #6", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0xEF, "CALLV #7", "vector", 1, 7, "-----", "-", "-", "vector push", "call_vector"],
+  [0x20, "RET",      "-",      1, 6, "-----", "-", "-", "pop",         "return"],
+  [0x30, "RETI",     "-",      1, 8, "HNZVC", "-", "-", "pop pop",     "return_interrupt"],
+]
+
+[[group]]
+title = "Stack."
+pages = [178, 180, 236, 243, 256]
+rows = [
+  [0x40, "PUSHW A",  "-", 1, 4, "-----", "-", "-",    "push", "push_a"],
+  [0x41, "PUSHW IX", "-", 1, 4, "-----", "-", "-",    "push", "push_ix"],
+  [0x50, "POPW A",   "-", 1, 3, "-----", "-", "word", "pop",  "pop_a"],
+  [0x51, "POPW IX",  "-", 1, 3, "-----", "-", "-",    "pop",  "pop_ix"],
+]
+
+[[group]]
+title = "No operation, and single flags. I is not in the flags column."
+pages = [87, 89, 170, 198, 200, 236, 243, 244, 245]
+rows = [
+  [0x00, "NOP",  "-", 1, 1, "-----", "-", "-", "-", "nothing"],
+  [0x81, "CLRC", "-", 1, 1, "----0", "-", "-", "-", "nothing"],
+  [0x91, "SETC", "-", 1, 1, "----1", "-", "-", "-", "nothing"],
+  [0x80, "CLRI", "-", 1, 1, "-----", "-", "-", "-", "clear_i"],
+  [0x90, "SETI", "-", 1, 1, "-----", "-", "-", "-", "set_i"],
+]
+
+[[group]]
+title = "The one empty place in the instruction map. Length and cycles apply only if a caller lets it pass (assumption 7)."
+pages = [261]
+rows = [
+  [0x44, "undefined", "-", 1, 1, "-----", "-", "-", "-", "undefined"],
+]

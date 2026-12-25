@@ -1,7 +1,273 @@
 #ifndef F2MC8_H
 #define F2MC8_H
 
-/* The library's version, such as "1.2.3". The string is static: don't free it. */
+/* libf2mc8: a software emulator of the F2MC-8FX processor and the MB95630H series. */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- The library ------------------------------------------------------------------------------------------------ */
+
+/* Raised when a caller built against an older header would break. Additions don't raise it. */
+#define F2MC8_API 1
+
 const char *f2mc8_version(void);
+uint32_t f2mc8_api(void);
+uint32_t f2mc8_fault(void);                /* 0; in a build with a deliberate fault, that fault's number */
+
+/* sizeof of a struct below as the library sees it, for bindings to check their layout; 0 if the number is unknown. */
+#define F2MC8_SIZEOF_REGS     1u
+#define F2MC8_SIZEOF_COUNTS   2u
+#define F2MC8_SIZEOF_RUN      3u
+#define F2MC8_SIZEOF_STOP     4u
+#define F2MC8_SIZEOF_ACCESS   5u
+#define F2MC8_SIZEOF_STEP     6u
+#define F2MC8_SIZEOF_LOG      7u
+size_t f2mc8_sizeof(uint32_t which);
+
+/* Every function that returns int returns one of these. On an error nothing has changed. */
+#define F2MC8_OK               0
+#define F2MC8_E_ARG          (-1)          /* a null pointer, a number outside its range, an unknown name */
+#define F2MC8_E_MEMORY       (-2)          /* an address where this chip has no memory of the kind needed */
+#define F2MC8_E_UNSUPPORTED  (-3)          /* a valid request that this version, or this chip, doesn't offer */
+#define F2MC8_E_NOMEM        (-4)
+
+#define F2MC8_NO_TIME        UINT64_MAX    /* time_ps while the machine keeps no time */
+#define F2MC8_NO_REQUEST     UINT32_MAX
+
+/*
+ * Structs that a caller passes start with `size`, set by the caller to its own sizeof. The library reads and writes no
+ * more than that; fields it doesn't get are taken as 0. New fields go at the end. All reserved fields are 0.
+ */
+
+/* ---- A machine -------------------------------------------------------------------------------------------------- */
+
+typedef struct f2mc8 f2mc8;
+
+/*
+ * chip: "mb95f636k" and its siblings, or "cpu": the bare processor with 64 KB of plain memory, for tests.
+ * The new machine has had no reset: flash is blank, RAM and undefined values come from the seed.
+ */
+int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out);
+void f2mc8_destroy(f2mc8 *m);              /* null is allowed */
+
+#define F2MC8_OPT_STACK_FLOOR 1u           /* a push below this address is trouble; 0, the default: no floor */
+int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value);
+int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value);
+
+/* ---- Registers and counts --------------------------------------------------------------------------------------- */
+
+typedef struct f2mc8_regs {
+    uint32_t size;
+    uint16_t a, t, ix, ep, sp, pc;
+    uint8_t rp, dp, h, i, il, n, z, v, c;  /* il 0 to 3, rp 0 to 31, dp 0 to 7, the others 0 or 1 */
+    uint8_t reserved[3];
+} f2mc8_regs;
+
+int f2mc8_get_regs(const f2mc8 *m, f2mc8_regs *regs);
+/* Also makes a machine runnable that hasn't started. Keeps what is known about the previous instruction. */
+int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs);
+/* Forgets the previous instruction, as if the present state had been there for long. */
+int f2mc8_forget(f2mc8 *m);
+
+typedef struct f2mc8_counts {
+    uint32_t size;
+    uint32_t lowest_sp;                    /* lowest address pushed to since the last reset, or since
+                                              f2mc8_restart_lowest_sp; 0x10000: none */
+    uint64_t cycles;                       /* table count since creation, resets and interrupt entries included */
+    uint64_t cycles_with_extras;           /* the same with every known extra at one cycle */
+    uint64_t instructions;
+    uint64_t interrupts;
+    uint64_t resets;
+    uint64_t time_ps;
+} f2mc8_counts;
+
+int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts);
+int f2mc8_restart_lowest_sp(f2mc8 *m);
+
+/* ---- Memory, from outside --------------------------------------------------------------------------------------- */
+
+/* The chip's address space. A range must not pass 0xFFFF. */
+int f2mc8_load(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /* an image: flash only */
+int f2mc8_peek(const f2mc8 *m, uint32_t addr, uint8_t *data, size_t n);        /* RAM, flash and 0x0078 */
+int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /* RAM and 0x0078 */
+
+#define F2MC8_MEM_KIND     0x07u           /* mask for the four kinds */
+#define F2MC8_MEM_NONE     0x00u
+#define F2MC8_MEM_IO       0x01u
+#define F2MC8_MEM_RAM      0x02u
+#define F2MC8_MEM_FLASH    0x03u
+#define F2MC8_MEM_WRITTEN  0x08u           /* loaded, poked, or written by the program */
+#define F2MC8_MEM_RUN      0x10u           /* has been executed, as opcode or operand */
+int f2mc8_mem_info(const f2mc8 *m, uint32_t addr, uint8_t *info, size_t n);
+
+/* Chip "cpu" only: its 65,536 bytes, to read and write directly between calls; null for other chips.
+   The byte at 0x0078 is unused here: use f2mc8_peek and f2mc8_poke, or rp and dp. */
+uint8_t *f2mc8_memory(f2mc8 *m);
+
+/* ---- Reasons to stop ------------------------------------------------------------------------------------------- */
+
+/* Below 32: what the caller asked for, or a plain result. */
+#define F2MC8_STOP_NONE              0u
+#define F2MC8_STOP_CYCLES            1u    /* max_cycles reached */
+#define F2MC8_STOP_INSTRUCTIONS      2u    /* max_instructions reached */
+#define F2MC8_STOP_PC                3u    /* the instruction at stop_pc is about to run */
+#define F2MC8_STOP_LOG_FULL          4u    /* take the log, then run on */
+#define F2MC8_STOP_NOT_STARTED       5u    /* no reset yet, or the last one found no valid start */
+
+/* From 32: trouble. */
+#define F2MC8_STOP_UNDEFINED_OPCODE 32u
+#define F2MC8_STOP_DIVIDE_BY_ZERO   33u
+#define F2MC8_STOP_FETCH_UNWRITTEN  34u    /* code from flash or RAM that nothing wrote */
+#define F2MC8_STOP_FETCH_FORBIDDEN  35u    /* code from I/O or from where there is no memory */
+#define F2MC8_STOP_READ_UNWRITTEN   36u    /* RAM read before anything wrote it */
+#define F2MC8_STOP_NO_MEMORY        37u    /* data access where there is no memory */
+#define F2MC8_STOP_UNBUILT          38u    /* a register or block that this version lacks */
+#define F2MC8_STOP_UNBUILT_READ     39u    /* such a register read, never written, reset value known */
+#define F2MC8_STOP_UNBUILT_MODE     40u    /* a mode that a block lacks */
+#define F2MC8_STOP_RESERVED_SETTING 41u    /* a register value that the manual reserves or forbids */
+#define F2MC8_STOP_STACK_FLOOR      42u
+
+typedef struct f2mc8_stop {
+    uint32_t size;
+    uint32_t reason;
+    uint32_t detail;                       /* depends on the reason; 0 if it has none */
+    uint16_t pc;                           /* of the step that didn't happen */
+    uint16_t addr;                         /* the address in question */
+    uint8_t opcode;                        /* the byte at pc, if that is memory */
+    uint8_t access;                        /* F2MC8_READ, _WRITE or _FETCH; 0 if none */
+    uint8_t value;                         /* what was to be written */
+    uint8_t reserved[5];
+    uint64_t cycles;
+    uint64_t cycles_with_extras;
+    uint64_t time_ps;
+} f2mc8_stop;
+
+#define F2MC8_READ   1u
+#define F2MC8_WRITE  2u
+#define F2MC8_FETCH  3u
+
+const char *f2mc8_reason_name(uint32_t reason);                                /* "divide-by-zero"; "" if unknown */
+const char *f2mc8_register_name(const f2mc8 *m, uint32_t addr);                /* "PDR0"; "" if it has no name */
+
+/* A trouble reason either stops the run or is counted and passed over. */
+#define F2MC8_POLICY_STOP  0u
+#define F2MC8_POLICY_NOTE  1u
+int f2mc8_set_policy(f2mc8 *m, uint32_t reason, uint32_t policy);              /* E_UNSUPPORTED: can't be passed over */
+int f2mc8_note_count(const f2mc8 *m, uint32_t reason, uint64_t *count);
+/* How often the run relied on point `number` of the list of assumptions. */
+int f2mc8_assumed_count(const f2mc8 *m, uint32_t number, uint64_t *count);
+
+/* ---- Running ---------------------------------------------------------------------------------------------------- */
+
+#define F2MC8_RESET_POWER_ON  0u
+#define F2MC8_RESET_PIN       1u
+
+typedef struct f2mc8_run_args {
+    uint32_t size;
+    uint32_t flags;
+    uint64_t max_cycles;                   /* table count, from this call on; 0: no limit */
+    uint64_t max_instructions;             /* 0: no limit */
+    uint16_t stop_pc;                      /* used with F2MC8_RUN_STOP_PC */
+    uint16_t stop_sp;                      /* used with F2MC8_RUN_STOP_SP: stop_pc counts only with this SP */
+    uint32_t reserved;
+} f2mc8_run_args;
+
+#define F2MC8_RUN_STOP_PC  1u
+#define F2MC8_RUN_STOP_SP  2u
+
+/* max_cycles or max_instructions must be given. F2MC8_OK whenever the machine ran, whatever the reason in `stop`. */
+int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop);
+
+typedef struct f2mc8_access {
+    uint16_t addr;
+    uint8_t value;
+    uint8_t kind;                          /* F2MC8_READ or F2MC8_WRITE */
+    uint8_t rmw;                           /* 0 or 1, from the bus list's row */
+    uint8_t reserved[3];
+} f2mc8_access;
+
+#define F2MC8_STEP_STOPPED      0u         /* nothing happened */
+#define F2MC8_STEP_INSTRUCTION  1u
+#define F2MC8_STEP_INTERRUPT    2u
+#define F2MC8_STEP_RESET        3u
+
+#define F2MC8_BUS_MAX 8u
+
+typedef struct f2mc8_step_info {
+    uint32_t size;
+    uint32_t kind;
+    uint32_t request;                      /* F2MC8_NO_REQUEST unless kind is INTERRUPT */
+    uint32_t cycles;                       /* table count of this step */
+    uint32_t extras;                       /* known extras of this step */
+    uint8_t opcode;
+    uint8_t length;                        /* 0 unless kind is INSTRUCTION */
+    uint8_t bus_count;
+    uint8_t reserved;
+    f2mc8_access bus[F2MC8_BUS_MAX];
+    uint64_t assumed[2];                   /* bit n of the 128: relied on point n of the list of assumptions */
+} f2mc8_step_info;
+
+#define F2MC8_DO_NEXT         0u           /* take a due request, otherwise run one instruction */
+#define F2MC8_DO_INSTRUCTION  1u           /* run one instruction, whatever is due */
+#define F2MC8_DO_INTERRUPT    2u           /* enter the interrupt `request`, whatever is due */
+
+/* info and stop may be null. */
+/* A step that meets trouble doesn't happen: kind is STOPPED, and stop says why. */
+int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop);
+/* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. */
+int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop);
+
+/* The request that would be taken before the next instruction, or F2MC8_NO_REQUEST. Changes nothing. */
+int f2mc8_irq_due(const f2mc8 *m, uint32_t *request);
+/* Chip "cpu" only: bit n of requests is request n; levels has 24 entries of 0 to 3. They stay until changed. */
+int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels);
+
+/* ---- The log ---------------------------------------------------------------------------------------------------- */
+
+#define F2MC8_LOG_REGISTER  1u             /* a write to a logged register: addr, value */
+#define F2MC8_LOG_PIN       2u             /* a recorded pin changed: id is the pin, value its level */
+
+typedef struct f2mc8_log_entry {
+    uint32_t kind;
+    uint32_t id;
+    uint64_t cycles;                       /* all three stamps: at the end of the instruction */
+    uint64_t cycles_with_extras;
+    uint64_t time_ps;
+    uint16_t pc;                           /* the instruction that did it */
+    uint16_t addr;
+    uint32_t value;
+} f2mc8_log_entry;
+
+#define F2MC8_READS_STOP  (-1)
+
+/*
+ * Log every write to one register, by address. If the register isn't built, writes are then allowed, and reads give
+ * `reads` (0 to 255), or are trouble if that is F2MC8_READS_STOP. A register that is built works as usual as well,
+ * and `reads` must be F2MC8_READS_STOP.
+ */
+int f2mc8_log_register(f2mc8 *m, uint32_t addr, int32_t reads);
+int f2mc8_unlog_register(f2mc8 *m, uint32_t addr);
+
+/* Moves up to `room` entries, oldest first, into `out`. entry_size is the caller's sizeof(f2mc8_log_entry). */
+int f2mc8_log_take(f2mc8 *m, f2mc8_log_entry *out, size_t entry_size, size_t room, size_t *taken);
+
+/* ---- Pins ------------------------------------------------------------------------------------------------------- */
+
+#define F2MC8_LOW       0u
+#define F2MC8_HIGH      1u
+#define F2MC8_RELEASED  2u                 /* the chip doesn't drive it */
+
+int f2mc8_pin_find(const f2mc8 *m, const char *name, uint32_t *pin);           /* datasheet names: "P05" */
+int f2mc8_pin_output(const f2mc8 *m, uint32_t pin, uint32_t *level);           /* the chip's side only */
+int f2mc8_pin_record(f2mc8 *m, uint32_t pin, uint32_t on);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
