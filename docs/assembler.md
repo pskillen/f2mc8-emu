@@ -91,7 +91,7 @@ Three things to know:
 - **Branches take an address,** as `JMP` does, where the manual's examples show the distance
   itself. `BNE $` branches to itself.
 - **`dir` is the operand, not the address it stands for.** From `0x80` up the processor adds
-  the bank in DP: with DP = 2, `MOV A,0x92` reads address `0x0112`.
+  the bank in DP: with DP = 1, `MOV A,0x92` reads address `0x0112`.
 - **`MOV` and `MOVW` have both `dir` and `ext`.** A value up to `0xFF` that is defined further
   up, or is a plain number, becomes `dir`. Anything else becomes `ext`, also a label further
   down that turns out to be small. `ext(...)` around the operand asks for `ext`:

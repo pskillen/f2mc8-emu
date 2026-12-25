@@ -47,6 +47,16 @@ class DocsTest(unittest.TestCase):
                     exec(code, names)
         self.assertEqual(output.getvalue(), "42\n" + blocks[-1][1])
 
+        # The two examples about DP, which the text gives in passing.
+        direct, = re.findall(r"DP = (\d), `(MOV A,.*?)` reads address `(.*?)`", text)
+        extended, = re.findall(r"`(MOV A,ext.*?)` reads address `(.*?)` whatever DP is", text)
+        for dp, line, addr in (direct, *((dp, *extended) for dp in range(8))):
+            with self.subTest(line, dp=dp):
+                m = Machine(image=assemble(f".org 0x9000\n{line}\nRET"))
+                m.reg.dp = int(dp)
+                m.ram[int(addr, 16)] = 0x5A
+                self.assertEqual(m.call(0x9000, sp=0x0480).a, 0x5A)
+
         whole, = (code for kind, code in blocks if kind == "asm")
         program = assemble(whole)
         m = Machine(image=program)
