@@ -1,10 +1,12 @@
 # Instruction test cases
 
 [`tests/cases/`](../tests/cases/README.md) holds about a thousand cases that say
-what the documents say the processor does in one step. They were written from the
-documents alone, by someone who hadn't seen the emulator, so that a misreading in
-the emulator isn't repeated in its test. They are data, and any F2MC-8FX emulator
-can use them.
+what the documents say the processor does in one step. They are data, and any
+F2MC-8FX emulator can use them.
+
+The cases and the emulator were written separately from the same documents, without
+sight of each other, by AI models of the same family. That makes it less likely that
+both misread a page in the same way, but it is still possible.
 
 This page defines the format. It doesn't say what an instruction does.
 
@@ -129,7 +131,8 @@ nonsense. It shows the form only.
 | `expect.cycles` | the cycle count |
 | `open` | what isn't checked, and why. `[]` if everything is |
 
-In an `undefined` case, `expect` holds `kind` alone.
+In an `undefined` case, `expect` holds `kind` alone, and nothing else is compared:
+not the registers, not memory.
 
 ### Registers and flags
 
@@ -152,7 +155,8 @@ of following instructions and of a branch destination. Vectors, saved registers 
 the mode byte count as data.
 
 Memory afterwards is the starting memory with the writes applied in order. **No other
-byte may change**, and all 64 KB are compared. Bytes that a case doesn't mention are
+byte may change**, and all 64 KB are compared except the byte at 0078, which is
+checked through `bus`, `rp` and `dp`. Bytes that a case doesn't mention are
 filled with values that differ from case to case, so a case mentions every byte that
 its step reads.
 

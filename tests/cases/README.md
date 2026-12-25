@@ -24,10 +24,11 @@ cases of that instruction.
 
 - **H.** No instruction page mentions it. It is checked after byte ADDC and SUBC,
   where the documents show it. It is open after the other instructions that calculate
-  or set flags (P001, P002, P040). After everything else, such as stores, stack
-  instructions, jumps, MULU, DIVU, CLRB and SETB, it is claimed to be unchanged,
-  though no page says so by name. The emulator makes the same choice, as entry 1 of
-  its [assumptions](../../docs/assumptions.md).
+  or set flags (P001, P002, P040). After everything else it is claimed to be
+  unchanged. For MULU and DIVU the documents say so: MULU changes no flag (PM p. 45,
+  HM p. 617) and DIVU none but Z (HM p. 618). For the others, such as stores, stack
+  instructions, jumps, CLRB and SETB, no page covers H. The emulator makes the same
+  choice, as entry 1 of its [assumptions](../../docs/assumptions.md).
 - **I on interrupt entry** is claimed to be unchanged. The described sequence replaces
   IL only (PM p. 33, HM p. 76).
 - **V after DAA and DAS** is taken as the signed overflow of adding or subtracting the
