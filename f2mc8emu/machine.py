@@ -1,0 +1,659 @@
+"""One emulated chip: load an image, run it, call a routine, look at the result."""
+
+import ctypes
+import weakref
+from dataclasses import dataclass
+
+from . import _library as lib
+from .images import ImageError, read_image
+
+_WORDS = ("a", "t", "ix", "ep", "sp", "pc")
+_FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
+_ACCESS = {lib.READ: "read", lib.WRITE: "write", lib.FETCH: "fetch"}
+_RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
+_BANK_POINTERS = 0x0078
+_LOG_ROOM = 512  # entries taken in one go
+
+
+@dataclass(frozen=True)
+class Stop:
+    """Why a run ended. Fields that a reason has no use for are None."""
+
+    reason: str
+    trouble: bool
+    pc: int
+    opcode: int | None
+    addr: int | None
+    register: str | None
+    access: str | None
+    value: int | None
+    detail: int
+    cycles: int
+    cycles_with_extras: int
+    time_ps: int | None
+
+
+class StopError(Exception):
+    """A run ended for another reason than the one asked for. `stop` has the details."""
+
+    def __init__(self, stop: Stop, instead_of: str = ""):
+        super().__init__(stop, instead_of)
+        self.stop = stop
+        self.instead_of = instead_of
+
+    def __str__(self):
+        text = f"{self.stop.reason} at PC {self.stop.pc:04x}: {_explain(self.stop)}"
+        return f"{text} (instead of {self.instead_of})" if self.instead_of else text
+
+
+class UnwrittenError(Exception):
+    """A byte was read that nothing has written. `addr` is its address."""
+
+    def __init__(self, addr: int):
+        super().__init__(addr)
+        self.addr = addr
+
+    def __str__(self):
+        return f"nothing has written {self.addr:04x}; ram.peek gives its value anyway"
+
+
+@dataclass(frozen=True)
+class CallResult:
+    """The registers, and what the routine took, its return instruction included."""
+
+    a: int
+    t: int
+    ix: int
+    ep: int
+    ps: int
+    cycles: int
+    cycles_with_extras: int
+    instructions: int
+    lowest_sp: int | None  # None if the routine pushed nothing
+
+
+@dataclass(frozen=True)
+class RegisterWrite:
+    """A write to a register given to log_register. Counts are at the end of the instruction."""
+
+    cycles: int
+    cycles_with_extras: int
+    time_ps: int | None
+    pc: int
+    addr: int
+    register: str | None
+    value: int
+
+
+@dataclass(frozen=True)
+class PinChange:
+    """A new level on a pin given to record_pins. level None: the chip has released it.
+
+    pc is the instruction that did it; for a reset, the one that would have been next.
+    """
+
+    cycles: int
+    cycles_with_extras: int
+    time_ps: int | None
+    pc: int
+    pin: str
+    level: int | None
+
+
+def _explain(stop):
+    """What happened and what to do about it, for one line of text."""
+    where = "" if stop.addr is None else f"{stop.addr:04x}"
+    if stop.register:
+        where = f"{stop.register} ({where})"
+    did = {
+        "read": f"read of {where}",
+        "write": f"write of {stop.value or 0:02x} to {where}",
+        "fetch": f"code at {where}",
+        None: where,
+    }[stop.access]
+    is_flash = stop.addr is not None and stop.addr >= 0x1000
+    match stop.reason:
+        case "cycle-limit" | "instruction-limit":
+            return f"the limit was reached, {stop.cycles} cycles since the machine was made"
+        case "not-started" if stop.detail == 1:
+            return f"the mode byte at fffd is {stop.value:02x}, and must be 00"
+        case "not-started":
+            return "there was no reset yet"
+        case "undefined-opcode":
+            return f"{stop.opcode:02x} isn't an instruction"
+        case "divide-by-zero":
+            return "DIVU A with A = 0"
+        case "fetch-unwritten":
+            return f"{did}, which nothing has written; is the image complete, and PC right?"
+        case "fetch-forbidden":
+            return f"{did}, where there is no RAM or flash"
+        case "read-unwritten":
+            return f"{did}, which nothing has written since power-on"
+        case "no-memory":
+            return f"{did}, where this chip has nothing; are SP and the pointers right?"
+        case "unbuilt" if is_flash:
+            return f"{did}, which is flash; programs can't write flash in this version"
+        case "unbuilt" if stop.access == "read":
+            return f"{did}, which isn't modelled; log_register({stop.addr:#06x}, reads=...) decides"
+        case "unbuilt":
+            return f"{did}, which isn't modelled; log_register({stop.addr:#06x}) allows writes"
+        case "unbuilt-read":
+            return f"{did}, which isn't modelled; it still has its reset value"
+        case "unbuilt-mode" if stop.access == "read":
+            return f"{did}, which gives the pins' levels; those aren't modelled in this version"
+        case "stack-floor":
+            return f"push to {where}, below the floor {stop.detail:04x}"
+    return did
+
+
+def _is_count(value):
+    return type(value) is int and 1 <= value < 1 << 64
+
+
+def _address(value, what="address"):
+    if type(value) is not int or not 0 <= value <= 0xFFFF:
+        raise ValueError(f"{what} must be 0 to 0xffff, not {value!r}")
+    return value
+
+
+class Registers:
+    """The processor's registers, read and written directly."""
+
+    __slots__ = ("_machine",)
+
+    def __init__(self, machine):
+        self._machine = machine
+
+    @property
+    def ccr(self) -> int:
+        """H, I, IL, N, Z, V and C as one byte."""
+        return _ccr(self._machine._get_regs())
+
+    @ccr.setter
+    def ccr(self, value):
+        if type(value) is not int or not 0 <= value <= 0xFF:
+            raise ValueError(f"ccr must be 0 to 255, not {value!r}")
+        regs = self._machine._get_regs()
+        _put_ccr(regs, value)
+        self._machine._set_regs(regs)
+
+    @property
+    def ps(self) -> int:
+        """RP, DP and CCR as one word."""
+        return _ps(self._machine._get_regs())
+
+    @ps.setter
+    def ps(self, value):
+        _address(value, "ps")
+        regs = self._machine._get_regs()
+        regs.rp, regs.dp = value >> 11, value >> 8 & 7
+        _put_ccr(regs, value & 0xFF)
+        self._machine._set_regs(regs)
+
+    def __repr__(self):
+        regs = self._machine._get_regs()
+        words = " ".join(f"{name}={getattr(regs, name):04x}" for name in _WORDS)
+        return f"<{words} ps={_ps(regs):04x}>"
+
+
+def _register(name, bits):
+    limit = 1 << bits
+
+    def read(self):
+        return getattr(self._machine._get_regs(), name)
+
+    def write(self, value):
+        if type(value) is not int or not 0 <= value < limit:
+            raise ValueError(f"{name} must be 0 to {limit - 1}, not {value!r}")
+        regs = self._machine._get_regs()
+        setattr(regs, name, value)
+        self._machine._set_regs(regs)
+
+    return property(read, write)
+
+
+for _name in _WORDS:
+    setattr(Registers, _name, _register(_name, 16))
+for _name, _bits in _FIELD_BITS.items():
+    setattr(Registers, _name, _register(_name, _bits))
+
+
+def _ccr(regs):
+    return (
+        regs.h << 7 | regs.i << 6 | regs.il << 4 | regs.n << 3 | regs.z << 2 | regs.v << 1 | regs.c
+    )
+
+
+def _put_ccr(regs, value):
+    regs.h, regs.i, regs.il = value >> 7, value >> 6 & 1, value >> 4 & 3
+    regs.n, regs.z, regs.v, regs.c = (value >> bit & 1 for bit in (3, 2, 1, 0))
+
+
+def _ps(regs):
+    return regs.rp << 11 | regs.dp << 8 | _ccr(regs)
+
+
+class Memory:
+    """Memory by chip address: ram[0x100], ram[0x100:0x110].
+
+    RAM, flash and 0x0078 can be read, RAM and 0x0078 written.
+    """
+
+    __slots__ = ("_machine",)
+    __iter__ = None  # it has holes
+
+    def __init__(self, machine):
+        self._machine = machine
+
+    def __getitem__(self, key):
+        start, count = _span(key)
+        data = self.peek(start, count)
+        for addr, info in enumerate(self._machine._mem_info(start, count), start):
+            if not info & lib.MEM_WRITTEN:
+                raise UnwrittenError(addr)
+        return data if isinstance(key, slice) else data[0]
+
+    def __setitem__(self, key, value):
+        start, count = _span(key)
+        if isinstance(key, slice):
+            if not isinstance(value, (bytes, bytearray, memoryview, list, tuple)):
+                raise TypeError(f"a range takes bytes, not {type(value).__name__}")
+            data = bytes(value)
+            if len(data) != count:
+                raise ValueError(f"{count} addresses take {count} bytes, not {len(data)}")
+        else:
+            if type(value) is not int or not 0 <= value <= 0xFF:
+                raise ValueError(f"a byte must be 0 to 255, not {value!r}")
+            data = bytes([value])
+        self._machine._check_kinds(start, count, (lib.MEM_RAM,), "written")
+        self._machine._library.f2mc8_poke(self._machine._handle, start, data, count)
+
+    def peek(self, addr: int, n: int = 1) -> bytes:
+        """Return n bytes, whether or not anything has written them."""
+        _address(addr)
+        if type(n) is not int or not 0 <= n <= 0x10000 - addr:
+            raise ValueError(f"{n!r} bytes from {addr:04x} don't fit the address space")
+        self._machine._check_kinds(addr, n, (lib.MEM_RAM, lib.MEM_FLASH), "read")
+        data = ctypes.create_string_buffer(n)
+        self._machine._library.f2mc8_peek(self._machine._handle, addr, data, n)
+        return data.raw
+
+
+def _span(key):
+    if not isinstance(key, slice):
+        return _address(key), 1
+    if key.step is not None or type(key.start) is not int or type(key.stop) is not int:
+        raise ValueError("a range needs a first and a last address and no step")
+    if not 0 <= key.start <= key.stop <= 0x10000 or key.start == 0x10000:
+        raise ValueError(f"no such range: {key.start:#x} to {key.stop:#x}")
+    return key.start, key.stop - key.start
+
+
+class Machine:
+    """One chip. It starts with the image loaded, if there is one, and a power-on reset."""
+
+    def __init__(self, chip="mb95f636k", image=None, *, base=None, seed=1):
+        if type(seed) is not int or not 0 <= seed < 1 << 64:
+            raise ValueError(f"seed must be 0 to 2**64 - 1, not {seed!r}")
+        if image is None and base is not None:
+            raise ImageError("base without an image")
+        self._library = lib.load()
+        self._handle = ctypes.c_void_p()
+        try:
+            self._library.f2mc8_create(str(chip).encode(), seed, ctypes.byref(self._handle))
+        except lib.LibraryError as error:
+            if error.code != lib.E_ARG:
+                raise
+            raise ValueError(f"there is no chip {chip!r}; one example is 'mb95f636k'") from None
+        weakref.finalize(self, self._library.f2mc8_destroy, self._handle)
+        self.chip = chip
+        self.reg = Registers(self)
+        self.ram = Memory(self)
+        self.log: list[RegisterWrite | PinChange] = []
+        self._entries = (lib.LogEntry * _LOG_ROOM)()
+        self._pins = {}  # the core's number: name
+        self._names = {}  # address: register name, as found so far
+        self._lowest_sp = None  # before the core's own count was last restarted
+        self._started = False
+        self._reasons = {}
+        for number in range(64):
+            name = self._library.f2mc8_reason_name(number).decode("ascii")
+            if name:
+                self._reasons[name] = number
+        if image is not None:
+            self.load(image, base=base)
+        self.reset()
+
+    # ---- Loading and resetting ----
+
+    def load(self, image, *, base=None) -> None:
+        """Put an image into flash, like a programmer. Nothing is loaded if any of it won't fit.
+
+        image: the path of a .hex or .bin file, bytes, or {address: bytes}. A .bin file and
+        bytes need base, the address of the first byte.
+        """
+        pieces = read_image(image, base)
+        for address, data in pieces.items():
+            for addr, info in enumerate(self._mem_info(address, len(data)), address):
+                if info & lib.MEM_KIND != lib.MEM_FLASH:
+                    raise ImageError(f"{addr:#06x} is in the image, but isn't flash on {self.chip}")
+        for address, data in pieces.items():
+            self._library.f2mc8_load(self._handle, address, data, len(data))
+
+    def reset(self, cause="power-on") -> None:
+        """Reset the chip: "power-on" loses RAM, "pin" keeps it. Counts and the log go on."""
+        if cause not in _RESETS:
+            raise ValueError(f"cause must be 'power-on' or 'pin', not {cause!r}")
+        stop = lib.Stop()
+        self._library.f2mc8_reset(self._handle, _RESETS[cause], None, stop)
+        self._started = stop.reason == lib.STOP_NONE
+        self._lowest_sp = None
+        self._take_log()
+
+    @property
+    def started(self) -> bool:
+        """False if the last reset found no valid start, and no register was set since."""
+        return self._started
+
+    # ---- Running ----
+
+    def run(self, *, max_cycles=None, max_instructions=None, until_pc=None) -> Stop:
+        """Run until a limit, until PC gets to until_pc, or until something else ends it."""
+        for name, limit in (("max_cycles", max_cycles), ("max_instructions", max_instructions)):
+            if limit is not None and not _is_count(limit):
+                raise ValueError(f"{name} must be at least 1, not {limit!r}")
+        if max_cycles is None and max_instructions is None:
+            raise ValueError("run needs max_cycles or max_instructions")
+        if until_pc is not None:
+            _address(until_pc, "until_pc")
+        return self._run(max_cycles, max_instructions, until_pc)
+
+    def run_for(self, *, cycles, allow=()) -> Stop:
+        """Run for that many cycles. Raise StopError if it ends for another reason."""
+        allow = self._allowed(allow)
+        stop = self.run(max_cycles=cycles)
+        return self._expect(stop, ("cycle-limit", *allow), f"running {cycles} cycles")
+
+    def run_until(self, *, pc, max_cycles=10_000_000, allow=()) -> Stop:
+        """Run until the instruction at pc is next. Raise StopError if it ends otherwise.
+
+        If PC is there already, run on until it comes back.
+        """
+        allow = self._allowed(allow)
+        stop = self.run(max_cycles=max_cycles, until_pc=pc)
+        return self._expect(stop, ("pc", *allow), f"reaching {pc:04x}")
+
+    def call(
+        self, addr, *, a=None, t=None, ix=None, ep=None, sp=None, max_cycles=10_000_000
+    ) -> CallResult:
+        """Call the routine at addr and run until it returns.
+
+        Registers that aren't given keep their values. Afterwards PC is what it was.
+        If the routine doesn't return, StopError is raised and the machine stays there.
+        """
+        _address(addr)
+        if not _is_count(max_cycles):
+            raise ValueError(f"max_cycles must be at least 1, not {max_cycles!r}")
+        regs = self._get_regs()
+        for name, value in (("a", a), ("t", t), ("ix", ix), ("ep", ep), ("sp", sp)):
+            if value is not None:
+                setattr(regs, name, _address(value, name))
+        if sp is None and regs.sp == 0:
+            raise ValueError("SP is 0, so there is no stack yet: give call an sp")
+        back_to, caller_sp = regs.pc, regs.sp
+        stack = regs.sp - 2
+        if stack < 0 or any(
+            info & lib.MEM_KIND != lib.MEM_RAM for info in self._mem_info(stack, 2)
+        ):
+            raise ValueError(f"no RAM below SP {caller_sp:04x} for the return address")
+        if stack < (self.stack_floor or 0):
+            raise ValueError(f"SP {caller_sp:04x} leaves no room above the stack floor")
+
+        self._library.f2mc8_poke(self._handle, stack, bytes(2), 2)
+        regs.sp, regs.pc = stack, addr
+        self._set_regs(regs)
+        self._library.f2mc8_forget(self._handle)
+        self._lowest_sp = self.lowest_sp
+        self._library.f2mc8_restart_lowest_sp(self._handle)
+        before = self._counts()
+        stop = self._run(max_cycles, None, 0x0000, caller_sp)
+        self._expect(stop, ("pc",), f"returning from {addr:04x}")
+        after, regs = self._counts(), self._get_regs()
+        result = CallResult(
+            a=regs.a,
+            t=regs.t,
+            ix=regs.ix,
+            ep=regs.ep,
+            ps=_ps(regs),
+            cycles=after.cycles - before.cycles,
+            cycles_with_extras=after.cycles_with_extras - before.cycles_with_extras,
+            instructions=after.instructions - before.instructions,
+            lowest_sp=_push(after.lowest_sp),
+        )
+        regs.pc = back_to
+        self._set_regs(regs)
+        return result
+
+    def _run(self, cycles, instructions, pc=None, sp=None):
+        flags = (lib.RUN_STOP_PC if pc is not None else 0) | (
+            lib.RUN_STOP_SP if sp is not None else 0
+        )
+        args = lib.RunArgs(
+            flags=flags,
+            max_cycles=cycles or 0,
+            max_instructions=instructions or 0,
+            stop_pc=pc or 0,
+            stop_sp=sp or 0,
+        )
+        stop = lib.Stop()
+        start = self._counts()
+        while True:
+            self._library.f2mc8_run(self._handle, args, stop)
+            self._take_log()
+            if stop.reason != lib.STOP_LOG_FULL:
+                return self._stop(stop)
+            # The full log comes before a limit, and 0 would mean no limit.
+            now = self._counts()
+            if cycles:
+                if now.cycles - start.cycles >= cycles:
+                    stop.reason = lib.STOP_CYCLES
+                    return self._stop(stop)
+                args.max_cycles = cycles - (now.cycles - start.cycles)
+            if instructions:
+                if now.instructions - start.instructions >= instructions:
+                    stop.reason = lib.STOP_INSTRUCTIONS
+                    return self._stop(stop)
+                args.max_instructions = instructions - (now.instructions - start.instructions)
+
+    def _allowed(self, allow):
+        allow = (allow,) if isinstance(allow, str) else tuple(allow)
+        for reason in allow:
+            self._reason(reason)
+        return allow
+
+    def _expect(self, stop, reasons, wanted):
+        if stop.reason not in reasons:
+            raise StopError(stop, wanted)
+        return stop
+
+    def _stop(self, stop):
+        reason = self._library.f2mc8_reason_name(stop.reason).decode("ascii")
+        trouble = stop.reason >= lib.STOP_UNDEFINED_OPCODE
+        kind = self._mem_info(stop.pc, 1)[0] & lib.MEM_KIND
+        has_addr = trouble and stop.reason != lib.STOP_DIVIDE_BY_ZERO
+        has_value = stop.access == lib.WRITE or (
+            stop.reason == lib.STOP_NOT_STARTED and stop.detail == 1
+        )
+        return Stop(
+            reason=reason or f"reason-{stop.reason}",
+            trouble=trouble,
+            pc=stop.pc,
+            opcode=stop.opcode if kind in (lib.MEM_RAM, lib.MEM_FLASH) else None,
+            addr=stop.addr if has_addr else None,
+            register=self._name(stop.addr) if has_addr else None,
+            access=_ACCESS.get(stop.access),
+            value=stop.value if has_value else None,
+            detail=stop.detail,
+            cycles=stop.cycles,
+            cycles_with_extras=stop.cycles_with_extras,
+            time_ps=_time(stop.time_ps),
+        )
+
+    # ---- Counts and settings ----
+
+    @property
+    def cycles(self) -> int:
+        """Cycles by the manual's tables since the machine was made, resets included."""
+        return self._counts().cycles
+
+    @property
+    def cycles_with_extras(self) -> int:
+        """The same with every known extra at one cycle."""
+        return self._counts().cycles_with_extras
+
+    @property
+    def instructions(self) -> int:
+        return self._counts().instructions
+
+    @property
+    def lowest_sp(self) -> int | None:
+        """The lowest address pushed to since the last reset, or None."""
+        found = [n for n in (self._lowest_sp, _push(self._counts().lowest_sp)) if n is not None]
+        return min(found, default=None)
+
+    @property
+    def stack_floor(self) -> int | None:
+        """A push below this address is trouble. None: no floor."""
+        value = ctypes.c_int64()
+        self._library.f2mc8_get_option(self._handle, lib.OPT_STACK_FLOOR, value)
+        return value.value or None
+
+    @stack_floor.setter
+    def stack_floor(self, value):
+        value = 0 if value is None else _address(value, "stack_floor")
+        self._library.f2mc8_set_option(self._handle, lib.OPT_STACK_FLOOR, value)
+
+    def note(self, reason) -> None:
+        """Count this kind of trouble from now on instead of stopping."""
+        try:
+            self._library.f2mc8_set_policy(self._handle, self._reason(reason), lib.POLICY_NOTE)
+        except lib.LibraryError:
+            raise ValueError(f"{reason} can't be passed over") from None
+
+    @property
+    def notes(self) -> dict[str, int]:
+        """How often each kind of trouble was counted and passed over."""
+        counts = {}
+        for name, number in self._reasons.items():
+            if number >= lib.STOP_UNDEFINED_OPCODE:
+                count = ctypes.c_uint64()
+                self._library.f2mc8_note_count(self._handle, number, count)
+                if count.value:
+                    counts[name] = count.value
+        return counts
+
+    # ---- The log ----
+
+    def log_register(self, addr, *, reads=None) -> None:
+        """Log every write to the register at addr.
+
+        If this version doesn't model the register, writes are then allowed, and reads give
+        `reads`. Without `reads`, reading it is treated as before.
+        """
+        _address(addr)
+        if reads is not None and (type(reads) is not int or not 0 <= reads <= 0xFF):
+            raise ValueError(f"reads must be 0 to 255, not {reads!r}")
+        value = lib.READS_STOP if reads is None else reads
+        try:
+            self._library.f2mc8_log_register(self._handle, addr, value)
+        except lib.LibraryError as error:
+            if error.code == lib.E_MEMORY:
+                raise ValueError(f"{self.chip} has no register at {addr:04x}") from None
+            if error.code == lib.E_ARG:
+                name = self._name(addr) or f"{addr:04x}"
+                raise ValueError(f"{name} is modelled, so reads can't be given") from None
+            raise
+
+    def record_pins(self, *names) -> None:
+        """Log every change in what the chip drives on these pins, such as "P05"."""
+        found = {}
+        for name in names:
+            number = ctypes.c_uint32()
+            try:
+                self._library.f2mc8_pin_find(self._handle, str(name).encode(), number)
+            except lib.LibraryError as error:
+                if error.code != lib.E_ARG:
+                    raise
+                raise ValueError(f"{self.chip} has no port pin {name!r}") from None
+            found[number.value] = name
+        for number in found:
+            self._library.f2mc8_pin_record(self._handle, number, 1)
+        self._pins.update(found)
+
+    def _take_log(self):
+        if self.chip == "cpu":
+            return
+        taken = ctypes.c_size_t(_LOG_ROOM)
+        size = ctypes.sizeof(lib.LogEntry)
+        while taken.value == _LOG_ROOM:
+            self._library.f2mc8_log_take(self._handle, self._entries, size, _LOG_ROOM, taken)
+            for entry in self._entries[: taken.value]:
+                stamps = (entry.cycles, entry.cycles_with_extras, _time(entry.time_ps), entry.pc)
+                if entry.kind == lib.LOG_PIN:
+                    level = None if entry.value == lib.RELEASED else entry.value
+                    self.log.append(PinChange(*stamps, self._pins[entry.id], level))
+                else:
+                    name = self._name(entry.addr)
+                    self.log.append(RegisterWrite(*stamps, entry.addr, name, entry.value))
+
+    # ---- Below ----
+
+    def _get_regs(self):
+        regs = lib.Regs()
+        self._library.f2mc8_get_regs(self._handle, regs)
+        return regs
+
+    def _set_regs(self, regs):
+        self._library.f2mc8_set_regs(self._handle, regs)
+        self._started = True
+
+    def _counts(self):
+        counts = lib.Counts()
+        self._library.f2mc8_get_counts(self._handle, counts)
+        return counts
+
+    def _mem_info(self, addr, n):
+        info = ctypes.create_string_buffer(n)
+        self._library.f2mc8_mem_info(self._handle, addr, info, n)
+        return info.raw
+
+    def _check_kinds(self, start, count, kinds, done):
+        for addr, info in enumerate(self._mem_info(start, count), start):
+            kind = info & lib.MEM_KIND
+            if kind in kinds or addr == _BANK_POINTERS:
+                continue
+            if kind == lib.MEM_IO:
+                raise ValueError(
+                    f"{self._name(addr)} ({addr:04x}) is a register: log_register shows its writes"
+                )
+            what = "flash: use load" if kind == lib.MEM_FLASH else f"nothing on {self.chip}"
+            raise ValueError(f"{addr:04x} can't be {done}: it is {what}")
+
+    def _name(self, addr):
+        if addr not in self._names:
+            name = self._library.f2mc8_register_name(self._handle, addr).decode("ascii")
+            self._names[addr] = name or None
+        return self._names[addr]
+
+    def _reason(self, name):
+        if name not in self._reasons:
+            raise ValueError(f"there is no stop reason {name!r}")
+        return self._reasons[name]
+
+
+def _push(lowest_sp):
+    return None if lowest_sp > 0xFFFF else lowest_sp
+
+
+def _time(time_ps):
+    return None if time_ps == lib.NO_TIME else time_ps

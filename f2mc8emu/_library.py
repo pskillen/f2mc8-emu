@@ -15,15 +15,24 @@ E_UNSUPPORTED = -3
 E_NOMEM = -4
 
 NO_REQUEST = 0xFFFFFFFF
+NO_TIME = 2**64 - 1
 
 STOP_NONE = 0
 STOP_CYCLES = 1
 STOP_INSTRUCTIONS = 2
 STOP_PC = 3
+STOP_LOG_FULL = 4
 STOP_NOT_STARTED = 5
 STOP_UNDEFINED_OPCODE = 32
 STOP_DIVIDE_BY_ZERO = 33
+STOP_FETCH_UNWRITTEN = 34
 STOP_FETCH_FORBIDDEN = 35
+STOP_READ_UNWRITTEN = 36
+STOP_NO_MEMORY = 37
+STOP_UNBUILT = 38
+STOP_UNBUILT_READ = 39
+STOP_UNBUILT_MODE = 40
+STOP_RESERVED_SETTING = 41
 STOP_STACK_FLOOR = 42
 
 POLICY_STOP = 0
@@ -39,6 +48,21 @@ RUN_STOP_SP = 2
 
 READ = 1
 WRITE = 2
+FETCH = 3
+
+MEM_KIND = 0x07
+MEM_NONE = 0
+MEM_IO = 1
+MEM_RAM = 2
+MEM_FLASH = 3
+MEM_WRITTEN = 0x08
+MEM_RUN = 0x10
+
+LOG_REGISTER = 1
+LOG_PIN = 2
+READS_STOP = -1
+
+RELEASED = 2
 
 STEP_STOPPED = 0
 STEP_INSTRUCTION = 1
@@ -52,6 +76,8 @@ DO_INTERRUPT = 2
 
 class LibraryError(Exception):
     """The C library refused a call, or doesn't fit this package."""
+
+    code = None  # what the refused call returned
 
 
 class _Sized(ctypes.Structure):
@@ -165,7 +191,9 @@ def _check(result, function, _arguments):
             E_UNSUPPORTED: "not supported",
             E_NOMEM: "out of memory",
         }.get(result, f"error {result}")
-        raise LibraryError(f"{function.__name__}: {reason}")
+        error = LibraryError(f"{function.__name__}: {reason}")
+        error.code = result
+        raise error
     return result
 
 
