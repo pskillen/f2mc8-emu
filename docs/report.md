@@ -29,10 +29,10 @@ Always true of this emulator:
   cycles         19 by the manual's tables, 24 with extras
   instructions   5
   lowest SP      047e
-  assumption 11  One or two cycles for CMPW A and XCHW A,SP (never)
-  assumption 13  A mode byte other than 00 (once)
+  assumption 11  One or two cycles for CMPW A and XCHW A,SP (not relied on)
+  assumption 13  A mode byte other than 00 (relied on once)
   assumption 14  How many cycles the known extras take (in every count with extras)
-  assumption 15  A new RP or DP in the very next instruction (never)
+  assumption 15  A new RP or DP in the very next instruction (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```

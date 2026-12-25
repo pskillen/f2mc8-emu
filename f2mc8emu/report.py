@@ -87,7 +87,8 @@ class Report:
         unusual = {item.what for item in self.unusual}
         for number, (title, always) in ASSUMPTIONS.items():
             if always and number not in unusual:
-                used = _times(self.assumed.get(number, 0))
+                count = self.assumed.get(number, 0)
+                used = f"relied on {_times(count)}" if count else "not relied on"
                 if number == NEVER_MARKED:
                     used = "in every count with extras"
                 rows.append((f"assumption {number}", f"{title} ({used})"))
@@ -124,4 +125,4 @@ def find_unusual(assumed, notes, endings, wrong_mode):
 
 
 def _times(count):
-    return {0: "never", 1: "once"}.get(count, f"{count:,} times")
+    return "once" if count == 1 else f"{count:,} times"
