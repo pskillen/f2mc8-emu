@@ -307,6 +307,20 @@ class ErrorTest(unittest.TestCase):
         m.run_for(cycles=100)
         self.assertEqual(len(device.calls), 1)
 
+    def test_trouble_with_a_pin_in_the_same_run_isnt_lost(self):
+        # Slot 0 of the first block reads P06, which is open, in the middle of the first NOP.
+        program = "MOV 0x01,#1\nMOV 0x11,#1\nMOV 0x12,#0xD0\nNOP\nNOP"
+        m = chip(program)
+        m.attach(self.Faulty(1), recorded=("P00",))
+        with self.assertRaises(KeyError) as caught:
+            m.run(max_instructions=5)
+        self.assertEqual(caught.exception.__notes__[1:],
+                         ["there is trouble with P06 too, which the next run tells"])
+        stop = m.run(max_instructions=5)
+        self.assertEqual((stop.reason, stop.pin), ("pin-floating", "P06"))
+        self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+        self.assertIn("pin-floating", str(m.report().unusual))
+
     def test_a_snapshot_between_the_error_and_the_next_run(self):
         m, bad, good = chip("MOV 0x01,#3\nNOP\nNOP"), self.Faulty(1), Follower()
         m.attach(bad, "P00")

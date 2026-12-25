@@ -867,6 +867,9 @@ class Machine:
         except Exception as error:
             if stop.reason == lib.STOP_RESET:
                 error.add_note("the chip was reset in the same run")
+            elif stop.reason == lib.STOP_PIN and stop.value:
+                pin = self._pin_name(stop.detail)
+                error.add_note(f"there is trouble with {pin} too, which the next run tells")
             raise
 
     def _log_is_at_its_limit(self):
