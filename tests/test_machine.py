@@ -892,6 +892,26 @@ class LogTest(unittest.TestCase):
         m.log.clear()
         self.assertEqual(m.call(CODE, a=2).a, 2)
 
+    def test_a_call_counts_what_an_interrupted_run_left_in_the_core(self):
+        m = machine(store_dir(0x00, 1), RET, log_limit=1)
+        m.log_register(0x00)
+        take = m._take_log
+
+        def interrupted():
+            if m.instructions:
+                raise KeyboardInterrupt
+            take()
+
+        with unittest.mock.patch.object(m, "_take_log", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                m.run(max_instructions=1)
+        self.assertEqual((m.log, m.instructions), ([], 1))
+        before = everything(m)[:-1]  # all but the log
+        with self.assertRaisesRegex(StopError, "^log-limit .*calling 9000"):
+            m.call(CODE, sp=0x400)
+        self.assertEqual(everything(m)[:-1], before)
+        self.assertEqual([entry.value for entry in m.log], [1])
+
     def test_what_is_met_together_with_the_limit_of_the_log(self):
         def loop():
             m = self.pin_loop()

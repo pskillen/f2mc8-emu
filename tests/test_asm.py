@@ -298,7 +298,7 @@ class ProgramTest(unittest.TestCase):
     def test_expressions(self):
         for text, value in (
             ("0x1F", 31), ("1fh", 31), ("0BH", 11), ("0b101", 5), ("101B", 5), ("010", 10),
-            ("1+2*3", 7), ("(1+2)*3", 9), ("7-2-1", 4), ("100/7%5", 4), ("-7/2", -4),
+            ("1+2*3", 7), ("(1+2)*3", 9), ("7-2-1", 4), ("100/7%5", 4), ("1+7%4", 4), ("-7/2", -4),
             ("1<<3|1", 9), ("6&3^1", 3), ("0xF0>>4+1", 7), ("~0&0xFF", 255), ("- -3", 3),
             ("+4", 4), ("$", CODE), ("$-org", 0), ("low(0x1234)", 0x34), ("HIGH (org+1)", 0x90),
             ("low(-2)", 0xFE), ("later-org", 2), ("0xFFFFFFFF-0xFFFFFFFF", 0),
@@ -457,6 +457,11 @@ class DisassemblerTest(unittest.TestCase):
         text = "\n".join(line.text for line in found)
         self.assertEqual(assemble(f".org 0x9000\n{text}"), {CODE: data})
         self.assertEqual(disassemble(b"", CODE), [])
+
+    def test_ext_is_shown_only_where_there_is_a_choice(self):
+        for data, text in (("60 00 05", "MOV A,ext(0x0005)"), ("60 01 00", "MOV A,0x0100"),
+                           ("21 00 05", "JMP 0x0005"), ("31 00 05", "CALL 0x0005")):
+            self.assertEqual(decode(bytes.fromhex(data), CODE).text, text)
 
     def test_the_end_of_memory(self):
         self.assertEqual(decode(b"\x31\x90\x00", 0xFFFE).text, ".db 0x31, 0x90")
