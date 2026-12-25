@@ -39,7 +39,8 @@ jobs:
           persist-credentials: false
       - run: make sanitize
 
-  # The only job that installs anything: another disassembler, at the commit in the file.
+  # The only job that runs somebody else's program: another disassembler, at the commit that
+  # the file names.
   f2mc8dasm:
     runs-on: ubuntu-latest
     timeout-minutes: 10

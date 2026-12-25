@@ -99,20 +99,22 @@ python3 -m tests.faults --only 7            # one, with what it was caught by
 
 The processor, the assembler and the disassembler here share one instruction table, so they
 would all agree on a wrong row. [f2mc8dasm](https://github.com/mnaberez/f2mc8dasm) was
-written by somebody else, for real firmware.
+written by somebody else, for real firmware. It was made for the older F2MC-8L family and
+labels its output so, though its author lists the F2MC-8FX as well.
 [`tests/f2mc8dasm.py`](../tests/f2mc8dasm.py) gives both the same bytes: each of the 256
-opcodes, and those with operands twice, with other values and with branches in both
-directions. These must agree for each:
+opcodes, and a second time, with other values, the 99 that have operand bytes behind them.
+All branches are tried forwards and backwards. These must agree for each:
 
 - the length;
 - the instruction;
 - the kind and value of each operand, with labels and symbols resolved to addresses.
 
-For the undefined opcode 44, both must show data.
+For the undefined opcode 44, both must show one byte of data.
 
 It shows that two programs read the same bytes as the same instructions. It shows nothing
-about what an instruction does, its flags or its cycles. Nor does it show that the manual is
-right, which both may have been written from.
+about what an instruction does, its flags or its cycles. Both tables may rest on the same
+manual, so a mistake in it could be in both. And f2mc8dasm prints an offset from IX as a
+plain byte: that it has a sign is taken from the manual (002-07004 p. 41).
 
 An opcode that f2mc8dasm didn't reach, or printed as data, is an error, and so is a line of
 its output that the script can't read. The few differences in spelling that are allowed are
