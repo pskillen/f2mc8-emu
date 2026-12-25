@@ -598,11 +598,27 @@ class WideTest(TimerCase):
         """P. 172: the lower byte is that of the moment at which the upper one was read."""
         bench = self.start(0x8000)
         bench.idle(0x01FF)
-        self.assertEqual(bench.read("T00DR"), 0)  # nothing is there yet
+        for _ in range(2):
+            self.assertEqual(bench.read("T00DR"), 0)  # nothing is there yet
         self.assertEqual(bench.read("T01DR"), 0x01)
         bench.idle(1)
         self.assertEqual(bench.read("T00DR"), 0xFF)
         self.assertEqual((bench.read("T01DR"), bench.read("T00DR")), (0x02, 0x00))
+        bench.idle(0x7234 - 0x0200)
+        self.assertEqual((bench.read("T01DR"), bench.read("T00DR")), (0x72, 0x34))
+
+    def test_no_read_buffer_in_8_bits(self):
+        """P. 172 has it for 16-bit operation, so nothing is left from before."""
+        bench = Bench()
+        for n in (0, 1):
+            bench.write(f"T0{n}DR", 100)
+            bench.write(f"T0{n}CR1", STA)
+        bench.idle(20)
+        self.assertEqual((bench.read("T01DR"), bench.read("T00DR")), (20, 20))
+        for n in (0, 1):
+            bench.write(f"T0{n}CR1", 0)
+        bench.write("TMCR0", MOD)
+        self.assertEqual(bench.read("T00DR"), 0)
 
     def test_a_word_is_one_moment(self):
         """A program's MOVW A,ext, over many carries from the lower byte."""
@@ -1269,6 +1285,7 @@ class AssumptionTest(unittest.TestCase):
             ((five, on), {31}),
             ((five, ("T00CR0", select(TIMEBASE, 0)), on), {31}),
             ((five, slow, on), {19, 31}),
+            ((five, ("T00CR0", select(5, CONTINUOUS)), on), {19, 31}),
             ((five, on, ("T00CR0", 0)), set()),
             ((five, on, ("T00CR0", 1)), set()),  # p. 162 is clear about these bits
             ((five, on, ("T00CR0", 0x10)), {32}),
@@ -1277,6 +1294,7 @@ class AssumptionTest(unittest.TestCase):
             ((five, ("T00CR1", SO), ("T00CR1", STA | SO)), {31}),
             ((five, ("T00CR1", SO)), set()),
             ((five, on, ("T00CR1", STA | SO)), {32}),
+            ((five, on, ("T00CR1", SO)), {32}),
             ((five, on, ("T00CR1", STA | IE)), set()),
             ((five, ("T00DR", None)), {34}),
             ((five, on, ("T00DR", None)), set()),
@@ -1297,7 +1315,8 @@ class AssumptionTest(unittest.TestCase):
         ):
             with self.subTest(accesses):
                 self.assertEqual(marks(*accesses), expected)
-        self.assertEqual(marks(five, on, ("T00CR1", STA), idle=5), {30})
+        for mode in (ONE_SHOT, CONTINUOUS, FREE_RUN):
+            self.assertEqual(marks(five, ("T00CR0", mode), on, ("T00CR1", STA), idle=5), {30})
 
 
 if __name__ == "__main__":

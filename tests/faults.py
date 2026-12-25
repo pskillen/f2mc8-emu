@@ -806,10 +806,8 @@ IN_THE_TIMERS = [
           "    if (!(what & (CLOCK_RATE | CLOCK_TIMEBASE_CLEARED)))",
           "    if (!(what & CLOCK_RATE))"),
     Fault("a new clock starts the period again", CTIMER,
-          "        if (counts(&s->timers[n]))\n"
-          "            book(m, u, s, n);",
-          "        if (counts(&s->timers[n]))\n"
-          "            go_on(m, u, f2mc8_state(m, u), n);"),
+          "        book(m, u, s, n);\n    }\n",
+          "        go_on(m, u, f2mc8_state(m, u), n);\n    }\n"),
     Fault("a new clock books the upper timer in 16 bits too", CTIMER,
           "(is_wide(s) ? CTIMER_LOWER : CTIMER_UPPER); n++",
           "CTIMER_UPPER; n++"),
@@ -850,8 +848,8 @@ IN_THE_TIMERS = [
           "(lower->control & STA ? FE0 : 0)",
           "(lower->control & STA ? 0 : 0)"),
     Fault("00 is taken as a compare value", CTIMER,
-          "        return value != 0 || is_wide(s) || refuse",
-          "        return value != 0 || !is_wide(s) || refuse"),
+          "        return refuse(w, F2MC8_STOP_RESERVED_SETTING, 0xFF);",
+          "        return true;"),
     Fault("a timer starts without a compare value", CTIMER,
           "        return compare_value(s, reg - CTIMER_T00CR1) != 0 ||",
           "        return compare_value(s, reg - CTIMER_T00CR1) != 0x100 ||"),
@@ -903,15 +901,43 @@ IN_THE_TIMERS = [
           "            upper->flag = 0;           /* p. 165 */",
           "            upper->flag &= IF;"),
     Fault("a timer's pin stays claimed", CTIMER,
-          "        f2mc8_claim(m, u, n, value & OE);",
-          "        f2mc8_claim(m, u, n, true);"),
+          "        f2mc8_claim(m, u, n, false);", "        (void)claimed;"),
+    Fault("a 16-bit count is read without its top four bits", CTIMER,
+          "        return t->held;\n    return (uint16_t)(",
+          "        return t->held;\n    return (uint16_t)(0x0FFF & "),
+    Fault("a read of the lower count fills the read buffer", CTIMER,
+          "    if (reg == CTIMER_T01DR && is_wide(s))\n        s->read",
+          "    if (is_wide(s))\n        s->read"),
+    Fault("an 8-bit read of the upper count fills the read buffer", CTIMER,
+          "    if (reg == CTIMER_T01DR && is_wide(s))\n        s->read",
+          "    if (reg == CTIMER_T01DR)\n        s->read"),
+    Fault("a match in free-run mode doesn't mark assumption 30", CTIMER,
+          "    f2mc8_assume(m, ASSUME_COUNTS_PER_PERIOD);",
+          "    if ((t->select & F) != FREE_RUN)\n"
+          "        f2mc8_assume(m, ASSUME_COUNTS_PER_PERIOD);"),
+    Fault("the slowest clock of the prescaler doesn't mark assumption 19", CTIMER,
+          "clock > MCLK && clock <= MCLK_32", "clock > MCLK && clock < MCLK_32"),
+    Fault("a stop that changes SO doesn't mark assumption 32", CTIMER,
+          "((value | was) & STA)", "(value & STA)"),
+    Fault("a match with the last edge before sub-CR mode is lost", CTIMER,
+          ">= t->match ? now :", ">= t->match && false ? now :"),
+    Fault("a clear marks assumption 31 in the first half of a count", CLOCK,
+          "return m->cleared >> (clock - FIRST_TIMEBASE - 1) & 1;",
+          "return !(m->cleared >> (clock - FIRST_TIMEBASE - 1) & 1);"),
+    Fault("a byte from 8-bit operation counts as written for 16 bits", CTIMER,
+          "        s->waiting = is_wide(s);", "        s->waiting = true;"),
+    Fault("a timer that stands still refuses 00", CTIMER,
+          "        if (value != 0 || !(s->timers[reg - CTIMER_T00DR].control & STA) ||",
+          "        if (value != 0 ||"),
+    Fault("00 is taken without a mark", CTIMER,
+          "    if (value == 0)\n        f2mc8_assume(m, ASSUME_DATA_REGISTERS);\n", ""),
+    Fault("a timer's pin is released before it is driven", CTIMER,
+          "f2mc8_claim_at(m, u, n, level_of(t));", "f2mc8_claim(m, u, n, true);"),
     Fault("the output pin waits for the start", CTIMER,
-          "    if (t->control & OE)\n"
-          "        f2mc8_drive_pin(m, u, n, output_of(t) ? F2MC8_HIGH : F2MC8_LOW);",
-          "    if (t->control & OE)\n"
-          "        f2mc8_drive_pin(m, u, n, output_of(t)          ? F2MC8_HIGH\n"
-          "                                 : t->control & STA ? F2MC8_LOW\n"
-          "                                                    : F2MC8_RELEASED);"),
+          "    return output_of(t) ? F2MC8_HIGH : F2MC8_LOW;",
+          "    return output_of(t)          ? F2MC8_HIGH\n"
+          "           : t->control & STA ? F2MC8_LOW\n"
+          "                              : F2MC8_RELEASED;"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

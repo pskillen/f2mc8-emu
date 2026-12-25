@@ -97,7 +97,7 @@ instruction cases or the comparison must catch each fault in the processor. Anot
 184 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45. The other tests must catch these.
-Another 45 are in the composite timers, and only the tests of these run against them.
+Another 57 are in the composite timers, and only the tests of these run against them.
 Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
