@@ -1,0 +1,14 @@
+# Build output
+/build/
+/dist/
+*.egg-info/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local working files
+/tmp
+.claude/worktrees/
