@@ -210,8 +210,8 @@ and titles below, and says which of them a test should worry about.
   (MN702-00009 p. 57-59). For the time-base timer p. 92 and 93 say it.
 - **Choice:** both start from 0 at the end of the waits, like the time-base timer.
 - **Why:** nothing says that they run through a reset.
-- **Marked when:** a watchdog on the sub-CR clock starts, by software or by hardware. The
-  prescaler has no user on these chips yet.
+- **Marked when:** a watchdog on the sub-CR clock starts, by software or by hardware, or
+  a composite timer that counts one of the prescaler's outputs.
 - **Chip test:** let a hardware watchdog reset the chip again and again without feeding it,
   and measure from reset to reset: always two whole periods, if this is right.
 
@@ -277,6 +277,75 @@ and titles below, and says which of them a test should worry about.
 - **Marked when:** a program goes to sleep by STBC.
 - **Chip test:** wake by a timer that also drives a pin, and measure until the program sets
   another.
+
+### 30. How many counts a period of the composite timer has
+
+- **Open:** whether a compare value of n makes periods of n or of n + 1 counts. The drawings
+  for the interval timer (MN702-00009 p. 145-149) let the count drop to 00 as it reaches n,
+  but don't show how long n itself lasts.
+- **Choice:** n. The match comes with the edge that would make the count n, and with the same
+  edge a continuous timer is back at 00. In free-run mode the match comes with that edge too,
+  and a turn has 256 counts, or 65,536 in 16-bit operation.
+- **Why:** the drawings for PWM have the numbers. On p. 151 a pulse with the value 80 is half of a
+  cycle of 256 counts, which only a match at the beginning of 80 gives. On p. 153 the values 40
+  and 80 make exactly 50 %, so the cycle has 80 counts. And a value of 00, which would then be a
+  period without length, is the one that is forbidden (p. 146).
+- **Marked when:** the count of an interval timer matches.
+- **Chip test:** let a timer with the value 2 drive its pin, and compare that with one of 4.
+
+### 31. The first period of the composite timer
+
+- **Open:** how long it is. The timer catches a clock that is running already, so there is an
+  error of up to one count (MN702-00009 p. 59). Whether the first edge that it sees makes the
+  count 00 or 01, p. 144 leaves open.
+- **Choice:** the count is 00 from the write that starts the timer, and the first edge makes it
+  01. So the first period has n counts too, but the first of them is cut short, by up to its whole
+  length. An edge at the very end of the instruction counts.
+- **Why:** p. 150 says about PWM that the first pulse comes out short, by one count.
+- **Marked when:** a composite timer starts.
+- **Chip test:** start a timer with a slow count clock and a small value at different phases of
+  the prescaler, and measure from another pin's edge to its own first one.
+
+### 32. Settings of a composite timer that runs or is just being started
+
+- **Open:** what becomes of a write to IFE and C2 to C0 while STA is 1. MN702-00009 p. 160 and 161
+  say that it does nothing to the operation, not whether the register takes it, for a
+  read or for later. For F3 to F0 p. 162 has no such gap. And whether SO works if the same
+  write that starts or stops the timer changes it: p. 163 wants it set before.
+- **Choice:** T00CR0 and its like keep all their bits while STA is 1. So an interrupt that is
+  enabled by IFE only after the start never comes. SO counts in the write that starts the timer,
+  and is stored by the one that stops it.
+- **Why:** IFE and C2 to C0 have the same sentence, and a clock that changed in mid-run would
+  contradict it. A write that sets SO and STA together is the natural way to start.
+- **Marked when:** a write would change IFE or C2 to C0 of a timer that runs, or changes SO of
+  one that runs, or together with its start.
+- **Chip test:** set IFE while a timer runs, read it back, and see whether the interrupt comes.
+
+### 33. The upper composite timer in 16-bit operation
+
+- **Open:** what some of its own bits do, while the lower timer controls both: F3 to F0 if they
+  differ from the lower timer's, a 1 in STA, and OE. MN702-00009 p. 161-166 say it for the other
+  bits.
+- **Choice:** F3 to F0 do nothing. STA of the upper timer follows the lower one's, and a 1 written
+  there starts nothing; a 0 stops both, as p. 163 says. OE gives the upper timer its pin, which
+  shows TO1, and that stands still.
+- **Why:** p. 163 has the lower timer's bit for starting, and p. 142 has only its pin for the
+  output.
+- **Marked when:** the timers start with different modes, or a write to the upper timer has STA at
+  1 while they stand still, or OE at 1.
+- **Chip test:** run both as one timer with each of these set, and look at both pins.
+
+### 34. The data registers of a composite timer that stands still
+
+- **Open:** whether a read gives the compare value or the count then. MN702-00009 p. 170 says that
+  the count can be read, not when. And in 16-bit operation, what the lower register's write
+  puts into the upper one if nothing was written there before (p. 172).
+- **Choice:** always the count, which is 00 while STA is 0. The upper one gets the byte that was
+  last written to it, in 8-bit operation too.
+- **Why:** p. 163 says that stopping clears the count, and p. 170 has no exception.
+- **Marked when:** a data register is read while the timer stands still, or the lower one is
+  written in 16-bit operation without the upper one before it.
+- **Chip test:** write a data register, read it, start the timer, stop it, and read again.
 
 ### 4. A store into the next instruction
 
