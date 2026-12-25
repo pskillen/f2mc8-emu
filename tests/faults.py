@@ -661,10 +661,10 @@ IN_THE_CLOCKS = [
     Fault("feeding the watchdog restarts its clock", WDT,
           "        if ((value & WTE) == FEED)\n"
           "            s->count = 0;              /* the clock that it counts runs on */\n",
-          "        if ((value & WTE) != FEED)\n            return;\n        s->count = 0;\n"
-          "        f2mc8_book(m, u, 0, f2mc8_now(m) + (f2mc8_edge_time(m, "
+          "        if ((value & WTE) != FEED)\n            return;\n        s->count = 1;\n"
+          "        f2mc8_book(m, u, 0, f2mc8_now(m) + 2 * (f2mc8_edge_time(m, "
           "count_clock(s), s->edge + 1) -\n"
-          "                                           f2mc8_edge_time(m, "
+          "                                               f2mc8_edge_time(m, "
           "count_clock(s), s->edge)));\n"),
     Fault("any value feeds the watchdog", WDT,
           "        if ((value & WTE) == FEED)\n            s->count = 0; ",
