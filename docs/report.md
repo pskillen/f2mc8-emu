@@ -165,7 +165,7 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30 and 31).
 | 31 The first period of the composite timer | first | only the first period of a run is shorter or longer, by one count |
 | 32 Settings of a composite timer that runs or is just being started | second | an interrupt could come that stays away here, or a pin start at the other level |
 | 33 The upper composite timer in 16-bit operation | second | the timer could run in another mode, or a pin move that stands still here |
-| 34 The data registers of a composite timer that stands still | second | the program reads another number |
+| 34 What the data registers of a composite timer take and give | second | the program reads another number, or a period has another length |
 
 Some of these were close:
 

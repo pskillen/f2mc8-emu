@@ -26,15 +26,17 @@ The rest of this page writes the names of channel 0.
 | T00CR0, C2 to C0 (70) | 7 | the external clock, EC0 or EC1 | `unbuilt-mode` |
 | TMCR0, TIS (20) | 1 | the LIN-UART's signal as the input of timer 00 | `unbuilt-mode` |
 | TMCR1, TIS (20) | 1 | forbidden, as channel 1 has no such signal (p. 168) | `reserved-setting` |
-| T00DR | 00 | forbidden in all these modes (p. 144, 146, 148, 170) | `reserved-setting` |
-| T00CR1, STA (80) | 1 | a start while the compare value is still 00 from the reset | `reserved-setting` |
+| T00DR | 00 | forbidden while STA is 1 (p. 146) | `reserved-setting` |
+| T00CR1, STA (80) | 1 | a start with the compare value 00, which it also has after a reset | `reserved-setting` |
 
-`stop.detail` has the bits at fault. These writes stop whether or not the timer runs, even where a
-running one would ignore them.
+`stop.detail` has the bits at fault. The writes to T00CR0 and TMCR0 stop whether or not the timer
+runs, even where a running one would ignore them. So does the external clock in T01CR0 in 16-bit
+operation, where that field does nothing (p. 161).
 
-**00 in a 16-bit value.** Only the whole value may not be 0000. But T00DR takes 00 for the low byte
-only when TMCR0 has MOD at 1 already and the high byte isn't 00. So set MOD first, and then write
-the value: that is also the order in which the write buffer below works.
+**00 as a compare value.** A timer that stands still takes it, so a program can clear the register,
+or write a 16-bit value with a low byte of 00 before it sets MOD. In 16-bit operation only the whole
+value may not be 0000. The manual isn't clear on either, so each 00 that is taken marks
+[assumption 34](assumptions.md).
 
 FE00 to FE11 in TMCR0, the noise filter for the inputs, are stored and do nothing, as no input
 works.

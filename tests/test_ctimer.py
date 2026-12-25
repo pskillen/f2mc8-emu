@@ -162,7 +162,8 @@ class Model:
             reason = "reserved-setting" if self.channel else "unbuilt-mode"
             return (reason, 0x20) if value & 0x20 else None
         if name == "DR":
-            zero = not value and not (self.wide and (n or self.written))
+            running = self.timers[n].control & STA
+            zero = running and not value and not (self.wide and (n or self.written))
             return ("reserved-setting", 0xFF) if zero else None
         starts = value & STA and not (self.wide and n)
         return ("reserved-setting", STA) if starts and not self.value(self.timers[n]) else None
@@ -364,16 +365,22 @@ class IntervalTest(TimerCase):
         self.assertEqual(bench.read("T00DR"), 0x10)
 
     def test_zero_is_refused(self):
-        """P. 144, 146, 148 and 170, and a start with what a reset leaves there."""
+        """P. 146: while the timer counts. P. 144: and so is a start with it."""
         for mode in (ONE_SHOT, CONTINUOUS, FREE_RUN):
             for n in (0, 1):
                 bench = Bench()
                 bench.write(f"T0{n}CR0", mode)
                 self.refused(bench, f"T0{n}CR1", STA, "reserved-setting", STA)
                 bench.write(f"T0{n}DR", 9)
-                self.refused(bench, f"T0{n}DR", 0, "reserved-setting", 0xFF)
-                bench.write(f"T0{n}CR1", STA)
-                self.refused(bench, f"T0{n}DR", 0, "reserved-setting", 0xFF)
+                bench.write(f"T0{n}DR", 0)
+                self.refused(bench, f"T0{n}CR1", STA, "reserved-setting", STA)
+                bench.write(f"T0{n}DR", 9)
+                for control in (STA, STA | HO):
+                    bench.write(f"T0{n}CR1", control)
+                    self.refused(bench, f"T0{n}DR", 0, "reserved-setting", 0xFF)
+                bench.write(f"T0{n}CR1", 0)
+                bench.write(f"T0{n}DR", 0)
+                self.refused(bench, f"T0{n}CR1", STA, "reserved-setting", STA)
 
     def test_count_clocks(self):
         """P. 161, in periods of the main CR clock. A cycle has 16 of them at first."""
@@ -625,12 +632,35 @@ loop:   MOVW A,0x0F94
         self.assertGreater(previous, 0x0F00)
 
     def test_zero(self):
+        """P. 146 and 172: only the whole word may not be 0, and only while the timer counts."""
         bench = Bench()
         bench.write("TMCR0", MOD)
         self.refused(bench, "T00CR1", STA, "reserved-setting", STA)
-        self.refused(bench, "T00DR", 0, "reserved-setting", 0xFF)
+        bench.write("T01DR", 0)
+        bench.write("T00DR", 0)
+        self.refused(bench, "T00CR1", STA, "reserved-setting", STA)
+        bench.write("T01DR", 1)
+        self.refused(bench, "T00CR1", STA, "reserved-setting", STA)  # that isn't there yet
+        bench.write("T00DR", 0)
+        bench.write("T00CR0", CONTINUOUS)
+        bench.write("T00CR1", STA)
         bench.write("T01DR", 0)
         self.refused(bench, "T00DR", 0, "reserved-setting", 0xFF)
+        bench.write("T01DR", 2)
+        bench.write("T00DR", 0)
+        self.matches(bench, 0x100)
+        self.matches(bench, 0x200)
+
+    def test_the_value_before_the_width(self):
+        """The low byte is 00, and nothing says yet that it is one."""
+        bench = Bench()
+        bench.write("T01DR", 0x9C)
+        bench.write("T00DR", 0x00)
+        bench.write("TMCR0", MOD)
+        bench.write("T00CR0", CONTINUOUS)
+        bench.write("T01CR0", CONTINUOUS)
+        bench.write("T00CR1", STA)
+        self.matches(bench, 0x9C00)
 
     def test_the_upper_timers_clock_doesnt_count(self):
         """P. 161."""
@@ -1205,6 +1235,10 @@ class AssumptionTest(unittest.TestCase):
             ((five, ("T00DR", None)), {34}),
             ((five, on, ("T00DR", None)), set()),
             ((wide, ("T01DR", 1), five, on), {31}),
+            ((("T00DR", 0),), {34}),
+            ((("T01DR", 0),), {34}),
+            ((wide, ("T01DR", 1), ("T00DR", 0)), {34}),
+            ((wide, ("T01DR", 1), five, on, ("T01DR", 0)), {34}),
             ((wide, five), {34}),
             ((wide, ("T01DR", 1), five), set()),
             ((wide, ("T01DR", 1), five, ("T00DR", 6)), {34}),

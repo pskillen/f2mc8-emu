@@ -234,8 +234,9 @@ static bool refuse(struct work *w, uint32_t reason, uint32_t bits)
 }
 
 /*
- * All of this is refused whether or not the timer runs, though a write to a running one would
- * change nothing in most cases: a single run can end between this and the write.
+ * What T00CR0 and TMCR0 can't have is refused whether or not the timer runs, though a write to a
+ * running one would change nothing: a single run can end between this and the write. The end of a
+ * run only ever allows more.
  */
 static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t reg,
                   const f2mc8_access *access)
@@ -260,11 +261,15 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
         return refuse(w, is_channel_0(m, u) ? F2MC8_STOP_UNBUILT_MODE : F2MC8_STOP_RESERVED_SETTING,
                       TIS);
     case CTIMER_T01DR:
-        /* In 16-bit operation nothing comes of it yet. */
-        return value != 0 || is_wide(s) || refuse(w, F2MC8_STOP_RESERVED_SETTING, 0xFF);
     case CTIMER_T00DR:
-        return value != 0 || (is_wide(s) && s->written != 0) ||
-               refuse(w, F2MC8_STOP_RESERVED_SETTING, 0xFF);
+        /*
+         * P. 146: not while it counts. In 16-bit operation only the whole word counts, and
+         * nothing comes of its upper half before the lower one is written.
+         */
+        if (value != 0 || !(s->timers[reg - CTIMER_T00DR].control & STA) ||
+            (is_wide(s) && (reg == CTIMER_T01DR || s->written != 0)))
+            return true;
+        return refuse(w, F2MC8_STOP_RESERVED_SETTING, 0xFF);
     default:
         /* A timer that runs has something to compare with, so the end of a run changes nothing. */
         if (!(value & STA) || (reg == CTIMER_T01CR1 && is_wide(s)))
@@ -318,6 +323,8 @@ static void read(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg)
 
 static void write_data(f2mc8 *m, struct state *s, uint32_t n, uint8_t value)
 {
+    if (value == 0)
+        f2mc8_assume(m, ASSUME_DATA_REGISTERS);
     if (n == CTIMER_UPPER) {
         s->written = value;
         s->waiting = true;

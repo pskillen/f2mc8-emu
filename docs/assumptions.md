@@ -335,16 +335,21 @@ and titles below, and says which of them a test should worry about.
   1 while they stand still, or OE at 1.
 - **Chip test:** run both as one timer with each of these set, and look at both pins.
 
-### 34. The data registers of a composite timer that stands still
+### 34. What the data registers of a composite timer take and give
 
 - **Open:** whether a read gives the compare value or the count then. MN702-00009 p. 170 says that
   the count can be read, not when. And in 16-bit operation, what the lower register's write
-  puts into the upper one if nothing was written there before (p. 172).
+  puts into the upper one if nothing was written there before (p. 172). And whether they take 00
+  while the timer stands still: p. 146 forbids it while it counts, p. 144, 148 and 170 don't say
+  when. All of them speak of the register, not of the two bytes of a 16-bit value.
 - **Choice:** always the count, which is 00 while STA is 0. The upper one gets the byte that was
-  last written to it, in 8-bit operation too.
-- **Why:** p. 163 says that stopping clears the count, and p. 170 has no exception.
+  last written to it, in 8-bit operation too. 00 is taken while STA is 0, and as one byte of a
+  16-bit value also while it is 1; a start with 00 or 0000 stops with `reserved-setting`.
+- **Why:** p. 163 says that stopping clears the count, and p. 170 has no exception. 00 is also what a
+  reset leaves there, and it can do harm only once the timer runs. A 16-bit timer that couldn't
+  have a byte of 00 would lack every value below 100 hex.
 - **Marked when:** a data register is read while the timer stands still, or the lower one is
-  written in 16-bit operation without the upper one before it.
+  written in 16-bit operation without the upper one before it, or 00 is written to one of them.
 - **Chip test:** write a data register, read it, start the timer, stop it, and read again.
 
 ### 4. A store into the next instruction

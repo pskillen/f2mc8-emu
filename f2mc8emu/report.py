@@ -44,7 +44,7 @@ ASSUMPTIONS = {
     31: Assumption("The first period of the composite timer", True),
     32: Assumption("Settings of a composite timer that runs or is just being started", False),
     33: Assumption("The upper composite timer in 16-bit operation", False),
-    34: Assumption("The data registers of a composite timer that stands still", False),
+    34: Assumption("What the data registers of a composite timer take and give", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it
