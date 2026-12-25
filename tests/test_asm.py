@@ -6,7 +6,7 @@ import re
 import unittest
 from pathlib import Path
 
-from f2mc8emu import Machine
+from f2mc8emu import Machine, _opcodes
 from f2mc8emu.asm import AssemblyError, assemble, decode, disassemble
 from tools import gen_opcodes
 from tools.gen_decoder import read_rows
@@ -70,6 +70,25 @@ def every_form(row):
     return [(name, code)]
 
 
+def name_in(title):
+    """The instruction that the title of a written case is about, as the table would name it."""
+    text = title.partition(":")[0]
+    for pattern, new in (
+        (r"\bdir [0-9a-f]{2}\b", "dir"),
+        (r"@?\bIX offset [0-9a-f]{2}\b", "@IX+off"),
+        (r"@IX,", "@IX+off,"),
+        (r"\bthrough EP\b", "@EP"),
+        (r"^MOV to memory, ([^ ,]+)", r"MOV \1,A"),
+        (r"^(MOV|CMP) (?:#d8 to memory|memory with #d8), ([^ ,]+)", r"\1 \2,#d8"),
+        (r"^(\w+) bit (\d)", r"\1 dir:\2"),
+        (r"^(\w+) on the lowest bit of RP", r"\1 dir:3"),  # RP is bits 7 to 3 of 0078
+        (r"^(BB[CS] dir:\d)", r"\1,rel"),
+        (r"^(\w+ A), ", r"\1,"),
+    ):
+        text = re.sub(pattern, new, text)
+    return re.match(r"\w+(?: [^ ]*[^ ,])?", text)[0]
+
+
 class TableTest(unittest.TestCase):
     def test_the_package_has_the_table(self):
         text = gen_opcodes.SOURCE.read_text(encoding="utf-8")
@@ -103,19 +122,21 @@ class TableTest(unittest.TestCase):
 
     def test_the_names_that_the_cases_use(self):
         """The authors of tests/cases read the documents and never saw this table."""
+        mnemonics = [name.split()[0] for name in _opcodes.NAMES if name]
         seen = set()
         for path in sorted((Path(__file__).parent / "cases").glob("op-?.json")):
             for case in json.loads(path.read_text(encoding="utf-8"))["cases"]:
-                code, title = bytes.fromhex(case["start"]["code"]), case["title"]
-                found = decode(code, int(case["start"]["regs"]["pc"], 16))
-                if found.is_data:
-                    self.assertEqual(code[0], 0x44)
+                code, title = int(case["start"]["code"][:2], 16), case["title"]
+                name = _opcodes.NAMES[code]
+                if name is None:
+                    self.assertEqual(code, 0x44)
                     continue
-                self.assertEqual(found.text.split()[0], re.match(r"\w+", title)[0], title)
-                if number := re.search(r"(?:\bR|\bbit |CALLV #)(\d)", title):
-                    shown = re.findall(r"(?:\bR|:|CALLV #)(\d)", found.text)
-                    self.assertIn(number[1], shown, title)
-                seen.add(code[0])
+                mnemonic = re.match(r"\w+", title)[0]
+                if mnemonics.count(mnemonic) == 1:  # the title may leave the operand out
+                    self.assertEqual(name.split()[0], mnemonic, title)
+                else:
+                    self.assertEqual(name, name_in(title), title)
+                seen.add(code)
         self.assertEqual(seen, set(range(256)) - {0x44})
 
     def test_every_operand_byte_there_and_back(self):
@@ -138,6 +159,20 @@ class ManualTest(unittest.TestCase):
             (170, "NOP", "00"),
             (168, "MULU A", "01"),
             (182, "RET", "20"),
+            (229, "MOVW @EP, A", "d7"),
+            (229, "MOVW A, @EP", "c7"),
+            (154, "MOVW EP, A", "e3"),
+            (142, "MOVW A, EP", "f3"),
+            (158, "MOVW IX, A", "e2"),
+            (144, "MOVW A, IX", "f2"),
+            (166, "MOVW SP, A", "e1"),
+            (150, "MOVW A, SP", "f1"),
+            (206, "XCHW A, EP", "f7"),
+            (208, "XCHW A, IX", "f6"),
+            (108, "DECW EP", "d3"),
+            (110, "DECW IX", "d2"),
+            (120, "INCW EP", "c3"),
+            (122, "INCW IX", "c2"),
             (202, "SWAP", "10"),
             (204, "XCH A, T", "42"),
             (178, "PUSHW IX", "41"),
