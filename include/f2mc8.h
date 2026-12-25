@@ -105,7 +105,8 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /
 #define F2MC8_MEM_RUN      0x10u           /* has been executed, as opcode or operand */
 int f2mc8_mem_info(const f2mc8 *m, uint32_t addr, uint8_t *info, size_t n);
 
-/* Chip "cpu" only: its 65,536 bytes, to read and write directly between calls; null for other chips. */
+/* Chip "cpu" only: its 65,536 bytes, to read and write directly between calls; null for other chips.
+   The byte at 0x0078 is unused here: use f2mc8_peek and f2mc8_poke, or rp and dp. */
 uint8_t *f2mc8_memory(f2mc8 *m);
 
 /* ---- Reasons to stop ------------------------------------------------------------------------------------------- */
