@@ -15,6 +15,8 @@ and port outputs. You can load an image, call a routine in it, and see its resul
 its cycles, the pins it moved and the registers it wrote.
 
 Time passes with the cycles, and a test can do something [at a given time](docs/time.md).
+[Devices](docs/board.md) written in Python can watch what the chip does to its pins and
+answer. A machine can go back to a snapshot.
 There are no timers, serial ports, interrupts from peripherals or pin inputs yet. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`

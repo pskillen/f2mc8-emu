@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/machine.h"
+#include "../src/blocks/blocks.h"
 
 static uint32_t failures;
 
@@ -47,6 +47,8 @@ static bool admits(const char *chip, f2mc8 *m, struct work *w, uint16_t addr, in
     CHECK(same(&before, m), name, value);
     if (yes) {
         CHECK(w->reason == F2MC8_STOP_NONE, name, value);
+    } else if (w->reason == F2MC8_STOP_PIN_FLOATING) {
+        CHECK(value < 0 && f2mc8_pin_name(m, w->detail)[0] == 'P', name, value);
     } else {
         CHECK(w->reason == F2MC8_STOP_UNBUILT_MODE || w->reason == F2MC8_STOP_RESERVED_SETTING,
               name, value);
@@ -123,12 +125,14 @@ static void stir(f2mc8 *m, uint32_t *random)
     for (i = 0; i < 400; i++) {
         const uint32_t r = *random = *random * 1664525u + 1013904223u;
         const uint32_t slot = r >> 8 & 0xFF;
+        /* Any byte in half of the cases, as no short list has every mode of a block. */
+        const uint8_t value = r >> 31 ? (uint8_t)(r >> 16) : values[(r >> 16) % VALUES];
         struct work w;
 
         memset(&w, 0, sizeof w);
         if (is_built(m, slot) &&
-            f2mc8_admit_write(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]))
-            f2mc8_write_special(m, &w, (uint16_t)SLOT_ADDRESS(slot), values[(r >> 16) % VALUES]);
+            f2mc8_admit_write(m, &w, (uint16_t)SLOT_ADDRESS(slot), value))
+            f2mc8_write_special(m, &w, (uint16_t)SLOT_ADDRESS(slot), value);
         if (i < 200 && i % 8 == 0 && m->next_due != NEVER)
             f2mc8_doze(m, &w, NEVER, UINT64_MAX);      /* to the next one */
         m->reset_asked = NO_RESET;     /* it would keep all later events back */
@@ -198,53 +202,103 @@ static void try_pairs(const char *chip, f2mc8 *m)
     CHECK(strcmp(chip, "test") != 0 || requested > 1, "requests", requested);
 }
 
+/* Everything that was allowed before is so after, also what a bit instruction then makes. */
+static void still_allows(const char *chip, f2mc8 *before, f2mc8 *after)
+{
+    uint32_t slot, i;
+
+    for (slot = 0; slot < REGISTERS; slot++) {
+        const uint16_t addr = (uint16_t)SLOT_ADDRESS(slot);
+        const char *name = f2mc8_register_name(before, addr);
+
+        if (!is_built(before, slot))
+            continue;
+        for (i = 0; i < 0x100 + 16; i++) {
+            const uint8_t bit = (uint8_t)(1u << (i & 7));
+            uint8_t old = (uint8_t)i, new = (uint8_t)i;
+            struct work one, two;
+
+            if (i >= 0x100) {
+                old = f2mc8_peek_special(before, addr, true);
+                new = f2mc8_peek_special(after, addr, true);
+                old = i & 8 ? old | bit : (uint8_t)(old & ~bit);
+                new = i & 8 ? new | bit : (uint8_t)(new & ~bit);
+            }
+            memset(&one, 0, sizeof one);
+            memset(&two, 0, sizeof two);
+            CHECK(!f2mc8_admit_write(before, &one, addr, old) ||
+                  f2mc8_admit_write(after, &two, addr, new), name, old);
+        }
+    }
+}
+
+/* A block that hears of a pin moves none, however it would do that: src/machine.h. */
+static void try_hook(const char *chip, const f2mc8 *before, uint32_t n, uint32_t pin)
+{
+    static f2mc8 after;
+    const struct use *use = &before->chip->uses[n];
+    uint32_t role = 0, level;
+
+    while (use->pins[role] != pin)
+        role++;
+    for (level = F2MC8_LOW; level <= F2MC8_FLOATING; level++) {
+        const struct pins *is = &after.pins, *was = &before->pins;
+
+        if (level == F2MC8_RELEASED)
+            continue;
+        copy(&after, before);
+        after.event_ps = after.time_ps;
+        use->block->pin(&after, use, role, level, after.time_ps);
+        CHECK(memcmp(is, was, offsetof(struct pins, board_low)) == 0, use->block->name, level);
+        CHECK(memcmp(is->claimants, was->claimants, sizeof is->claimants) == 0,
+              use->block->name, level);
+    }
+}
+
 /*
- * Events come between admit's yes and the write. They must leave everything allowed that
- * was, also what a bit instruction then makes of the register's new content.
+ * Events, and changes of a pin that a block listens to, come between admit's yes and the
+ * write. They must leave everything allowed that was.
  */
 static void try_events(const char *chip, f2mc8 *m)
 {
     static f2mc8 before, after;
-    uint32_t random = 43, happened = 0, n;
+    uint32_t random = 43, happened = 0, moved = 0, n, pin, level, use;
 
     for (n = 0; n < 200; n++) {
         struct work w;
-        uint32_t slot, i;
 
         copy(&before, m);
         stir(&before, &random);
-        if (before.next_due == NEVER)
-            continue;
-        copy(&after, &before);
         memset(&w, 0, sizeof w);
-        while (after.time_ps < before.next_due)
-            f2mc8_doze(&after, &w, NEVER, UINT64_MAX);
-        happened++;
-        for (slot = 0; slot < REGISTERS; slot++) {
-            const uint16_t addr = (uint16_t)SLOT_ADDRESS(slot);
-            const char *name = f2mc8_register_name(m, addr);
+        if (before.next_due != NEVER) {
+            copy(&after, &before);
+            while (after.time_ps < before.next_due)
+                f2mc8_doze(&after, &w, NEVER, UINT64_MAX);
+            happened++;
+            still_allows(chip, &before, &after);
+        }
+        for (pin = 0; pin < PINS; pin++) {
+            const uint32_t is = before.pins.level[pin];
 
-            if (!is_built(m, slot))
+            if (before.pins.listeners[pin] == 0)
                 continue;
-            for (i = 0; i < 0x100 + 16; i++) {
-                const uint8_t bit = (uint8_t)(1u << (i & 7));
-                uint8_t old = (uint8_t)i, new = (uint8_t)i;
-                struct work one, two;
-
-                if (i >= 0x100) {
-                    old = f2mc8_peek_special(&before, addr, true);
-                    new = f2mc8_peek_special(&after, addr, true);
-                    old = i & 8 ? old | bit : (uint8_t)(old & ~bit);
-                    new = i & 8 ? new | bit : (uint8_t)(new & ~bit);
-                }
-                memset(&one, 0, sizeof one);
-                memset(&two, 0, sizeof two);
-                CHECK(!f2mc8_admit_write(&before, &one, addr, old) ||
-                      f2mc8_admit_write(&after, &two, addr, new), name, old);
+            for (use = 0; use < m->chip->use_count; use++)
+                if (before.pins.listeners[pin] >> use & 1)
+                    try_hook(chip, &before, use, pin);
+            for (level = F2MC8_LOW; level <= F2MC8_RELEASED; level++) {
+                copy(&after, &before);
+                /* Inside a cycle, before whatever is due at its end. */
+                f2mc8_pin_drive(&after, pin, level, after.time_ps + 1);
+                f2mc8_doze(&after, &w, after.time_ps + 1, UINT64_MAX);
+                if (after.pins.level[pin] == is)
+                    continue;
+                moved++;
+                still_allows(chip, &before, &after);
             }
         }
     }
     CHECK(strcmp(chip, "test") != 0 || happened > 100, "events", happened);
+    CHECK(strcmp(chip, "test") != 0 || moved > 50, "pins", moved);
 }
 
 /* Every service that changes something, asked for in a rehearsal: nothing happens. */
@@ -273,6 +327,22 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_ask_reset(&one, F2MC8_RESET_WATCHDOG));
     NOTHING(f2mc8_sleep(&one));
     NOTHING(f2mc8_drive(&one, 0, 1, 2));
+    NOTHING(f2mc8_pull_up(&one, 0, 1));
+    NOTHING(f2mc8_claim(&one, use, 0, true));
+    NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
+    NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
+    NOTHING(f2mc8_sample(&one, use, TEST_PIN_IN));
+
+    /* This one only answers, and the same in a rehearsal. */
+    f2mc8_claim(&one, use, TEST_PIN_0 + 1, true);
+    f2mc8_claim(&one, use, TEST_PIN_OUT, true);
+    copy(&before, &one);
+    CHECK(f2mc8_claimed(&one, use->pins[TEST_PIN_0] / 8) == 0x02, "claimed", 0);
+    CHECK(f2mc8_claimed(&one, use->pins[TEST_PIN_OUT] / 8) == 0x80, "claimed", 1);
+    one.rehearsal = true;
+    CHECK(f2mc8_claimed(&one, use->pins[TEST_PIN_0] / 8) == 0x02, "claimed", 2);
+    one.rehearsal = false;
+    CHECK(alike(&one, &before), "claimed", 3);
 #undef NOTHING
 }
 
@@ -286,8 +356,6 @@ static void try_reset(const char *chip, const f2mc8 *start, const struct use *us
     one = two = *start;
     memset(f2mc8_state(&one, use), 0xAA, use->block->state_size);
     memset(f2mc8_state(&two, use), 0x55, use->block->state_size);
-    memset(one.low, 0, sizeof one.low);
-    memset(two.low, 0, sizeof two.low);
     use->block->reset(&one, use, F2MC8_RESET_POWER_ON);
     use->block->reset(&two, use, F2MC8_RESET_POWER_ON);
     CHECK(same(&one, &two), use->block->name, 0);
@@ -301,10 +369,17 @@ static void try_chip(const char *chip)
     for (n = 0; n < m->chip->use_count; n++) {
         const struct use *use = &m->chip->uses[n];
         const struct block *block = use->block;
+        uint32_t role, other;
 
         CHECK(m->state_at[n] % 8 == 0 && m->state_at[n] >= used, block->name, n);
         used = m->state_at[n] + block->state_size;
         CHECK(block->slots <= SLOTS && (block->slots == 0 || block->event != NULL), block->name, n);
+        CHECK(block->roles == 0 || use->pins != NULL, block->name, n);
+        for (role = 0; use->pins != NULL && role < block->roles; role++) {
+            CHECK(f2mc8_pin_name(m, use->pins[role])[0] == 'P', block->name, role);
+            for (other = 0; other < role; other++)
+                CHECK(use->pins[role] != use->pins[other], block->name, role);
+        }
         CHECK(block->built == 0 || block->peek != NULL, block->name, n);
         CHECK(block->state_size == 0 || block->reset != NULL, block->name, n);
         if (block->reset != NULL)
@@ -335,8 +410,296 @@ static void try_chip(const char *chip)
     f2mc8_destroy(m);
 }
 
+/* The tables of src/chips/mb95630h.c for pins and requests, against a list of their own. */
+static void try_pin_table(void)
+{
+    /* 002-04627 p. 8-11. O: open drain, U: it has a pull-up. */
+    static const char *const list[] = {
+        "PG2 U", "PG1 U", "P67 U", "P66 U", "P65 U", "P64 U",                       /* p. 8 */
+        "P63 U", "P62 U", "P61 O", "P60 O", "P00 U", "P01 U",                       /* p. 9 */
+        "P02 U", "P03 U", "P04 U", "P05 U", "P06 U", "P07 U", "P10 U",              /* p. 10 */
+        "P11 U", "P12 O", "P13 U", "P14 U", "P15 U", "P16 U", "P17 U", "PF2 O",     /* p. 11 */
+        "PF0 -", "PF1 -",
+    };
+    /* Request lines: p. 56. Pins by role: p. 9 (TO1x), 10 (TO0x, SOT, SIN) and 11 (UI0, UO0). */
+    static const struct {
+        const char *block;
+        uint8_t requests[LINES];
+        const char *pins[2];
+    } blocks[] = {
+        {"time-base timer", {19, NO_LINE}, {NULL, NULL}},
+        {"composite timer", {5, 6}, {"P05", "P06"}},        /* channel 0: lower, upper */
+        {"composite timer", {22, 14}, {"P62", "P63"}},      /* channel 1 */
+        {"LIN-UART", {7, 8}, {"P04", "P03"}},               /* reception, transmission */
+        {"UART/SIO", {4, NO_LINE}, {"P16", "P15"}},
+    };
+    const char *chip = "mb95f636k";
+    f2mc8 *m = made(chip);
+    uint32_t found = 0, pin, n, i;
+
+    for (i = 0; i < sizeof list / sizeof list[0]; i++) {
+        char name[4] = {0};
+
+        memcpy(name, list[i], 3);
+        CHECK(f2mc8_pin_find(m, name, &pin) == F2MC8_OK, name, i);
+        CHECK((m->chip->ports[pin / 8].open_drain >> pin % 8 & 1) == (list[i][4] == 'O'), name, i);
+        CHECK((m->chip->ports[pin / 8].pull_up >> pin % 8 & 1) == (list[i][4] == 'U'), name, i);
+    }
+    for (pin = 0; pin < PINS; pin++)
+        found += m->pins.names[pin][0] != 0;
+    CHECK(found == i, "pins", found);
+
+    for (n = 0, i = 0; n < m->chip->use_count; n++) {
+        const struct use *use = &m->chip->uses[n];
+        uint32_t role;
+
+        if (use->requests[0] == NO_LINE && use->requests[1] == NO_LINE && use->pins == NULL)
+            continue;
+        if (i == sizeof blocks / sizeof blocks[0] || strcmp(use->block->name, blocks[i].block)) {
+            CHECK(false, use->block->name, n);
+            break;
+        }
+        CHECK(memcmp(use->requests, blocks[i].requests, LINES) == 0, use->block->name, n);
+        CHECK(use->block->roles == (blocks[i].pins[0] == NULL ? 0 : 2), use->block->name, n);
+        for (role = 0; role < use->block->roles; role++)
+            CHECK(strcmp(f2mc8_pin_name(m, use->pins[role]), blocks[i].pins[role]) == 0,
+                  use->block->name, role);
+        i++;
+    }
+    CHECK(i == sizeof blocks / sizeof blocks[0], "blocks", i);
+    f2mc8_destroy(m);
+}
+
+/* ---- Snapshots ---- */
+
+static uint32_t next(uint32_t *random, uint32_t limit)
+{
+    *random = *random * 1664525u + 1013904223u;
+    return (*random >> 12) % limit;
+}
+
+/*
+ * A program of 3 bytes for each instruction that keeps both test blocks busy: events of
+ * every kind, pins that they move and listen to, sleep, bit instructions. Its interrupt
+ * routine lowers the requests.
+ */
+static void write_program(uint8_t *flash, uint32_t *random)
+{
+    /* Register, bits that may vary, bits that are always set */
+    static const uint8_t stores[][3] = {
+        {0x11, 0x3F, 0x01}, {0x21, 0x3F, 0x01},                     /* a delay above 0 */
+        {0x12, 0x3D, 0x80}, {0x13, 0x3D, 0x80}, {0x14, 0x5D, 0x80}, {0x15, 0x3D, 0x80},
+        {0x22, 0x3D, 0x80}, {0x23, 0x3D, 0x80}, {0x24, 0x5D, 0x80}, {0x25, 0x3D, 0x80},
+        {0x19, 0x01, 0x80}, {0x1A, 0x87, 0x00}, {0x2A, 0x87, 0x01}, {0x1E, 0x0F, 0x00},
+        {0x79, 0xFF, 0x00}, {0x7A, 0xFF, 0x00}, {0x7B, 0xFF, 0x00}, {0x18, 0x00, 0x01},
+        {0x00, 0xFF, 0x00}, {0x01, 0x3F, 0x00}, {0x30, 0xFF, 0x00}, {0x33, 0x0F, 0x00},
+    };
+    static const uint8_t routine[] = {0x85, 0x16, 0x03, 0x85, 0x26, 0x03, 0x30};
+    uint32_t at, n;
+
+    for (at = 0; at < 0x600; at += 3) {
+        const uint8_t *s = stores[next(random, sizeof stores / sizeof stores[0])];
+
+        switch (next(random, 4)) {
+        case 0:
+            flash[at] = (uint8_t)(0xA0 + next(random, 16));         /* CLRB or SETB */
+            flash[at + 1] = next(random, 2) ? 0x1C : 0x2C;
+            break;
+        case 1:
+            break;                                                  /* NOP */
+        default:
+            flash[at] = 0x85;                                       /* MOV dir,#d8 */
+            flash[at + 1] = s[0];
+            flash[at + 2] = (uint8_t)((next(random, 0x100) & s[1]) | s[2]);
+        }
+    }
+    flash[at] = 0x21;                                               /* JMP */
+    flash[at + 1] = 0x80;
+    memcpy(flash + 0x700, routine, sizeof routine);
+    for (n = 0; n < REQUESTS; n++)
+        flash[0x7FFA - 2 * n] = 0x87;
+    flash[0x7FFD] = 0;
+    flash[0x7FFE] = 0x80;
+}
+
+static f2mc8 *busy(uint32_t seed)
+{
+    static uint8_t flash[0x8000];
+    uint32_t random = seed, pin, n;
+    f2mc8_regs regs = {.size = sizeof regs};
+    f2mc8 *m = made("test");
+    uint64_t time_ps;
+
+    memset(flash, 0, sizeof flash);
+    write_program(flash, &random);
+    f2mc8_load(m, 0x8000, flash, sizeof flash);
+    f2mc8_set_policy(m, F2MC8_STOP_PIN_FLOATING, F2MC8_POLICY_NOTE);
+    f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL);
+    f2mc8_get_regs(m, &regs);
+    regs.sp = 0x0400;
+    regs.i = 1;
+    regs.il = 3;
+    f2mc8_set_regs(m, &regs);
+    for (pin = 0; pin < PINS; pin++) {
+        f2mc8_pin_record(m, pin, next(&random, 2));
+        f2mc8_pin_watch(m, pin, next(&random, 4) == 0);
+    }
+    f2mc8_log_register(m, 0x1C, F2MC8_READS_STOP);
+    time_ps = m->time_ps;
+    for (n = next(&random, 200); n > 0; n--) {
+        time_ps += next(&random, 100000) * 1000u + 1;
+        if (next(&random, 2))
+            f2mc8_pin_drive(m, 6, next(&random, 3), time_ps);
+        else
+            f2mc8_pin_pull(m, 6, next(&random, 3), time_ps);
+    }
+    return m;
+}
+
+/* Runs on through whatever ends a run, in the same way for machines that are the same. */
+static void go_on(f2mc8 *m, uint64_t cycles)
+{
+    const uint64_t last = m->cycles + m->slept + cycles;
+
+    while (m->cycles + m->slept < last) {
+        f2mc8_run_args args = {.size = sizeof args};
+        f2mc8_stop stop = {.size = sizeof stop};
+        f2mc8_log_entry entries[50];
+        f2mc8_regs regs = {.size = sizeof regs};
+        size_t taken;
+
+        args.max_cycles = last - m->cycles - m->slept;
+        f2mc8_run(m, &args, &stop);
+        if (stop.reason == F2MC8_STOP_LOG_FULL)
+            f2mc8_log_take(m, entries, sizeof entries[0], 50, &taken);
+        if (stop.reason == F2MC8_STOP_ASLEEP)
+            f2mc8_set_asleep(m, 0);
+        if (stop.reason >= F2MC8_STOP_UNDEFINED_OPCODE) {
+            /* A setting that isn't allowed just then: the next instruction. */
+            f2mc8_get_regs(m, &regs);
+            regs.pc = (uint16_t)(regs.pc + 3);
+            f2mc8_set_regs(m, &regs);
+        }
+    }
+}
+
+static void try_snapshots(void)
+{
+    const char *chip = "test";
+    const size_t size = f2mc8_snapshot_size();
+    uint8_t *data = malloc(size), *again = malloc(size);
+    uint32_t asleep = 0, booked = 0, driven = 0, logged = 0, moved = 0, random = 47, seed;
+
+    if (data == NULL || again == NULL)
+        exit(1);
+    for (seed = 1; seed <= 200; seed++) {
+        f2mc8 *straight = busy(seed), *other = busy(seed + 1000);
+
+        go_on(straight, 1 + next(&random, 3000));
+        go_on(other, 1 + next(&random, 1000));
+        asleep += straight->asleep;
+        booked += straight->next_slot != BOARD;
+        driven += straight->pins.queue_count != 0;
+        logged += straight->log_count != 0;
+        moved += straight->pins.moved_first != NO_PIN;
+        CHECK(f2mc8_snapshot(straight, data, size) == F2MC8_OK, "snapshot", seed);
+        CHECK(f2mc8_restore(other, data, size) == F2MC8_OK, "restore", seed);
+        CHECK(same(straight, other), "restored", seed);
+        go_on(straight, 2000);
+        go_on(other, 2000);
+        CHECK(same(straight, other), "run on", seed);
+        CHECK(f2mc8_snapshot(other, again, size) == F2MC8_OK, "snapshot", seed);
+        CHECK(memcmp(data, again, size) != 0, "it ran", seed);
+        f2mc8_destroy(straight);
+        f2mc8_destroy(other);
+    }
+    CHECK(asleep >= 10, "asleep", asleep);
+    CHECK(booked >= 100, "events", booked);
+    CHECK(driven >= 50, "board", driven);
+    CHECK(logged >= 100, "log", logged);
+    CHECK(moved >= 1, "moved", moved);
+    free(data);
+    free(again);
+}
+
+/* Refused, and then nothing has changed. */
+/* One of another version of the library, but whole: its checksum is right. */
+static void try_old_snapshot(const char *chip, f2mc8 *m, uint8_t *data, size_t size)
+{
+    enum { VERSION = 16, CHECKSUM = 48 };      /* where src/snapshot.c has them */
+    static f2mc8 before;
+    uint64_t sum = 0xCBF29CE484222325u;
+    size_t i;
+
+    CHECK(strcmp((const char *)data + VERSION, f2mc8_version()) == 0, "version", 0);
+    data[VERSION] ^= 1;
+    memset(data + CHECKSUM, 0, sizeof sum);
+    for (i = 0; i < size; i++)
+        sum = (sum ^ data[i]) * 0x100000001B3u;
+    memcpy(data + CHECKSUM, &sum, sizeof sum);
+    before = *m;
+    CHECK(f2mc8_restore(m, data, size) == F2MC8_E_UNSUPPORTED, "version", 1);
+    CHECK(same(m, &before), "version", 2);
+}
+
+static void try_bad_snapshots(void)
+{
+    static const char *const others[] = {"mb95f636k", "cpu"};
+    static f2mc8 before;
+    const char *chip = "test";
+    const size_t size = f2mc8_snapshot_size();
+    uint8_t *data = malloc(size);
+    f2mc8 *m = busy(1), *from = busy(2);
+    size_t at;
+    int i;
+
+    if (data == NULL)
+        exit(1);
+    before = *m;
+    f2mc8_snapshot(from, data, size);
+    /* Every byte of the header, and one here and there in the rest. */
+    for (at = 0; at < size; at += at < size - sizeof before ? 1 : 1 + size / 400) {
+        const int error = (data[at] ^= 0x10, f2mc8_restore(m, data, size));
+
+        CHECK(error == F2MC8_E_UNSUPPORTED || error == F2MC8_E_ARG, "damaged", at);
+        CHECK(same(m, &before), "damaged", at);
+        data[at] ^= 0x10;
+    }
+    CHECK(f2mc8_restore(m, data, size - 1) == F2MC8_E_ARG, "short", 0);
+    CHECK(f2mc8_restore(m, data, 10) == F2MC8_E_ARG, "short", 1);
+    CHECK(f2mc8_restore(m, NULL, size) == F2MC8_E_ARG, "null", 0);
+    CHECK(f2mc8_restore(NULL, data, size) == F2MC8_E_ARG, "null", 1);
+    CHECK(f2mc8_snapshot(NULL, data, size) == F2MC8_E_ARG, "null", 2);
+    CHECK(f2mc8_snapshot(m, NULL, size) == F2MC8_E_ARG, "null", 3);
+    CHECK(f2mc8_snapshot(m, data, size - 1) == F2MC8_E_ARG, "short", 2);
+    CHECK(same(m, &before), "refused", 0);
+    for (i = 0; i < 2; i++) {
+        f2mc8 *other;
+
+        if (f2mc8_create(others[i], 1, &other) != F2MC8_OK)
+            exit(1);
+        before = *other;
+        CHECK(f2mc8_restore(other, data, size) == F2MC8_E_UNSUPPORTED, "another chip", i);
+        CHECK(same(other, &before), "another chip", i);
+        f2mc8_snapshot(other, data, size);
+        CHECK(f2mc8_restore(m, data, size) == F2MC8_E_UNSUPPORTED, "another chip", i);
+        CHECK(f2mc8_restore(other, data, size) == F2MC8_OK, "its own", i);
+        CHECK(same(other, &before), "its own", i);
+        f2mc8_destroy(other);
+        f2mc8_snapshot(from, data, size);
+    }
+    f2mc8_snapshot(from, data, size);
+    try_old_snapshot(chip, m, data, size);
+    f2mc8_destroy(m);
+    f2mc8_destroy(from);
+    free(data);
+}
+
 int main(void)
 {
+    try_pin_table();
+    try_snapshots();
+    try_bad_snapshots();
     try_chip("mb95f636k");
     try_chip("mb95f632h");
     try_chip("test");

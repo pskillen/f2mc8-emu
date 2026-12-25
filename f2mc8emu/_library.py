@@ -13,6 +13,7 @@ E_ARG = -1
 E_MEMORY = -2
 E_UNSUPPORTED = -3
 E_NOMEM = -4
+E_FULL = -5
 
 NO_REQUEST = 0xFFFFFFFF
 NO_TIME = 2**64 - 1
@@ -26,6 +27,7 @@ STOP_NOT_STARTED = 5
 STOP_TIME = 6
 STOP_RESET = 7
 STOP_ASLEEP = 8
+STOP_PIN = 9
 STOP_UNDEFINED_OPCODE = 32
 STOP_DIVIDE_BY_ZERO = 33
 STOP_FETCH_UNWRITTEN = 34
@@ -37,6 +39,8 @@ STOP_UNBUILT_READ = 39
 STOP_UNBUILT_MODE = 40
 STOP_RESERVED_SETTING = 41
 STOP_STACK_FLOOR = 42
+STOP_PIN_CONFLICT = 43
+STOP_PIN_FLOATING = 44
 
 POLICY_STOP = 0
 POLICY_NOTE = 1
@@ -74,7 +78,11 @@ LOG_REGISTER = 1
 LOG_PIN = 2
 READS_STOP = -1
 
+LOW = 0
+HIGH = 1
 RELEASED = 2
+FLOATING = 3
+CONFLICT = 4
 
 STEP_STOPPED = 0
 STEP_INSTRUCTION = 1
@@ -120,6 +128,7 @@ class Counts(_Sized):
         ("resets", c_uint64),
         ("time_ps", c_uint64),
         ("cycles_asleep", c_uint64),
+        ("reset_ps", c_uint64),
     ]
 
 
@@ -205,6 +214,7 @@ def _check(result, function, _arguments):
             E_MEMORY: "no such memory",
             E_UNSUPPORTED: "not supported",
             E_NOMEM: "out of memory",
+            E_FULL: "no place left",
         }.get(result, f"error {result}")
         error = LibraryError(f"{function.__name__}: {reason}")
         error.code = result
@@ -240,7 +250,17 @@ _CHECKED = {
     "f2mc8_log_take": (_Machine, POINTER(LogEntry), c_size_t, c_size_t, POINTER(c_size_t)),
     "f2mc8_pin_find": (_Machine, c_char_p, POINTER(c_uint32)),
     "f2mc8_pin_output": (_Machine, c_uint32, POINTER(c_uint32)),
+    "f2mc8_pin_level": (_Machine, c_uint32, POINTER(c_uint32)),
+    "f2mc8_pin_drive": (_Machine, c_uint32, c_uint32, c_uint64),
+    "f2mc8_pin_pull": (_Machine, c_uint32, c_uint32, c_uint64),
+    "f2mc8_pin_wire": (_Machine, c_uint32, c_uint32),
     "f2mc8_pin_record": (_Machine, c_uint32, c_uint32),
+    "f2mc8_pin_watch": (_Machine, c_uint32, c_uint32),
+    "f2mc8_bus_access": (_Machine, POINTER(Access), c_uint32, POINTER(Stop)),
+    "f2mc8_idle": (_Machine, POINTER(RunArgs), POINTER(Stop)),
+    "f2mc8_get_requests": (_Machine, POINTER(c_uint32)),
+    "f2mc8_snapshot": (_Machine, ctypes.c_void_p, c_size_t),
+    "f2mc8_restore": (_Machine, c_char_p, c_size_t),
 }
 _PLAIN = {
     "f2mc8_version": (c_char_p,),
@@ -251,6 +271,8 @@ _PLAIN = {
     "f2mc8_memory": (ctypes.c_void_p, _Machine),
     "f2mc8_reason_name": (c_char_p, c_uint32),
     "f2mc8_register_name": (c_char_p, _Machine, c_uint32),
+    "f2mc8_pin_name": (c_char_p, _Machine, c_uint32),
+    "f2mc8_snapshot_size": (c_size_t,),
 }
 
 

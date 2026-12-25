@@ -64,24 +64,36 @@ static void rehearse(f2mc8 *m, const struct work *w, const struct use *use)
     m->rehearsal = false;
 }
 
+/*
+ * With accesses before this one in the step. It is apart from admits because most accesses
+ * have none, and room for a block's state on the stack costs each of them time.
+ */
+__attribute__((noinline)) static bool admits_after(f2mc8 *m, struct work *w,
+                                                   const struct use *use, uint32_t reg,
+                                                   const f2mc8_access *access)
+{
+    uint8_t kept[ARENA];
+    bool yes;
+
+    memcpy(kept, f2mc8_state(m, use), use->block->state_size);
+    rehearse(m, w, use);
+    yes = use->block->admit(m, use, w, reg, access);
+    memcpy(f2mc8_state(m, use), kept, use->block->state_size);
+    return yes;
+}
+
 static bool admits(f2mc8 *m, struct work *w, uint16_t addr, uint8_t kind, uint8_t value,
                    bool rmw)
 {
     const struct io_register *reg = register_at(m, addr);
     const struct use *use = use_of(m, reg);
     const f2mc8_access access = {.addr = addr, .value = value, .kind = kind, .rmw = rmw};
-    uint8_t kept[ARENA];
-    bool yes;
 
     if (use->block->admit == NULL)
         return true;
-    if (w->earlier_count == 0)
-        return use->block->admit(m, use, w, reg->reg, &access);
-    memcpy(kept, f2mc8_state(m, use), use->block->state_size);
-    rehearse(m, w, use);
-    yes = use->block->admit(m, use, w, reg->reg, &access);
-    memcpy(f2mc8_state(m, use), kept, use->block->state_size);
-    return yes;
+    if (w->earlier_count != 0)
+        return admits_after(m, w, use, reg->reg, &access);
+    return use->block->admit(m, use, w, reg->reg, &access);
 }
 
 /* An access that may happen, for those after it in the same step. */
@@ -332,7 +344,7 @@ void f2mc8_reset_blocks(f2mc8 *m, uint32_t cause)
 void f2mc8_reset_chip(f2mc8 *m, uint32_t cause)
 {
     const bool power_on = cause == F2MC8_RESET_POWER_ON;
-    uint32_t slot, n;
+    uint32_t slot;
 
     if (m->chip == NULL)
         return;
@@ -347,9 +359,7 @@ void f2mc8_reset_chip(f2mc8 *m, uint32_t cause)
     }
     if (power_on)
         f2mc8_scramble_ram(m);
-    /* The pins are released at once, p. 62; the clocks take their time. */
-    for (n = 0; n < PORTS; n++)
-        f2mc8_drive(m, n, 0, 0);
+    f2mc8_release_pins(m);             /* at once; the clocks take their time */
     f2mc8_wait_for_clocks(m, cause);
     f2mc8_start_clocks(m);
     f2mc8_reset_blocks(m, cause);

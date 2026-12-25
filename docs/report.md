@@ -98,7 +98,8 @@ on the same one, so test decimal sums on a machine of their own.
   passed over comes twice, as a note and as assumption 6 or 7;
 - `"ending"`: a run ended in trouble, for want of a valid start, with a reset by the
   program or a watchdog, in a sleep that nothing ends, or at the limit of the log; or a
-  function given to [`Machine.at`](time.md) raised an error. `Machine.run` returns the
+  function given to [`Machine.at`](time.md) or a [device](board.md#devices) raised an
+  error. `Machine.run` returns the
   former without raising an error, so they are easily missed, and the report keeps them
   for good. The same ending at the same place is one line with a count. An ending that
   `allow` lets through is kept as well. One that was raised as a `StopError` is here only

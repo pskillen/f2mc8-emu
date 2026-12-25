@@ -175,7 +175,8 @@ and titles below, and says which of them a test should worry about.
   the last for MOV @EP,A (p. 248). So an event inside the instruction mostly comes before
   the write there too. The difference is one instruction.
 - **Marked when:** an event falls into an instruction, up to its last cycle, that read or
-  wrote a register of the same block.
+  wrote a register of the same block. The same goes for a pin that changes there, if the
+  block was listening to it or the instruction read a register that shows it.
 - **Chip test:** read a timer's flag in a loop of known length while the timer runs, and
   compare how often each pass sees it first with what the cycles allow.
 

@@ -56,8 +56,8 @@ Also missing:
   change it;
 - **interrupts from peripherals**: requests are taken by their levels, but nothing on these
   chips raises one yet;
-- **the pins from outside**: what the chip drives is known, but not what the board
-  does to a pin;
+- **the pins from outside**: the [board](board.md) can drive and pull pins, but nothing on
+  these chips reads them yet;
 - **flash writes by the program**: they stop with `unbuilt`. `Machine.load` is the
   way in.
 
@@ -70,5 +70,8 @@ A port pin is driven to its data bit while its direction bit is 1, and released
 otherwise. P12, P60, P61 and PF2 are open drain (002-04627 p. 9-11): with data 1 they
 are released as well. A reset releases all pins. PF2 is the reset pin until a program
 selects otherwise in SYSC (MN702-00009 p. 607).
+
+[`board.md`](board.md) has the rest: pull-ups, what the board does, and the level that comes of
+it. No pull-up of these chips can be switched on yet, as PUL0, PUL1, PUL6 and PULG stop.
 
 Port register bits that have no pin keep what is written to them.

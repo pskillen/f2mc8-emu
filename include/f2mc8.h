@@ -35,6 +35,7 @@ size_t f2mc8_sizeof(uint32_t which);
 #define F2MC8_E_MEMORY       (-2)          /* an address where this chip has no memory of the kind needed */
 #define F2MC8_E_UNSUPPORTED  (-3)          /* a valid request that this version, or this chip, doesn't offer */
 #define F2MC8_E_NOMEM        (-4)
+#define F2MC8_E_FULL         (-5)          /* there is no place left in a list of fixed length */
 
 #define F2MC8_NO_TIME        UINT64_MAX    /* time_ps on chip "cpu", which keeps no time */
 #define F2MC8_NO_REQUEST     UINT32_MAX
@@ -99,6 +100,8 @@ typedef struct f2mc8_counts {
     uint64_t time_ps;                      /* picoseconds since creation, the waits of resets included; after
                                               213 days it starts again at 0 */
     uint64_t cycles_asleep;                /* of the machine clock, while the processor slept; not in cycles */
+    uint64_t reset_ps;                     /* the exact time_ps of the last reset itself, before its waits: when a
+                                              block did it, the write that did it ended, or f2mc8_reset was called */
 } f2mc8_counts;
 
 int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts);
@@ -138,6 +141,7 @@ uint8_t *f2mc8_memory(f2mc8 *m);
 #define F2MC8_STOP_RESET             7u    /* the program or a watchdog reset the chip: detail has the cause. The
                                               reset has happened, and the next run starts from the vector */
 #define F2MC8_STOP_ASLEEP            8u    /* the processor sleeps, and nothing will wake it */
+#define F2MC8_STOP_PIN               9u    /* a watched pin has changed: detail is the first one. Run on after it */
 
 /* From 32: trouble. */
 #define F2MC8_STOP_UNDEFINED_OPCODE 32u
@@ -151,6 +155,16 @@ uint8_t *f2mc8_memory(f2mc8 *m);
 #define F2MC8_STOP_UNBUILT_MODE     40u    /* a mode that a block lacks */
 #define F2MC8_STOP_RESERVED_SETTING 41u    /* a register value that the manual reserves or forbids */
 #define F2MC8_STOP_STACK_FLOOR      42u
+#define F2MC8_STOP_PIN_CONFLICT     43u    /* a pin, the detail, is driven low and high at once */
+#define F2MC8_STOP_PIN_FLOATING     44u    /* the level of a pin, the detail, was needed, and nothing decides it */
+
+/*
+ * Trouble normally means that a step didn't happen, and `access` says which access was at fault. If that is 0, the
+ * trouble came from what has happened already, and `detail` is a pin:
+ * - PIN_CONFLICT, told before every step as long as it lasts, and once if it is over;
+ * - RESERVED_SETTING: two peripherals want to drive that pin, told as long as they do;
+ * - PIN_FLOATING: a peripheral has read that pin by itself, told once.
+ */
 
 typedef struct f2mc8_stop {
     uint32_t size;
@@ -209,14 +223,20 @@ typedef struct f2mc8_run_args {
 
 /*
  * What happens between two steps, in this order:
- * 1. A run ends if it has to: not started, log full, max_cycles, max_instructions, until_ps, a reset by a block.
+ * 1. A run ends if it has to: not started, a reset by a block, log full, trouble with a pin, max_cycles,
+ *    max_instructions, until_ps, a watched pin that has changed. So the run in which a block reset the chip says so,
+ *    whatever else it meets, and no other run does.
  * 2. One step: an interrupt entry if one is due, otherwise the end of the run at stop_pc, otherwise one instruction.
  *    While the processor sleeps, time goes on to the next event instead. Reads see the chip as it was when the step
  *    began, and what a read does besides, such as clearing a flag, is done with it.
- * 3. All events of the blocks that are due before the step ends, the earliest first. Each acts at its own time.
+ * 3. All events of the blocks, and changes of the board's side of a pin, that are due before the step ends, the
+ *    earliest first. Each acts at its own time. At one time the board comes first.
  * 4. The step's writes to registers. A bit instruction sets or clears its bit in what the register holds by now. If an
  *    event of 3 has reset the chip, these writes are lost.
  * 5. The events that are due when the step ends.
+ *
+ * After F2MC8_STOP_LOG_FULL and F2MC8_STOP_PIN the next run goes on where the last one was: stop_pc also counts where
+ * it starts, unless registers or memory were set in between.
  */
 
 /* One of max_cycles, max_instructions and until_ps must be given; until_ps is refused with F2MC8_E_UNSUPPORTED on chip
@@ -260,7 +280,8 @@ typedef struct f2mc8_step_info {
 
 /* info and stop may be null. */
 /* A step that meets trouble doesn't happen: kind is STOPPED, and stop says why. Nor does one while the log is full,
-   or the first one after a reset that a block caused: the reasons are F2MC8_STOP_LOG_FULL and F2MC8_STOP_RESET. */
+   while a pin is in conflict, or the first one after a reset that a block caused or a change of a watched pin. The
+   reasons are those of f2mc8_run. */
 int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop);
 /* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. */
 int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop);
@@ -273,7 +294,7 @@ int f2mc8_set_irq(f2mc8 *m, uint32_t requests, const uint8_t *levels);
 /* ---- The log ---------------------------------------------------------------------------------------------------- */
 
 #define F2MC8_LOG_REGISTER  1u             /* a write to a logged register: addr, value */
-#define F2MC8_LOG_PIN       2u             /* a recorded pin changed: id is the pin, value its level */
+#define F2MC8_LOG_PIN       2u             /* a recorded or watched pin changed: id is the pin, value the chip's side */
 
 typedef struct f2mc8_log_entry {
     uint32_t kind;
@@ -303,13 +324,69 @@ int f2mc8_log_take(f2mc8 *m, f2mc8_log_entry *out, size_t entry_size, size_t roo
 
 /* ---- Pins ------------------------------------------------------------------------------------------------------- */
 
+/*
+ * A pin has two sides. The chip drives it low or high or releases it, and may have a pull-up resistor on it. The board
+ * does the same from outside, with a resistor in either direction. The level comes from both: driving beats a resistor.
+ */
 #define F2MC8_LOW       0u
 #define F2MC8_HIGH      1u
-#define F2MC8_RELEASED  2u                 /* the chip doesn't drive it: an input, or open drain with data 1 */
+#define F2MC8_RELEASED  2u                 /* of one side: it doesn't drive the pin, as with open drain and data 1 */
+#define F2MC8_FLOATING  3u                 /* of the level: nothing drives the pin, and no resistor or two opposite ones */
+#define F2MC8_CONFLICT  4u                 /* of the level: one side drives it low, the other high */
 
 int f2mc8_pin_find(const f2mc8 *m, const char *name, uint32_t *pin);           /* datasheet names: "P05" */
+const char *f2mc8_pin_name(const f2mc8 *m, uint32_t pin);                      /* "" if there is no such pin */
 int f2mc8_pin_output(const f2mc8 *m, uint32_t pin, uint32_t *level);           /* the chip's side only */
+int f2mc8_pin_level(const f2mc8 *m, uint32_t pin, uint32_t *level);
+
+/*
+ * The board drives the pin LOW or HIGH, or lets it go with RELEASED. Its resistor pulls LOW or HIGH, or is taken away
+ * with RELEASED; it stays when the pin is driven. at_ps is the time_ps at which that happens, exactly; 0 or the present
+ * time: at once. Up to 1,024 changes can wait, then F2MC8_E_FULL. A reset leaves the board's side alone.
+ */
+int f2mc8_pin_drive(f2mc8 *m, uint32_t pin, uint32_t level, uint64_t at_ps);
+int f2mc8_pin_pull(f2mc8 *m, uint32_t pin, uint32_t level, uint64_t at_ps);
+/* A wire on the board between two pins: from now on both have one level, made from all sides of both. */
+int f2mc8_pin_wire(f2mc8 *m, uint32_t pin, uint32_t other);
+
+/* Both log each change of the chip's side with its time. A watched one also ends the run, after the step it was in. */
 int f2mc8_pin_record(f2mc8 *m, uint32_t pin, uint32_t on);
+int f2mc8_pin_watch(f2mc8 *m, uint32_t pin, uint32_t on);
+
+/* ---- Without a program ---- */
+
+/*
+ * One access to the bus as an instruction of that many cycles makes it, 32 at most, with the processor held: all that
+ * f2mc8_run says about one step holds, but nothing is fetched and no register of the processor changes. access has
+ * kind READ or WRITE, addr, rmw for the read of a bit instruction, and the value to write; a read puts its own there.
+ * The reason is F2MC8_STOP_NONE if it was made. Otherwise nothing has happened: it is trouble, or F2MC8_STOP_LOG_FULL,
+ * _PIN or _RESET, which something before it has left to tell; then ask again. Trouble with a pin that came before
+ * doesn't hold it up, as this access may end it: f2mc8_idle tells of what is left.
+ */
+int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop *stop);
+
+/*
+ * Lets time pass, with the processor held and events coming as in f2mc8_run. Of args only max_cycles and until_ps
+ * count, and flags that say something about an instruction are refused. Whether the machine has started, sleeps, or
+ * has a request to take doesn't matter. These cycles are cycles_asleep.
+ */
+int f2mc8_idle(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop);
+
+/* Bit n: something holds request n now. */
+int f2mc8_get_requests(const f2mc8 *m, uint32_t *requests);
+
+/* ---- Snapshots ---- */
+
+/*
+ * The whole machine as bytes: memory, blocks, pins and what waits for them, counts, settings, and the log. data has
+ * room for f2mc8_snapshot_size() bytes, and size says so.
+ *
+ * f2mc8_restore takes them back, into any machine of the same chip. One of another chip or another build of the
+ * library is F2MC8_E_UNSUPPORTED; one that was damaged, F2MC8_E_ARG. Then nothing has changed.
+ */
+size_t f2mc8_snapshot_size(void);
+int f2mc8_snapshot(const f2mc8 *m, void *data, size_t size);
+int f2mc8_restore(f2mc8 *m, const void *data, size_t size);
 
 #ifdef __cplusplus
 }

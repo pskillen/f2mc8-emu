@@ -9,7 +9,8 @@
 | [`test-cases.md`](test-cases.md) | written | the format of the instruction test cases, and how to run them |
 | [`accuracy.md`](accuracy.md) | written, for the processor | how the emulator is checked, and what that can't show |
 | [`blocks.md`](blocks.md) | written | which on-chip peripherals and registers are modelled, and how far |
-| `board.md` | planned | how to describe the circuit around the chip |
+| [`board.md`](board.md) | written; programs can't read pins yet | the two sides of a pin, devices that answer the chip, snapshots |
+| [`bench.md`](bench.md) | written | testing a peripheral without a program: all calls, times and stops |
 | `peers.md` | planned | how to connect something to the chip's serial lines |
 
 Two sources are also reference pages:

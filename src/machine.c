@@ -44,7 +44,7 @@ void f2mc8_give(void *to, const void *from, size_t from_size)
 
 /* ---- Creation ---- */
 
-static uint64_t next_random(uint64_t *state)
+uint64_t f2mc8_next_random(uint64_t *state)
 {
     uint64_t x = *state += 0x9E3779B97F4A7C15u;
 
@@ -58,7 +58,7 @@ void f2mc8_scramble_ram(f2mc8 *m)
     uint32_t addr;
 
     for (addr = m->chip->ram.first; addr <= m->chip->ram.last; addr++) {
-        m->mem[addr] = (uint8_t)(next_random(&m->random) >> 56);
+        m->mem[addr] = (uint8_t)(f2mc8_next_random(&m->random) >> 56);
         m->info[addr] = (m->info[addr] & F2MC8_MEM_RUN) | F2MC8_MEM_RAM | MAY_WRITE;
     }
 }
@@ -105,7 +105,7 @@ static void build_processor(f2mc8 *m)
     size_t i;
 
     for (i = 0; i < sizeof m->mem; i++)
-        m->mem[i] = (uint8_t)(next_random(&m->random) >> 56);
+        m->mem[i] = (uint8_t)(f2mc8_next_random(&m->random) >> 56);
     memset(m->info, RAM_WRITTEN, sizeof m->info);
     m->policy[F2MC8_STOP_DIVIDE_BY_ZERO] = F2MC8_POLICY_NOTE;
 }
@@ -135,6 +135,7 @@ static void build_chip(f2mc8 *m)
             m->info[SLOT_ADDRESS(slot)] = F2MC8_MEM_IO;
         }
     }
+    f2mc8_build_pins(m);
     /* A caller can start a program without a reset, and finds the chip as after one. */
     f2mc8_start_clocks(m);
     f2mc8_reset_blocks(m, F2MC8_RESET_POWER_ON);
@@ -162,6 +163,7 @@ int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
     m->at_level[3] = (1u << REQUESTS) - 1;
     m->parts = 1;
     m->event_ps = NEVER;
+    m->pins.floated = m->pins.moved_first = NO_PIN;
     memset(m->due, 0xFF, sizeof m->due);
     m->next_due = NEVER;
     m->reset_asked = m->reset_untold = NO_RESET;
@@ -288,7 +290,7 @@ int f2mc8_set_regs(f2mc8 *m, const f2mc8_regs *regs)
         m->psh = m->psh_before = (uint8_t)(r.rp << PSH_RP_SHIFT | r.dp);
     m->ccr = ccr;
     m->h_doubt = 0;
-    m->log_was_full = false;
+    m->paused = false;
     m->asleep = false;
     m->state = STARTED;
     return F2MC8_OK;
@@ -312,7 +314,7 @@ int f2mc8_set_asleep(f2mc8 *m, uint32_t asleep)
         f2mc8_sleep(m);
     else
         m->asleep = false;
-    m->log_was_full = false;
+    m->paused = false;
     return F2MC8_OK;
 }
 
@@ -326,7 +328,7 @@ int f2mc8_forget(f2mc8 *m)
     m->psh_before = m->psh;
     m->entered = 0;
     m->levels_moved = false;
-    m->log_was_full = false;
+    m->paused = false;
     return F2MC8_OK;
 }
 
@@ -345,6 +347,7 @@ int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts)
     c.resets = m->resets;
     c.time_ps = m->chip == NULL ? F2MC8_NO_TIME : m->time_ps;
     c.cycles_asleep = m->slept;
+    c.reset_ps = m->chip == NULL ? F2MC8_NO_TIME : m->reset_ps;
     f2mc8_give(counts, &c, sizeof c);
     return F2MC8_OK;
 }
@@ -384,7 +387,7 @@ int f2mc8_load(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
     if ((addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n) ||
         !is_all(m, addr, n, 1u << F2MC8_MEM_FLASH))
         return F2MC8_E_MEMORY;
-    m->log_was_full = false;
+    m->paused = false;
     memcpy(m->mem + addr, data, n);
     for (i = 0; i < n; i++)
         m->info[addr + i] |= F2MC8_MEM_WRITTEN | MAY_FETCH;
@@ -411,7 +414,7 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
         return F2MC8_E_ARG;
     if (!is_all(m, addr, n, 1u << F2MC8_MEM_RAM))
         return F2MC8_E_MEMORY;
-    m->log_was_full = false;
+    m->paused = false;
     f2mc8_drop_doubts(m, addr, n);
     for (i = 0; i < n; i++) {
         if (addr + i == PSH_ADDRESS) {
@@ -454,6 +457,7 @@ const char *f2mc8_reason_name(uint32_t reason)
         [F2MC8_STOP_TIME] = "time",
         [F2MC8_STOP_RESET] = "reset",
         [F2MC8_STOP_ASLEEP] = "asleep",
+        [F2MC8_STOP_PIN] = "pin",
         [F2MC8_STOP_UNDEFINED_OPCODE] = "undefined-opcode",
         [F2MC8_STOP_DIVIDE_BY_ZERO] = "divide-by-zero",
         [F2MC8_STOP_FETCH_UNWRITTEN] = "fetch-unwritten",
@@ -465,6 +469,8 @@ const char *f2mc8_reason_name(uint32_t reason)
         [F2MC8_STOP_UNBUILT_MODE] = "unbuilt-mode",
         [F2MC8_STOP_RESERVED_SETTING] = "reserved-setting",
         [F2MC8_STOP_STACK_FLOOR] = "stack-floor",
+        [F2MC8_STOP_PIN_CONFLICT] = "pin-conflict",
+        [F2MC8_STOP_PIN_FLOATING] = "pin-floating",
     };
 
     return reason < REASONS && names[reason] != NULL ? names[reason] : "";
@@ -495,6 +501,7 @@ int f2mc8_set_policy(f2mc8 *m, uint32_t reason, uint32_t policy)
         case F2MC8_STOP_FETCH_UNWRITTEN:
         case F2MC8_STOP_READ_UNWRITTEN:
         case F2MC8_STOP_UNBUILT_READ:
+        case F2MC8_STOP_PIN_FLOATING:
             break;
         default:
             return F2MC8_E_UNSUPPORTED;

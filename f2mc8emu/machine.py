@@ -1,6 +1,8 @@
 """One emulated chip: load an image, run it, call a routine, look at the result."""
 
 import bisect
+import collections
+import copy
 import ctypes
 import dataclasses
 import weakref
@@ -9,6 +11,7 @@ from fractions import Fraction
 
 from . import _library as lib
 from .asm import decode
+from .board import Pin
 from .images import IN_PIECES, ImageError, read_image
 from .report import ASSUMPTIONS, Report, find_unusual, in_ms, is_bad
 
@@ -22,6 +25,8 @@ _BANK_POINTERS = 0x0078
 _MODE_BYTE = 0xFFFD
 _LOG_ROOM = 512  # entries taken in one go
 _TESTED = ("mb95f636k", "xt95f636k", "cpu")  # the others differ from these in memory and pins
+# Trouble with a pin that has come about before the step that would be next
+_ALSO_AFTER = (lib.STOP_RESERVED_SETTING, lib.STOP_PIN_CONFLICT, lib.STOP_PIN_FLOATING)
 _LOG_LIMIT = "log-limit"  # the one reason to stop that the C library doesn't know
 
 
@@ -41,6 +46,7 @@ class Stop:
     cycles: int
     cycles_with_extras: int
     time_ps: int | None
+    pin: str | None = None
 
 
 class StopError(Exception):
@@ -104,7 +110,9 @@ class RegisterWrite:
 
 @dataclass(frozen=True)
 class PinChange:
-    """A new level on a pin given to record_pins. level None: the chip has released it.
+    """A change of what the chip does to a pin given to record_pins or attach.
+
+    level None: it has released the pin. What the board does isn't here.
 
     pc is the instruction that did it. For a reset, or a block of the chip that did it by
     itself, it is the one that would have been next; time_ps is then the exact time, and the
@@ -117,6 +125,18 @@ class PinChange:
     pc: int
     pin: str
     level: int | None
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """What `Machine.snapshot` gives and `Machine.restore` takes. It never changes."""
+
+    chip: str
+    core: bytes = dataclasses.field(repr=False)
+    attached: tuple = dataclasses.field(repr=False)  # (kind of device, its pins)
+    saved: tuple = dataclasses.field(repr=False)  # what each device's save gave
+    log: tuple = dataclasses.field(repr=False)
+    state: dict = dataclasses.field(repr=False)  # attributes of the machine
 
 
 def _explain(stop):
@@ -175,9 +195,38 @@ def _explain(stop):
             return f"{did}, which isn't modelled; it still has its reset value"
         case "unbuilt-mode" if stop.access == "read":
             return f"{did}, which gives the pins' levels; those aren't modelled in this version"
+        case "pin-conflict":
+            return f"{stop.pin} is driven low from one side and high from another"
+        case "pin-floating":
+            who = f"{did}, which shows" if stop.access else "a peripheral read"
+            return (
+                f"{who} {stop.pin}, and nothing decides that pin's level; drive or pull it with "
+                f'm.pin("{stop.pin}"), or count such reads with m.note("pin-floating")'
+            )
+        case "reserved-setting" if stop.pin:
+            return f"two peripherals want to drive {stop.pin}"
         case "stack-floor":
             return f"push to {where}, below the floor {stop.detail:04x}"
     return did
+
+
+# The attributes that a snapshot keeps as they are
+_OWN_STATE = (
+    "_log_limit",
+    "_planned",
+    "_plans",
+    "_seed",
+    "_wrong_mode",
+    "_policies",
+    "_logged",
+    "_ending",
+    "_lowest_sp",
+    "_started",
+)
+
+
+def _is_stateless(device):
+    return getattr(device, "stateless", False) is True
 
 
 def _is_count(value):
@@ -369,7 +418,9 @@ class Machine:
         self._set_clock("sub_cr_hz", lib.OPT_SUB_CR_HZ, sub_cr_hz)
         self._planned = []  # (time, order, function) of `at`, the earliest first
         self._plans = 0  # how many there have been
-        self._in_function = False  # whether one of them is running
+        self._attached = []  # (device, names of its pins)
+        self._untold = collections.deque()  # (device, PinChange) that a device has yet to be told
+        self._in_function = False  # whether a function of `at` or a device is running
         self._seed = seed
         self._wrong_mode = False  # whether an image ever had another mode byte than 00
         self._policies = {}  # reason: "counted" or "stops", where the caller chose
@@ -379,9 +430,9 @@ class Machine:
         self.log: list[RegisterWrite | PinChange] = []
         self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
         self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
-        self._records = None  # an iterator over the same as records, once they are made
-        self._pins = {}  # the core's number: name
+        self._records = None  # the same as records, once they are made: two iterators
         self._names = {}  # address: register name, as found so far
+        self._pin_names = {}  # the core's number: name
         self._lowest_sp = None  # before the core's own count was last restarted
         self._started = False
         self._reasons = {}
@@ -438,6 +489,7 @@ class Machine:
         self._started = stop.reason == lib.STOP_NONE
         self._lowest_sp = None
         self._take_log()
+        self._tell_devices()
 
     @property
     def started(self) -> bool:
@@ -512,17 +564,30 @@ class Machine:
         """Call the functions that are due."""
         while self._planned and self._planned[0][0] <= self.time_ps:
             time_ps, _, function = self._planned.pop(0)
-            self._in_function = True
-            try:
-                function(self)
-            except Exception as error:
-                where = f"in the function for {in_ms(time_ps)}"
-                error.add_note(f"raised {where}, given to Machine.at")
-                text = f"an error {where}: {type(error).__name__}: {error}"
-                self._endings.setdefault(("at", time_ps, None), [text, 0])[1] += 1
-                raise
-            finally:
-                self._in_function = False
+            where = f"in the function for {in_ms(time_ps)}"
+            self._call(("at", time_ps, None), where, ", given to Machine.at", function, self)
+
+    def _tell_devices(self):
+        """Hand over the changes that the devices wait for, the earliest first."""
+        while self._untold:
+            device, change = self._untold.popleft()
+            name = type(device).__name__
+            where = f"in {name}.on_pin for {change.pin}"
+            when = f" at {in_ms(change.time_ps)}"
+            self._call((name, change.pin, None), where, when, device.on_pin, self, change)
+
+    def _call(self, place, where, more, function, *arguments):
+        """Call something of the user's. An error in it leaves the machine as it is."""
+        self._in_function = True
+        try:
+            function(*arguments)
+        except Exception as error:
+            error.add_note(f"raised {where}{more}")
+            text = f"an error {where}: {type(error).__name__}: {error}"
+            self._endings.setdefault(place, [text, 0])[1] += 1
+            raise
+        finally:
+            self._in_function = False
 
     def _needs_time(self):
         if not self._keeps_time:
@@ -530,7 +595,10 @@ class Machine:
 
     def _refuse_in_function(self):
         if self._in_function:
-            raise RuntimeError("a function given to `at` can't run or reset the machine")
+            raise RuntimeError(
+                "a device, or a function given to `at`, can't run or reset the machine, "
+                "nor take or restore a snapshot of it"
+            )
 
     def run_until(self, *, pc, max_cycles=10_000_000, allow=()) -> Stop:
         """Run until the instruction at pc is next. Raise StopError if it ends otherwise.
@@ -615,10 +683,32 @@ class Machine:
             self._library.f2mc8_set_asleep(self._handle, 1)
         return result
 
-    def _run(self, *limits):
+    def _run(self, *limits, held=False):
         self._refuse_in_function()
         self._ending = None  # it stays that way if the run is interrupted
-        return self._end(self._run_on(*limits))
+        return self._end(self._run_on(*limits, held=held))
+
+    def _access(self, access, cycles):
+        """Make one access to the bus as an instruction would. None, or the Stop if it can't be."""
+        self._refuse_in_function()
+        self._ending = None
+        self._take_log()
+        if self._log_is_at_its_limit():
+            return self._end(self._stop_here(_LOG_LIMIT, self.log_limit))
+        stop = lib.Stop()
+        self._tell_devices()
+        resets = self._counts().resets
+        while True:
+            self._call_planned()
+            self._library.f2mc8_bus_access(self._handle, access, cycles, stop)
+            if stop.reason == lib.STOP_NONE and self._counts().resets != resets:
+                # It is told at once, before anything else can end the call.
+                self._library.f2mc8_idle(self._handle, lib.RunArgs(until_ps=self.time_ps), stop)
+            self._take_in(stop)
+            if stop.reason == lib.STOP_NONE:
+                return None
+            if stop.reason not in (lib.STOP_LOG_FULL, lib.STOP_PIN):
+                return self._end(self._stop(stop))
 
     def _end(self, stop):
         """Remember a bad ending, with the instruction that is there now."""
@@ -637,10 +727,14 @@ class Machine:
             self._ending = None
         return stop
 
-    def _run_on(self, cycles, instructions, pc=None, sp=None, until_ps=None):
-        """Run on through a full log and the functions of `at`. If several things end the run, a
-        limit comes first, then the address, then the limit of the log.
+    def _run_on(self, cycles, instructions, pc=None, sp=None, until_ps=None, held=False):
+        """Run on through a full log, watched pins and the functions of `at`. If several things
+        end the run, a reset comes first, then a limit, the address, and the limit of the log.
+
+        held: only let time pass, without the processor.
         """
+        go = self._library.f2mc8_idle if held else self._library.f2mc8_run
+        goes = held or self._started
         flags = (
             (lib.RUN_STOP_PC if pc is not None else 0)
             | (lib.RUN_STOP_SP if sp is not None else 0)
@@ -660,26 +754,24 @@ class Machine:
         # bytes.
         self._take_log()
         self._library.f2mc8_poke(self._handle, 0, b"", 0)
-        if self._started and self._log_is_at_its_limit():
+        if goes and self._log_is_at_its_limit():
             return self._stop_here(_LOG_LIMIT, self.log_limit)
         start = self._counts()
+        self._tell_devices()  # what an error has left undone
         while True:
-            if self._started:
+            if goes:
                 self._call_planned()
             nearest = self._planned[0][0] if self._planned else None
             args.until_ps = min((t for t in (nearest, until_ps) if t is not None), default=0)
-            self._library.f2mc8_run(self._handle, args, stop)
-            self._take_log()
-            if stop.reason in (lib.STOP_RESET, lib.STOP_NOT_STARTED):
-                self._lowest_sp = None
-                self._started = stop.reason == lib.STOP_RESET
+            go(self._handle, args, stop)
+            self._take_in(stop)
             now = self._counts()
             if stop.reason == lib.STOP_TIME:
                 if until_ps is not None and now.time_ps >= until_ps:
                     return self._stop(stop)
-            elif stop.reason != lib.STOP_LOG_FULL:
+            elif stop.reason not in (lib.STOP_LOG_FULL, lib.STOP_PIN):
                 return self._stop(stop)
-            # The full log comes before a limit, and 0 would mean no limit.
+            # These two come before a limit, and 0 would mean no limit.
             moved = now.cycles + now.cycles_asleep - start.cycles - start.cycles_asleep
             if moved:
                 args.flags |= lib.RUN_GOES_ON
@@ -701,6 +793,19 @@ class Machine:
                 if regs.pc == pc and sp in (None, regs.sp):
                     return self._stop_here("pc")
                 return self._stop_here(_LOG_LIMIT, self.log_limit)
+
+    def _take_in(self, stop):
+        """What the C library has done, up to this stop: the log, a reset, news for devices."""
+        self._take_log()
+        if stop.reason in (lib.STOP_RESET, lib.STOP_NOT_STARTED):
+            self._lowest_sp = None
+            self._started = stop.reason == lib.STOP_RESET
+        try:
+            self._tell_devices()
+        except Exception as error:
+            if stop.reason == lib.STOP_RESET:
+                error.add_note("the chip was reset in the same run")
+            raise
 
     def _log_is_at_its_limit(self):
         return self._log_limit is not None and len(self.log) >= self._log_limit
@@ -748,7 +853,8 @@ class Machine:
         reason = self._library.f2mc8_reason_name(stop.reason).decode("ascii")
         trouble = stop.reason >= lib.STOP_UNDEFINED_OPCODE
         kind = self._mem_info(stop.pc, 1)[0] & lib.MEM_KIND
-        has_addr = trouble and stop.reason != lib.STOP_DIVIDE_BY_ZERO
+        after = trouble and not stop.access and stop.reason in _ALSO_AFTER
+        has_addr = trouble and stop.reason != lib.STOP_DIVIDE_BY_ZERO and not after
         has_value = stop.access == lib.WRITE or (
             stop.reason == lib.STOP_NOT_STARTED and stop.detail == 1
         )
@@ -765,6 +871,9 @@ class Machine:
             cycles=stop.cycles,
             cycles_with_extras=stop.cycles_with_extras,
             time_ps=_time(stop.time_ps),
+            pin=self._pin_name(stop.detail)
+            if after or stop.reason in (lib.STOP_PIN, lib.STOP_PIN_FLOATING)
+            else None,
         )
 
     # ---- Counts and settings ----
@@ -791,6 +900,15 @@ class Machine:
         None on chip "cpu", which keeps no time.
         """
         return _time(self._counts().time_ps)
+
+    @property
+    def reset_ps(self) -> int | None:
+        """The exact time of the last reset itself, without the waits that follow it.
+
+        It can be inside a cycle, if a peripheral has reset the chip. time_ps has only got past
+        the waits when a run ends with "reset".
+        """
+        return _time(self._counts().reset_ps)
 
     @property
     def instructions(self) -> int:
@@ -942,21 +1060,138 @@ class Machine:
             raise
         self._logged[addr] = reads
 
+    # ---- Pins ----
+
+    def pin(self, name) -> Pin:
+        """One pin of the chip, such as "P05", to connect something to it or to look at it."""
+        return Pin(self, self._pin_number(name), name)
+
+    def wire(self, name, other) -> None:
+        """Connect two pins on the board. From then on they have one level."""
+        first, second = self._pin_number(name), self._pin_number(other)
+        if first == second:
+            raise ValueError(f"a wire needs two pins, not {name} twice")
+        self._library.f2mc8_pin_wire(self._handle, first, second)
+
     def record_pins(self, *names) -> None:
         """Log every change in what the chip drives on these pins, such as "P05"."""
-        found = {}
-        for name in names:
-            number = ctypes.c_uint32()
+        for number in [self._pin_number(name) for name in names]:
+            self._library.f2mc8_pin_record(self._handle, number, 1)
+
+    def attach(self, device, *names) -> None:
+        """Tell a device of every change in what the chip drives on these pins.
+
+        `device.on_pin(machine, change)` gets a PinChange, before the instruction after the one
+        in which it came about. It can do anything with the machine but run or reset it, and
+        what it does to a pin is there for that next instruction. Several devices are told in
+        the order in which they were attached. The changes are in `log` too. docs/board.md has
+        more, also on what a device needs for `snapshot`.
+        """
+        if not callable(getattr(device, "on_pin", None)):
+            raise TypeError(f"{type(device).__name__} has no method on_pin")
+        if any(device is other for other, _ in self._attached):
+            raise ValueError(f"this {type(device).__name__} is attached already")
+        for number in [self._pin_number(name) for name in names]:
+            self._library.f2mc8_pin_watch(self._handle, number, 1)
+        self._attached.append((device, tuple(names)))
+
+    def _pin_number(self, name):
+        number = ctypes.c_uint32()
+        if type(name) is str and self._keeps_time:
             try:
                 self._library.f2mc8_pin_find(self._handle, _c_name(name), number)
+                return number.value
             except lib.LibraryError as error:
                 if error.code != lib.E_ARG:
                     raise
-                raise ValueError(f"{self.chip} has no port pin {name!r}") from None
-            found[number.value] = name
-        self._pins.update(found)
-        for number in found:
-            self._library.f2mc8_pin_record(self._handle, number, 1)
+        raise ValueError(f"{self.chip} has no port pin {name!r}")
+
+    def _pin_name(self, number):
+        if number not in self._pin_names:
+            name = self._library.f2mc8_pin_name(self._handle, number).decode("ascii")
+            self._pin_names[number] = name
+        return self._pin_names[number]
+
+    # ---- Snapshots ----
+
+    def snapshot(self) -> Snapshot:
+        """Keep everything about this machine as it is now, to go back to it with `restore`.
+
+        That includes the log, all counts and settings, and what waits for its time. Each
+        attached device adds what its `save()` returns, of which a deep copy is made. One that
+        has nothing to keep says so with an attribute `stateless = True`.
+        """
+        self._refuse_in_function()
+        for device, _ in self._attached:
+            if not _is_stateless(device) and not (
+                callable(getattr(device, "save", None)) and callable(getattr(device, "load", None))
+            ):
+                name = type(device).__name__
+                raise TypeError(f"{name} needs save and load, or stateless = True, for a snapshot")
+        self._take_log()
+        core = ctypes.create_string_buffer(self._library.f2mc8_snapshot_size())
+        self._library.f2mc8_snapshot(self._handle, core, len(core))
+        return Snapshot(
+            chip=self.chip,
+            core=core.raw,
+            attached=self._attachments(),
+            saved=tuple(
+                None if _is_stateless(device) else copy.deepcopy(device.save())
+                for device, _ in self._attached
+            ),
+            log=tuple(self.log),
+            state=self._own_state(),
+        )
+
+    def restore(self, snapshot) -> None:
+        """Go back to a snapshot of this machine, or make this one the same as another was.
+
+        The same chip and devices of the same classes, on the same pins and in the same order,
+        have to be there. Another machine can't take over functions given to `at`. ValueError
+        says what doesn't fit, and nothing has changed then. Each device gets what it saved with
+        `load(state)`, at the very end; if one raises an error, it and those after it are as
+        they were before.
+        """
+        self._refuse_in_function()
+        if not isinstance(snapshot, Snapshot):
+            raise TypeError(f"restore needs a Snapshot, not {type(snapshot).__name__}")
+        if snapshot.chip != self.chip:
+            raise ValueError(f"the snapshot is of {snapshot.chip}, not of {self.chip}")
+        if snapshot.attached != self._attachments():
+            raise ValueError("other devices were attached when the snapshot was made")
+        state = snapshot.state
+        if state["_maker"]() is not self and state["_planned"]:
+            raise ValueError("functions given to `at` wait in the snapshot, for another machine")
+        try:
+            self._library.f2mc8_restore(self._handle, snapshot.core, len(snapshot.core))
+        except lib.LibraryError as error:
+            raise ValueError(f"the snapshot is damaged, or of another library: {error}") from None
+        # What the core has handed over but not everyone has got belongs to the time before.
+        self._taken.value = 0
+        self._records = None
+        self.log[:] = snapshot.log
+        devices = [device for device, _ in self._attached]
+        for name in _OWN_STATE:
+            setattr(self, name, copy.copy(state[name]))
+        self._endings = {place: list(ending) for place, ending in state["_endings"].items()}
+        self._untold = collections.deque((devices[n], change) for n, change in state["_untold"])
+        for device, saved in zip(devices, snapshot.saved, strict=True):
+            if not _is_stateless(device):
+                device.load(copy.deepcopy(saved))
+
+    def _attachments(self):
+        return tuple((type(device), names) for device, names in self._attached)
+
+    def _own_state(self):
+        places = {id(device): n for n, (device, _) in enumerate(self._attached)}
+        return {
+            **{name: copy.copy(getattr(self, name)) for name in _OWN_STATE},
+            "_endings": {place: tuple(ending) for place, ending in self._endings.items()},
+            "_untold": tuple((places[id(device)], change) for device, change in self._untold),
+            "_maker": weakref.ref(self),
+        }
+
+    # ---- Taking the log ----
 
     def _take_log(self):
         """Move the core's log to the end of self.log.
@@ -975,17 +1210,29 @@ class Machine:
                     )
                 if self._taken.value == 0:
                     return
-                self._records = iter([self._record(e) for e in self._entries[: self._taken.value]])
-            # One step in C: it leaves the iterator either untouched or used up.
-            self.log.extend(self._records)
+                records = [self._record(e) for e in self._entries[: self._taken.value]]
+                self._records = iter(records), iter(self._news(records))
+            # Two steps in C: each leaves its iterator either untouched or used up.
+            self.log.extend(self._records[0])
+            self._untold.extend(self._records[1])
             self._taken.value = 0
             self._records = None
+
+    def _news(self, records):
+        """What devices have to be told of these records."""
+        return [
+            (device, record)
+            for record in records
+            if type(record) is PinChange
+            for device, names in self._attached
+            if record.pin in names
+        ]
 
     def _record(self, entry):
         stamps = (entry.cycles, entry.cycles_with_extras, _time(entry.time_ps), entry.pc)
         if entry.kind == lib.LOG_PIN:
             level = None if entry.value == lib.RELEASED else entry.value
-            return PinChange(*stamps, self._pins[entry.id], level)
+            return PinChange(*stamps, self._pin_name(entry.id), level)
         return RegisterWrite(*stamps, entry.addr, self._name(entry.addr), entry.value)
 
     # ---- Below ----

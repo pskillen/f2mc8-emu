@@ -1,6 +1,7 @@
 """Software emulator for the F2MC-8FX MB95630H series of microcontrollers."""
 
 from ._library import LibraryError, library_path, library_version, load
+from .board import Pin
 from .images import ImageError
 from .machine import (
     CallResult,
@@ -9,6 +10,7 @@ from .machine import (
     PinChange,
     Registers,
     RegisterWrite,
+    Snapshot,
     Stop,
     StopError,
     UnwrittenError,
@@ -21,10 +23,12 @@ __all__ = [
     "LibraryError",
     "Machine",
     "Memory",
+    "Pin",
     "PinChange",
     "RegisterWrite",
     "Registers",
     "Report",
+    "Snapshot",
     "Stop",
     "StopError",
     "Unusual",

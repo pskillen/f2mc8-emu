@@ -37,6 +37,7 @@ NOTES = {
     "divide-by-zero": "a division by zero, passed over",
     "fetch-unwritten": "code that nothing has written, run anyway",
     "read-unwritten": "a read of memory that nothing has written",
+    "pin-floating": "a read of a pin whose level nothing decided, which gave 0 or 1 by the seed",
     "unbuilt-read": "a read of a register that isn't modelled, which gave its reset value",
 }
 # Not trouble, but no end that anyone asked for

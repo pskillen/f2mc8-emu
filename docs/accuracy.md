@@ -94,9 +94,10 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-51 faults are in the parts that those two can't see: the run loop, stops, registers,
-memory areas, ports, the log, time, events, requests and sleep. The other tests must
-catch these.
+104 faults are in the parts that those two can't see: the run loop, stops, registers,
+memory areas, ports, the log, time, events, requests, sleep, pins, snapshots and the bench.
+The other tests must catch these. The last 9 are about a full log in C, a rule for blocks or
+a table of the chip, which only the C tests see.
 
 ```sh
 make -j2 faults                             # all, in two halves
@@ -138,7 +139,13 @@ books events, raises requests, moves pins, sleeps and resets when a test program
 compares the time of 1,000 runs, with random frequencies of both oscillators, with sums made
 of Python's fractions. `tests/test_blocks.c` tries every value in every register of every
 block, for the rules that all blocks have to keep: a refusal changes nothing and names the bits
-at fault, and a block keeps its whole state in the machine.
+at fault, and a block keeps its whole state in the machine. It also takes snapshots of 200
+machines, each at a random place of a random program, and wants the restored one to be the same
+as the first, byte for byte, both at once and after another 2,000 cycles.
+
+`tests/test_pins.py` has a table of all combinations of what the chip and the board can do to a
+pin. `tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same
+times on the [bench](bench.md), and compares registers, pins, requests and logs.
 
 `make speed` measures how fast three programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.

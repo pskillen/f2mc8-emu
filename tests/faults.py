@@ -7,12 +7,14 @@
 A fault in the processor must be caught by the instruction cases in tests/cases or by
 the comparison with the second model (tests/compare.py). Both run on a processor
 alone, a step at a time, so they can't see the chip around it or f2mc8_run: a fault
-there must be caught by the other tests.
+there must be caught by the other tests. The rules for blocks and the pin table are the
+matter of tests/test_blocks.c, which sees the inside of the library and is built with it.
 """
 
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,17 +26,22 @@ from tests.compare import part_of
 ROOT = Path(__file__).resolve().parent.parent
 CPU, MACHINE, ACCESS, HEADER = "src/cpu.c", "src/machine.c", "src/access.c", "src/machine.h"
 CHIP, ISA = "src/chips/mb95630h.c", "isa/f2mc8fx.toml"
+TEST_BLOCK = "src/blocks/test.c"
 CLOCK, SCHED, PORT = "src/clock.c", "src/sched.c", "src/blocks/port.c"
 LEVELS = "src/blocks/interrupts.c"
+PINS, SNAPSHOT = "src/pins.c", "src/snapshot.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
     "comparison": ["-m", "tests.compare", "--steps", "200000"],
     "other tests": ["-m", "unittest", "tests.test_machine", "tests.test_running",
-                    "tests.test_time"],
+                    "tests.test_time", "tests.test_pins", "tests.test_snapshots",
+                    "tests.test_bench"],
 }
+C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
+INSIDE = ("C tests",)
 
 
 class Fault(NamedTuple):
@@ -227,8 +234,9 @@ IN_THE_PROCESSOR = [
 ]
 
 AROUND_IT = [
-    Fault("a run goes one cycle past its limit", CPU, "m->slept + limits.max_cycles;",
-          "m->slept + limits.max_cycles + 1;"),
+    Fault("a run goes one cycle past its limit", CPU,
+          "m->slept + limits.max_cycles;\n    if (limits.max_instructions",
+          "m->slept + limits.max_cycles + 1;\n    if (limits.max_instructions"),
     Fault("a breakpoint ignores the stack pointer", CPU,
           "(!(limits.flags & F2MC8_RUN_STOP_SP) || m->sp == limits.stop_sp)", "true"),
     Fault("a push at the stack floor stops", CPU, "if (addr < m->stack_floor)",
@@ -242,7 +250,7 @@ AROUND_IT = [
           'ROW(0x0005, "WATR", 0xFF, 0x00, 0x00'),
     Fault("the MB95F636K has 2 KB of RAM", CHIP, 'MEMBER("mb95f636k", 0x048F',
           'MEMBER("mb95f636k", 0x088F'),
-    Fault("P12 is driven high", CHIP, "{'1', 0xFF, 0x04}", "{'1', 0xFF, 0x00}"),
+    Fault("P12 is driven high", CHIP, "{'1', 0xFF, 0x04, 0xFB}", "{'1', 0xFF, 0x00, 0xFB}"),
     Fault("reading a pin gives the data bit", PORT, "|| access->rmw)",
           "|| access->rmw || w != NULL)"),
     Fault("a program can write flash like RAM", MACHINE, "F2MC8_MEM_FLASH | MAY_READ, size",
@@ -285,12 +293,13 @@ AROUND_IT = [
           "    take_back(m, SLOTS"),
     Fault("a write on trial lowers a request", SCHED, "if (m->rehearsal || up ==", "if (up =="),
     Fault("a write on trial asks for a reset", SCHED,
-          "    if (!m->rehearsal)\n        m->reset_asked", "    m->reset_asked"),
+          "    if (m->rehearsal)\n        return;\n    m->reset_asked", "    m->reset_asked"),
     Fault("a write on trial puts the processor to sleep", SCHED,
           "    if (m->rehearsal)\n        return;\n    m->asleep = true;",
           "    m->asleep = true;"),
-    Fault("a write on trial moves a pin", "src/pins.c",
-          "    if (m->rehearsal)\n        return;\n", ""),
+    Fault("a write on trial moves a pin", PINS,
+          "    if (m->rehearsal)\n        return;\n    m->pins.port_low[port] = low;",
+          "    m->pins.port_low[port] = low;"),
     Fault("a reset asked for by a write forestalls the next one of the step", CPU,
           "for (i = 0; w->late != 0; i++)",
           "for (i = 0; w->late != 0 && m->reset_asked == NO_RESET; i++)"),
@@ -298,9 +307,94 @@ AROUND_IT = [
           "            w->touched |= 1u << m->chip->registers[SLOT(addr)].use;",
           "            (void)w;"),
     Fault("an event in an instruction that uses its block isn't marked", SCHED,
-          "if (w->touched >> (n / SLOTS) & 1)", "if (false)"),
+          "(m->reached & w->touched) != 0", "false"),
     Fault("taking an event back when it is due isn't marked", SCHED, "m->overtaken = true;",
           "m->overtaken = false;"),
+    # Pins
+    Fault("a resistor beats a driver", PINS, "if (low || high)",
+          "if ((low || high) && up == down)"),
+    Fault("a pin driven both ways is low", PINS, "low && high ? F2MC8_CONFLICT",
+          "low && high ? 0u"),
+    Fault("a floating pin is high", PINS, "return up == down ? F2MC8_FLOATING",
+          "return up == down ? F2MC8_HIGH"),
+    Fault("two opposite resistors give a high level", PINS, "return up == down ?",
+          "return !up && !down ?"),
+    Fault("the chip's own pull-up has no effect", PINS, "up |= is_set(p->pull_up, at) ||", "up |="),
+    Fault("a resistor on the board has no effect downwards", PINS,
+          "down |= is_set(p->board_down, at);", ""),
+    Fault("only the first pin of a wire counts", PINS,
+          "        at = p->wired[at];\n    } while (at != pin);\n    if (low",
+          "        at = pin;\n    } while (at != pin);\n    if (low"),
+    Fault("an open drain drives high when a block has the pin", PINS,
+          "                                   ~m->chip->ports[n].open_drain);",
+          "                                   ~(m->chip->ports[n].open_drain & ~claimed));"),
+    Fault("the port drives a pin that a block has claimed", PINS,
+          "(uint8_t)((p->port_low[n] & ~claimed)", "(uint8_t)((p->port_low[n])"),
+    Fault("two claims go unnoticed", PINS, "        p->doubled |= MARK(pin);", "        (void)p;"),
+    Fault("a claim that is given back still counts", PINS,
+          "(uint16_t)(on ? others | bit : others);\n    p->lows",
+          "(uint16_t)(others | bit);\n    p->lows"),
+    Fault("a reset leaves the pull-ups on", PINS, "        f2mc8_pull_up(m, n, 0);\n", ""),
+    Fault("a reset leaves the listeners", PINS,
+          "    memset(p->listeners, 0, sizeof p->listeners);\n", ""),
+    Fault("a conflict inside an instruction goes unnoticed", PINS,
+          "before == F2MC8_CONFLICT && p->clashed_since[pin] == f2mc8_now(m)",
+          "before == F2MC8_CONFLICT"),
+    Fault("a conflict that is over is told for ever", PINS,
+          "            p->clashed &= ~MARK(pin);\n", "            (void)p;\n"),
+    Fault("a conflict is told once, however long it lasts", PINS,
+          "if (p->level[pin] == F2MC8_CONFLICT)\n", "if (p->level[pin] > F2MC8_CONFLICT)\n"),
+    Fault("a block that samples a floating pin isn't stopped", PINS,
+          "m->pins.floated = (uint8_t)pin;", "m->pins.floated = NO_PIN;"),
+    Fault("a floating pin that a register shows isn't noticed", PINS,
+          "if (heard(level_of(m, pin)) != F2MC8_FLOATING ||", "if (w != NULL ||"),
+    Fault("a floating pin always reads the same", PINS, "f2mc8_next_random(&x) >> 63",
+          "f2mc8_next_random(&x) >> 63 >> 1"),
+    Fault("a block hears of a change by the instruction's end", PINS,
+          "use->block->pin(m, use, role, level, f2mc8_now(m));",
+          "{ uint64_t t = m->event_ps; m->event_ps = NEVER;"
+          " use->block->pin(m, use, role, level, m->time_ps); m->event_ps = t; }"),
+    Fault("a block that a pin has reached isn't marked", PINS, "            m->reached |= 1u << n;",
+          "            m->reached |= 0;"),
+    Fault("a pin that moves while a register shows it isn't marked", SCHED,
+          "(m->pins.moved & w->sampled) != 0", "false"),
+    Fault("the board's changes for one time are made in reverse", PINS,
+          "place[-1].due_ps > change->due_ps", "place[-1].due_ps >= change->due_ps"),
+    Fault("at one time a block's event comes before the board", SCHED,
+          "        if (m->due[n] < m->next_due) {",
+          "        if (m->due[n] < m->next_due ||"
+          " (m->next_slot == BOARD && m->due[n] == m->next_due && m->due[n] != NEVER)) {"),
+    Fault("the board's queue loses a change when it is moved up", PINS, "        p->queue_first = 0;",
+          "        p->queue_first = 0;\n        p->queue_count--;"),
+    Fault("a watched pin doesn't end a run", PINS, "p->moved_first = (uint8_t)pin;",
+          "p->moved_first = NO_PIN;"),
+    Fault("a recorded pin ends a run as well", PINS,
+          "if (is_set(p->watched, pin) && p->moved_first == NO_PIN)",
+          "if (p->moved_first == NO_PIN)"),
+    Fault("a run that was held up at its start stops at its stop address", CPU,
+          "m->paused = moved && (reason", "m->paused = (reason"),
+    # Snapshots
+    Fault("a damaged snapshot is taken", SNAPSHOT,
+          "header.checksum != checksum_of(header, machine)", "false"),
+    Fault("a restored machine keeps what its blocks have in them", SNAPSHOT,
+          "memcpy(m, machine, sizeof *m);", "memcpy(m, machine, offsetof(f2mc8, arena));"),
+    Fault("a restored machine forgets what the board is going to do", SNAPSHOT,
+          "    m->chip = chip;", "    m->chip = chip;\n    m->pins.queue_first += 8;"),
+    # The bench
+    Fault("an access on the bench takes no time", CPU,
+          "finish(m, &w, F2MC8_STEP_INSTRUCTION, cycles);\n        }",
+          "finish(m, &w, F2MC8_STEP_INSTRUCTION, 0);\n        }"),
+    Fault("an access on the bench isn't judged", CPU,
+          "                      : may_write(m, &w, access->addr, access->value);",
+          "                      : true;"),
+    Fault("a bench reads like an ordinary instruction only", CPU,
+          "access->value = read_byte(m, &w, access->addr, access->rmw);",
+          "access->value = read_byte(m, &w, access->addr, false);"),
+    Fault("a conflict keeps the access away that would end it", CPU,
+          "if (!is_held_up(m, &w, false))", "if (!is_held_up(m, &w, true))"),
+    Fault("idling passes a cycle too many", CPU,
+          "last_cycle - m->cycles - m->slept);\n        settle(m, &w);\n        reset_if",
+          "last_cycle - m->cycles - m->slept + 1);\n        settle(m, &w);\n        reset_if"),
     # Requests
     Fault("taking a request clears it", CPU, "    m->interrupts++;",
           "    m->interrupts++;\n    m->requests &= ~(1u << request);"),
@@ -335,19 +429,84 @@ AROUND_IT = [
           "if (at >= addr && at - addr < n)", "if (at >= addr && at - addr < n && n > 1)"),
     Fault("a new byte next to the stacked H ends the doubt", MACHINE,
           "if (at >= addr && at - addr < n)", "if (at >= addr && at - addr <= n)"),
+
+    # More of pins
+    Fault("a conflict that comes back begins anew", PINS,
+          "        if (!(p->clashed & MARK(pin)))\n            p->clashed_since",
+          "            p->clashed_since"),
+    Fault("a conflict that becomes a floating pin is told as a change", PINS,
+          "if (heard(level) != heard(before))", "if (level != before)"),
+    Fault("a listener is told of a conflict", PINS,
+          "tell_blocks(m, at, heard(level));", "tell_blocks(m, at, level);"),
+    Fault("a sample in a conflict counts as one of a floating pin", PINS,
+          "!m->rehearsal && level_of(m, pin) == F2MC8_FLOATING",
+          "!m->rehearsal && heard(level_of(m, pin)) == F2MC8_FLOATING"),
+    Fault("a limit hides a conflict", CPU, "        if (m->pins.trouble) {",
+          "        if (m->pins.trouble && m->cycles + m->slept < last_cycle) {"),
+    Fault("a limit hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
+          "        if (m->reset_untold != NO_RESET && m->cycles + m->slept < last_cycle) {"),
+    Fault("time that has come hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
+          "        if (m->reset_untold != NO_RESET && m->time_ps < limits.until_ps) {"),
+    Fault("a reset is told twice", CPU,
+          "    w->detail = m->reset_untold;\n    m->reset_untold = NO_RESET;\n",
+          "    w->detail = m->reset_untold;\n"),
+    Fault("two claims outlast a reset", PINS, "    p->doubled = 0;\n", ""),
+    Fault("a wire counts only from the next change on", PINS,
+          "    m->pins.wired[other] = next;\n    look(m, pin);\n",
+          "    m->pins.wired[other] = next;\n"),
+    Fault("a read of a pin that an event moves isn't marked", PINS,
+          "        p->moved |= (uint64_t)moved << 8 * n;", "        p->moved |= 0;"),
+    Fault("a pin once read stays read", CPU, "    w->sampled = 0;\n", ""),
+    Fault("after two claims the pin keeps the level of the one that is gone", PINS,
+          "        put(p->claim_low, pin, p->lows[pin] != 0);\n"
+          "        put(p->claim_high, pin, p->highs[pin] != 0);\n",
+          "        if (others == 0) {\n            put(p->claim_low, pin, false);\n"
+          "            put(p->claim_high, pin, false);\n        }\n"),
+    Fault("a port read gives the latch while a peripheral has the pin", TEST_BLOCK,
+          "((uint8_t)~s->direction | f2mc8_claimed(m, port))", "(uint8_t)~s->direction"),
+    Fault("no pin is claimed", PINS, "    return m->pins.claimed[port];", "    return 0 * port * !m;"),
+
+    # When a reset was
+    Fault("a reset has the time of the end of its cycle", SCHED,
+          "    m->reset_ps = f2mc8_now(m);", "    m->reset_ps = m->time_ps;"),
+    Fault("a reset from outside has no time", CPU, "    m->reset_ps = m->time_ps;\n", ""),
+]
+
+SEEN_FROM_C = [
+    Fault("a full log hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
+          "        if (m->reset_untold != NO_RESET && !f2mc8_log_is_full(m)) {"),
+    Fault("a pin's change makes a value refused that was allowed", TEST_BLOCK,
+          "    if (s->in & ANSWERS) {\n",
+          "    if (s->in & ANSWERS) {\n        s->setting[SLOTS - 1] |= BOOKED;\n"),
+    Fault("a block drives its port when it is told of a pin", TEST_BLOCK,
+          "    s->changes++;\n", "    s->changes++;\n    f2mc8_drive(m, port_of(u), 1, 0);\n"),
+    Fault("two pins of a UART are swapped", CHIP,
+          "{PIN(PORT_1, 6), PIN(PORT_1, 5)}", "{PIN(PORT_1, 5), PIN(PORT_1, 6)}"),
+    Fault("port G has no pull-ups", CHIP, "{'G', 0x06, 0x00, 0x06}", "{'G', 0x06, 0x00, 0x00}"),
+    Fault("PF2 is driven high", CHIP, "{'F', 0x07, 0x04, 0x00}", "{'F', 0x07, 0x00, 0x00}"),
+    Fault("the requests of the second timer are swapped", CHIP,
+          "[CTIMER_LOWER] = 22, [CTIMER_UPPER] = 14", "[CTIMER_LOWER] = 14, [CTIMER_UPPER] = 22"),
+    Fault("a snapshot doesn't say which version made it", SNAPSHOT,
+          "    strncpy(header.version, f2mc8_version(), sizeof header.version - 1);\n", ""),
+    Fault("a stop has the last of several watched pins", PINS,
+          "is_set(p->watched, pin) && p->moved_first == NO_PIN", "is_set(p->watched, pin)"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
+FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 
 
 class Broken(Exception):
     """The fault or a check didn't work as it should."""
 
 
-def build(folder, fault=None):
-    """Copy the sources into `folder`, plant the fault and return the library's path."""
-    for name in ("src", "include", "isa", "tools"):
+def build(folder, fault=None, c_tests=()):
+    """Copy the sources into `folder`, plant the fault and return the library's path.
+
+    c_tests: build these as well.
+    """
+    for name in ("src", "include", "isa", "tools", "tests"):
         shutil.copytree(ROOT / name, folder / name)
     shutil.copy(ROOT / "Makefile", folder)
     if fault:
@@ -357,14 +516,35 @@ def build(folder, fault=None):
             raise Broken(f"{text.count(fault.old)} places in {fault.file} for: {fault.old}")
         path.write_text(text.replace(fault.old, fault.new), encoding="utf-8")
     command = ["make", "-s", "CFLAGS=-O1", f"PYTHON={sys.executable}", "build/libf2mc8.so"]
+    command += [f"build/{name}" for name in c_tests]
     result = subprocess.run(command, cwd=folder, capture_output=True, text=True)
     if result.returncode:
         raise Broken(f"it doesn't build:\n{result.stderr}")
     return folder / "build/libf2mc8.so"
 
 
+def c_tests_catch(names, library):
+    """The same for test programs, which build put next to the library."""
+    for name in names:
+        try:
+            result = subprocess.run([library.parent / name], capture_output=True, text=True,
+                                    timeout=300)
+        except subprocess.TimeoutExpired:
+            raise Broken(f"{name} didn't end: plant a fault that doesn't hang") from None
+        if result.returncode == 0:
+            continue
+        # An assertion in the library is a catch as well.
+        aborted = result.returncode == -signal.SIGABRT and "Assertion" in result.stderr
+        if not aborted and (result.returncode != 1 or not result.stderr):
+            raise Broken(f"{name} ended with {result.returncode}:\n{result.stderr[-2000:]}")
+        return result.stderr
+    return None
+
+
 def catches(method, library):
     """What `method` says against the library, or None if it has no objection."""
+    if method in C_TESTS:
+        return c_tests_catch(C_TESTS[method], library)
     try:
         result = subprocess.run(
             [sys.executable, "-B", *METHODS[method]],
@@ -398,19 +578,20 @@ def main():
         chosen = [options.only]
 
     with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-        library = build(Path(folder) / "none")
-        for method in METHODS:
+        library = build(Path(folder) / "none", c_tests=C_TESTS["C tests"])
+        for method in (*METHODS, *C_TESTS):
             objection = catches(method, library)
             if objection:
                 sys.exit(f"{method} fails without a fault:\n{objection}")
 
     survived, broken = [], []
-    caught_by = dict.fromkeys(METHODS, 0)
+    caught_by = dict.fromkeys((*METHODS, *C_TESTS), 0)
     for number in chosen:
         fault, methods = FAULTS[number - 1]
         with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
             try:
-                library = build(Path(folder) / "copy", fault)
+                c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
+                library = build(Path(folder) / "copy", fault, c_tests)
                 answers = {method: catches(method, library) for method in methods}
             except Broken as error:
                 broken.append(number)

@@ -86,6 +86,24 @@ class DocsTest(unittest.TestCase):
         exec(expected, names)
         exec(about_banks, names)
 
+    def test_the_page_about_the_board(self):
+        text = (ROOT / "docs/board.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^```(\w+)\n(.*?)^```", text, re.M | re.S)
+        output, names = io.StringIO(), {}
+        with contextlib.redirect_stdout(output):
+            for kind, code in blocks:
+                if kind == "python":
+                    exec(code, names)
+                    if "class Inverter" in code:
+                        inverted = names["m"]
+        self.assertEqual([("text", output.getvalue())], [b for b in blocks if b[0] == "text"])
+        inverted.ram[0x100:0x106] = bytes((0x85, 0x01, 0x01, 0x85, 0x00, 0x01))
+        inverted.reg.pc = 0x100
+        for output in (1, 0):
+            inverted.run_for(cycles=1)
+            self.assertEqual(inverted.pin("P01").level, output)
+        self.assertEqual(names["m"].pin("P05").level, 1)
+
     def test_every_register_is_in_the_list_of_blocks(self):
         table = re.findall(r"^\|.*?\|.*?\|(.*?)\|", (ROOT / "docs/blocks.md").read_text(), re.M)
         listed = [name.strip() for cell in table for name in cell.split(",")]

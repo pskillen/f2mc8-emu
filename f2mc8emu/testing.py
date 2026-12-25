@@ -1,8 +1,10 @@
-"""The bare processor, one step at a time, for tests of the processor itself.
+"""For tests of single parts of the emulator: the bare processor, and a chip without a program.
+
+`Bench` is a chip whose registers a test reads and writes itself; docs/bench.md is about it.
 
 `Cpu` is the emulator's core with 64 KB of plain memory and no peripherals.
 `run_case` checks it against a written case, `run_code` runs a few instructions.
-Both also work with any other object that has the same attributes and methods.
+The last two also work with any other object that has the same attributes and methods.
 """
 
 import ctypes
@@ -11,6 +13,7 @@ import weakref
 from typing import NamedTuple
 
 from . import _library
+from .machine import Machine
 
 WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 FIELDS = ("rp", "dp", "h", "i", "il", "n", "z", "v", "c")
@@ -18,6 +21,8 @@ REGISTERS = WORDS + FIELDS
 
 _REQUESTS = 24
 _MOST_STEPS = 100_000  # in run_code
+_MOST_CYCLES = 32  # of an access; no instruction takes longer
+_REGISTER_AREAS = (*range(0x0000, 0x0080), *range(0x0F80, 0x1000))
 _PSH = 0x0078  # RP and DP as a byte of memory; mem[0x0078] itself means nothing
 
 
@@ -190,6 +195,107 @@ class Cpu:
         """Behave as if the present state had been there for long."""
         self._write_state()
         self._library.f2mc8_forget(self._handle)
+
+
+# ---- A chip without a program ----
+
+
+class Bench:
+    """A chip on a test bench: the test makes the accesses that a program would make.
+
+    The processor never runs. `machine` is the Machine underneath, for everything else that
+    can be asked of a chip. docs/bench.md has the exact meaning of every call.
+    """
+
+    def __init__(self, chip="mb95f636k", **settings):
+        self.machine = Machine(chip, **settings)
+        self.machine._needs_time()
+        found = [(self.machine._name(addr), addr) for addr in _REGISTER_AREAS]
+        # Two registers can share an address: RDR/TDR.
+        self._addresses = {name: addr for both, addr in found if both for name in both.split("/")}
+
+    def write(self, register, value, *, cycles=0, allow=()) -> None:
+        """Write a byte to a register, given by its name or address."""
+        addr = self._address(register)
+        if type(value) is not int or not 0 <= value <= 0xFF:
+            raise ValueError(f"a byte must be 0 to 255, not {value!r}")
+        access = _library.Access(addr=addr, value=value, kind=_library.WRITE)
+        self._make(access, cycles, allow, f"writing {value:02x} to {register}")
+
+    def read(self, register, *, rmw=False, cycles=0, allow=()) -> int:
+        """Read a register, with its side effects. rmw: as a bit instruction does."""
+        addr = self._address(register)
+        access = _library.Access(addr=addr, kind=_library.READ, rmw=bool(rmw))
+        self._make(access, cycles, allow, f"reading {register}")
+        return access.value
+
+    def idle(self, cycles=None, *, ms=None, allow=()) -> None:
+        """Let that many cycles pass, or cycles until at least so many milliseconds have."""
+        if (cycles is None) == (ms is None):
+            raise ValueError("idle needs either cycles or ms")
+        if ms is not None:
+            self._pass_until(self.machine._time_after(ms), allow)
+        elif type(cycles) is not int or not 1 <= cycles < 1 << 64:
+            raise ValueError(f"cycles must be at least 1, not {cycles!r}")
+        else:
+            self._pass(cycles, None, "cycle-limit", allow, f"idling for {cycles} cycles")
+
+    def run_to(self, time_ps, *, allow=()) -> None:
+        """Let cycles pass until time_ps is that or, by less than a cycle, more."""
+        now = self.time_ps
+        if type(time_ps) is not int or not now <= time_ps < _library.NO_TIME:
+            raise ValueError(f"time_ps must be a time from {now} on, not {time_ps!r}")
+        self._pass_until(time_ps, allow)
+
+    def reset(self, cause="power-on") -> None:
+        """Reset the chip, by "power-on" or "pin"."""
+        self.machine.reset(cause)
+
+    @property
+    def time_ps(self) -> int:
+        """Picoseconds since the first power-on; making the bench has waited for it."""
+        return self.machine.time_ps
+
+    @property
+    def requests(self) -> set[int]:
+        """The numbers of the interrupt requests that are up."""
+        requests = ctypes.c_uint32()
+        self.machine._library.f2mc8_get_requests(self.machine._handle, requests)
+        return {n for n in range(_REQUESTS) if requests.value >> n & 1}
+
+    def pin(self, name):
+        """A pin, to drive it, pull it or see its level."""
+        return self.machine.pin(name)
+
+    def wire(self, name, other) -> None:
+        """Connect two pins."""
+        self.machine.wire(name, other)
+
+    def _address(self, register):
+        if type(register) is int and 0 <= register <= 0xFFFF:
+            return register
+        if type(register) is not str or register not in self._addresses:
+            raise ValueError(f"{self.machine.chip} has no register {register!r}")
+        return self._addresses[register]
+
+    def _make(self, access, cycles, allow, what):
+        if type(cycles) is not int or not 0 <= cycles <= _MOST_CYCLES:
+            raise ValueError(f"cycles must be 0 to {_MOST_CYCLES}, not {cycles!r}")
+        allow = self.machine._allowed(allow)
+        stop = self.machine._access(access, cycles)
+        if stop is not None:
+            self.machine._expect(stop, allow, what)
+        else:
+            self._pass_until(self.time_ps, allow, what)  # what it has led to, and no time
+
+    def _pass_until(self, time_ps, allow, what=None):
+        what = what or f"idling until {time_ps} ps"
+        self._pass(None, time_ps, "time", allow, what)
+
+    def _pass(self, cycles, until_ps, reason, allow, what):
+        allow = self.machine._allowed(allow)
+        stop = self.machine._run(cycles, None, None, None, until_ps, held=True)
+        self.machine._expect(stop, (reason, *allow), what)
 
 
 # ---- Written cases ----

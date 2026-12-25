@@ -26,7 +26,7 @@
 #define NO_PUSH 0x10000u
 #define SLOTS 4u                   /* events that a use of a block can have booked */
 #define NEVER UINT64_MAX
-#define REASONS 43u                /* one more than the last F2MC8_STOP_ number */
+#define REASONS 45u                /* one more than the last F2MC8_STOP_ number */
 
 /*
  * f2mc8.info also holds what an access needs no further question for. These bits
@@ -92,13 +92,18 @@ enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
  * - admit judges by the value, and by state that only a program changes. Events come
  *   between its yes and the write, and a bit instruction puts its bit into what they have
  *   left: an event must never make refused what was allowed. So a bit that the block
- *   itself clears, such as the end of a single run, has to be allowed both ways.
+ *   itself clears, such as the end of a single run, has to be allowed both ways. The
+ *   same goes for a change of a pin.
  *   It refuses what isn't built with unbuilt-mode and the bits at fault in
  *   w->detail, and what a manual forbids with reserved-setting. Nothing is stored
  *   and ignored.
+ * - admit doesn't judge by a time that write has stored. Where the earlier accesses of a
+ *   step are made on trial, f2mc8_now is still the start of the instruction, not its end.
  * - The state of a use is state_size plain bytes: no pointers, and nothing kept
  *   anywhere else. reset gets the cause and sets all of it.
  * - A block touches only its own state and the services declared below.
+ * - A block claims, gives up and pulls up pins only in write. In pin it moves none, but
+ *   books an event to do so later: so no two blocks can move each other's for ever.
  *
  * Any function may be null. A null admit allows everything.
  */
@@ -109,6 +114,7 @@ enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
 struct use {
     const struct block *block;
     uint8_t requests[LINES];       /* the request number of each line, or NO_LINE */
+    const uint8_t *pins;           /* the pin of each of the block's roles, or null */
 };
 
 struct work;
@@ -118,6 +124,7 @@ struct block {
     uint32_t built;                /* bit n: register n is modelled */
     uint16_t state_size;
     uint8_t slots;                 /* events that it books, SLOTS at most */
+    uint8_t roles;                 /* pins that it uses, each of them once */
     void (*reset)(f2mc8 *m, const struct use *u, uint32_t cause);
     /* A read must have no effect here, and none in peek, which gives its value. */
     bool (*admit)(const f2mc8 *m, const struct use *u, struct work *w, uint32_t reg,
@@ -134,12 +141,15 @@ struct block {
     /* What it booked in this slot is due. due_ps can be before the present time. */
     void (*event)(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps);
     /*
-     * The next two aren't called yet: no pin has a board's side, and no clock changes.
-     * Whoever calls them for an event of another block has to mark this use as reached
-     * by an event too, as f2mc8_deliver marks the use whose event it is: assumption 16,
-     * and the value that a bit instruction writes, depend on it.
+     * The level of a pin that it listens to has changed, at that time, which is also
+     * f2mc8_now: F2MC8_LOW, F2MC8_HIGH, or F2MC8_FLOATING if nothing decides it now.
      */
     void (*pin)(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, uint64_t time_ps);
+    /*
+     * It isn't called yet: no clock changes. Whoever calls it for an event of another block
+     * has to add this use to m->reached, as src/pins.c does: assumption 16, and the value
+     * that a bit instruction writes, depend on it.
+     */
     void (*clock)(f2mc8 *m, const struct use *u);
 };
 
@@ -160,12 +170,15 @@ struct io_register {
 };
 
 #define PORTS 5u
-#define NO_PIN UINT32_MAX
+#define PINS (8 * PORTS)
+#define PIN(port, bit) (8 * (port) + (bit))
+#define NO_PIN 0xFFu
 
 struct port {
     char letter;                   /* the pins are P, letter, bit number */
     uint8_t pins;                  /* bits that have a pin */
     uint8_t open_drain;            /* pins that are never driven high */
+    uint8_t pull_up;               /* pins that have a pull-up resistor */
 };
 
 struct area {
@@ -187,11 +200,58 @@ struct chip {
 const struct chip *f2mc8_find_chip(const char *name);
 extern const struct chip f2mc8_test_chip;
 
+/* ---- The pins of a machine, src/pins.c ---- */
+
+#define QUEUE 1024u                /* changes of the board's side that can wait */
+
+struct board_change {
+    uint64_t due_ps;
+    uint8_t pin;
+    uint8_t level;                 /* F2MC8_LOW, _HIGH or _RELEASED */
+    bool is_pull;                  /* by a resistor */
+};
+
+/* An array by port has a bit for each pin. */
+struct pins {
+    /* The chip's side: what the port wants, what blocks want, and what comes of both. */
+    uint8_t port_low[PORTS], port_high[PORTS];
+    uint8_t claimed[PORTS], claim_low[PORTS], claim_high[PORTS];
+    uint8_t low[PORTS], high[PORTS];
+    uint8_t pull_up[PORTS];
+    /* The board's side. */
+    uint8_t board_low[PORTS], board_high[PORTS];
+    uint8_t board_up[PORTS], board_down[PORTS];
+    uint8_t wired[PINS];           /* the next pin on the same wire, in a ring; itself if none */
+
+    uint8_t recorded[PORTS], watched[PORTS];
+    uint8_t attended[PORTS];       /* pins for which somebody needs to know a new level */
+    uint8_t level[PINS];           /* only of these */
+    uint16_t claimants[PINS];      /* bit n: use n has claimed it */
+    uint16_t lows[PINS], highs[PINS];          /* and drives it to that level */
+    uint16_t listeners[PINS];
+
+    /* What a run still has to end with. */
+    bool trouble;                  /* one of the next three */
+    uint64_t clashed;              /* pins with a conflict that goes on, or that was missed */
+    uint64_t doubled;              /* pins that two uses have claimed */
+    uint8_t floated;               /* a floating pin that a block has sampled, or NO_PIN */
+    uint8_t moved_first;           /* the first watched pin that has moved, or NO_PIN */
+    uint64_t clashed_since[PINS];
+
+    uint64_t moved;                /* by the events that are being delivered */
+    bool telling;                  /* a block is being told of a change */
+
+    uint32_t queue_first, queue_count;
+    struct board_change queue[QUEUE];          /* the earliest first */
+    char names[PINS][4];           /* empty: there is no such pin */
+};
+
 /* ---- A machine ---- */
 
 #define USES 16u
 #define STACK_DOUBTS 8u
 #define ARENA 1024u                /* bytes for the state of all blocks of a chip */
+#define BOARD (USES * SLOTS)       /* in the place of a slot: a change of the board's side */
 
 struct f2mc8 {
     const struct chip *chip;       /* null for the bare processor */
@@ -223,7 +283,8 @@ struct f2mc8 {
     uint64_t event_ps;             /* when the event is due that is being delivered, or NEVER */
     uint64_t due[USES * SLOTS];    /* or NEVER */
     uint64_t next_due;             /* the earliest of these */
-    uint32_t next_slot;            /* and its lowest number */
+    uint32_t next_slot;            /* and its lowest number, or BOARD */
+    uint32_t reached;              /* bit n: use n was reached by the events now delivered */
     bool overtaken;                /* the present step took an event back that was due in it */
     uint32_t main_cr_hz, sub_cr_hz;
 
@@ -241,7 +302,8 @@ struct f2mc8 {
     uint8_t ccr_before;            /* I and IL before the previous instruction */
     uint8_t psh_before;            /* RP and DP before the previous instruction */
     uint8_t entered;               /* the previous step was an interrupt entry */
-    bool log_was_full;             /* that ended the last run, and nothing has happened since */
+    bool paused;                   /* a full log or a watched pin ended the last run, and
+                                      nothing but answers to that has happened since */
     uint8_t state;                 /* enum start_state */
     uint8_t mode;                  /* the mode byte that the last reset read */
 
@@ -249,6 +311,7 @@ struct f2mc8 {
     bool time_with_extras;
     bool rehearsal;                /* only admit wants to know: the services do nothing */
     bool asleep;
+    uint64_t reset_ps;             /* when the last reset was asked for, or began */
     uint8_t reset_asked;           /* the cause of a reset that a block wants, or NO_RESET */
     uint8_t reset_untold;          /* of one that no run has ended with yet, or NO_RESET */
 
@@ -261,8 +324,8 @@ struct f2mc8 {
     bool changed[REGISTERS];       /* an unbuilt register no longer holds its reset value */
     bool logged[REGISTERS];
     int16_t reads[REGISTERS];      /* of a logged, unbuilt register, or F2MC8_READS_STOP */
-    uint8_t recorded[PORTS];       /* pins, by port */
-    uint8_t low[PORTS], high[PORTS];           /* pins that the chip drives to that level */
+
+    struct pins pins;
 
     uint16_t state_at[USES];       /* where in the arena each use has its state */
     uint64_t arena[ARENA / 8];
@@ -277,6 +340,7 @@ struct work {
     f2mc8_step_info info;
     uint64_t noted;                /* bit n: trouble n was met and passed over */
     uint32_t touched;              /* bit n: use n of the chip had a register read or written */
+    uint64_t sampled;              /* pins that a register has shown it */
     uint32_t late;                 /* writes in info.bus that are still to be made */
     /* Accesses to registers that may happen, and that later ones of the step come after: */
     uint32_t earlier_count;
@@ -332,6 +396,8 @@ void f2mc8_wait_for_clocks(f2mc8 *m, uint32_t cause);
 void f2mc8_start_clocks(f2mc8 *m);
 /* Hands out everything that is due by then, the earliest first. */
 void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps);
+/* To be called when an event, or a change of the board's side, was added or taken away. */
+void f2mc8_find_next(f2mc8 *m);
 /* Forgets all events and requests. */
 void f2mc8_drop_events(f2mc8 *m);
 /*
@@ -406,8 +472,59 @@ void f2mc8_ask_reset(f2mc8 *m, uint32_t cause);
 /* The processor sleeps from the end of the step until f2mc8_wakers. */
 void f2mc8_sleep(f2mc8 *m);
 
-/* From now on the chip drives these pins of a port, and has released the others. */
+/*
+ * Pins. A port says for all of its pins at once what it wants: these low, these high, the
+ * others released. It has a pin only while no block claims it: MN702-00009 p. 84. An
+ * open-drain pin is never driven high, whoever wants it.
+ */
 void f2mc8_drive(f2mc8 *m, uint32_t port, uint8_t low, uint8_t high);
+/* The pull-up resistors of a port that are switched on. */
+void f2mc8_pull_up(f2mc8 *m, uint32_t port, uint8_t pins);
+
+/*
+ * A block names a pin by its role in struct use. One that it has claimed is released until
+ * it drives it, to F2MC8_LOW, _HIGH or _RELEASED. A second claim of the same pin ends the
+ * run after the step: no block has to look out for that. Until one of the two gives it up,
+ * the pin has the level of whoever drove it last.
+ */
+void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on);
+void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
+/* Whether pin is called for each change. A reset ends that, and all claims. */
+void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
+
+/*
+ * The level that a block sees at f2mc8_now, true for high. If the pin floats, the run ends
+ * after the step, or it is a note and the bit comes from the seed.
+ */
+bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role);
+/*
+ * The pins of a port that some block has claimed: a bit for each, whatever that block does to
+ * it. For admit and peek of a register that shows the port, where a pin that the port drives
+ * gives the latch and one that a peripheral has gives its level, MN702-00009 p. 84. It
+ * changes nothing. Within a step it answers for the time before the step's writes, as reads do.
+ */
+uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port);
+/*
+ * The same for a register that shows a pin: the first in admit, for each pin, and the
+ * second in peek. They take a pin's number.
+ */
+bool f2mc8_admit_pin(const f2mc8 *m, struct work *w, uint32_t pin);
+bool f2mc8_peek_pin(const f2mc8 *m, uint32_t pin);
+
+/* ---- Pins, for the core ---- */
+
+/* No pin has another side than its own yet. */
+void f2mc8_build_pins(f2mc8 *m);
+/* A reset takes them from everybody at once: MN702-00009 p. 62. The board's side stays. */
+void f2mc8_release_pins(f2mc8 *m);
+/* A caller's reset also forgets conflicts that are over. */
+void f2mc8_forget_pin_trouble(f2mc8 *m);
+/* When the first change that waits is due, or NEVER, and that change made. */
+uint64_t f2mc8_board_due(const f2mc8 *m);
+void f2mc8_change_board(f2mc8 *m);
+/* What pins.trouble or pins.moved_first is about, for the end of a run. */
+uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w);
+uint32_t f2mc8_tell_moved(f2mc8 *m, struct work *w);
 
 /* ---- The rest ---- */
 
@@ -421,6 +538,8 @@ bool f2mc8_stack_doubt(f2mc8 *m, uint16_t addr, uint8_t doubt);
 uint8_t f2mc8_doubt_at(const f2mc8 *m, uint16_t addr);
 /* These bytes, and any others, have no doubt any more. */
 void f2mc8_drop_doubts(f2mc8 *m, uint32_t addr, size_t n);
+
+uint64_t f2mc8_next_random(uint64_t *state);
 
 /* RAM as after a power-on: seeded values that count as unwritten. */
 void f2mc8_scramble_ram(f2mc8 *m);

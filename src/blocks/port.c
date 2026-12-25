@@ -12,14 +12,12 @@ struct ports {
     uint8_t sysc;
 };
 
-/* p. 84. An open-drain pin with data 1 is left alone: 002-04627 p. 45. */
+/* p. 84. src/pins.c leaves an open-drain pin with data 1 alone: 002-04627 p. 45. */
 static void drive(f2mc8 *m, const struct ports *s, uint32_t n)
 {
-    const struct port *port = &m->chip->ports[n];
-    uint8_t output = s->direction[n] & port->pins & m->chip->own_pins(n, s->sysc);
+    uint8_t output = s->direction[n] & m->chip->ports[n].pins & m->chip->own_pins(n, s->sysc);
 
-    f2mc8_drive(m, n, output & (uint8_t)~s->data[n],
-                output & s->data[n] & (uint8_t)~port->open_drain);
+    f2mc8_drive(m, n, output & (uint8_t)~s->data[n], output & s->data[n]);
 }
 
 static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
