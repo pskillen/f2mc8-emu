@@ -133,6 +133,21 @@ class LoadTest(unittest.TestCase):
         with self.assertRaisesRegex(ImageError, "base without an image"):
             Machine(base=0x9000)
 
+    def test_a_plain_image_that_doesnt_fit(self):
+        """The text says how to load it, and that works."""
+        m = Machine()
+        data = bytes(0x1000) + b"\x20" * 0x8000  # flash 1000-1FFF and 8000-FFFF, without the gap
+        for image in (data, self.file("a.bin", data)):
+            for base, message in ((0x1000, "0x2000 is in the image"), (0x8000, "don't fit")):
+                with self.subTest(base=base), self.assertRaisesRegex(
+                    ImageError, message + r".* in pieces, \{address: bytes\}, or from a \.hex file$"
+                ):
+                    m.load(image, base=base)
+        m.load({0x1000: data[:0x1000], 0x8000: data[0x1000:]})
+        self.assertEqual((m.ram[0x1FFF], m.ram[0x8000]), (0, 0x20))
+        with self.assertRaisesRegex(ImageError, "isn't flash on mb95f636k$"):
+            m.load({0x2000: b"\0"})
+
     def test_only_bytes_in_the_file_count_as_written(self):
         m = Machine(image={0x9000: b"\0", 0x9002: b"\0"})
         self.assertEqual(m.run(max_cycles=9).reason, "not-started")

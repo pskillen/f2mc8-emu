@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from . import _library as lib
 from .asm import decode
-from .images import ImageError, read_image
+from .images import IN_PIECES, ImageError, read_image
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
@@ -368,10 +368,13 @@ class Machine:
         bytes need base, the address of the first byte.
         """
         pieces = read_image(image, base)
+        hint = "" if base is None else IN_PIECES
         for address, data in pieces.items():
             for addr, info in enumerate(self._mem_info(address, len(data)), address):
                 if info & lib.MEM_KIND != lib.MEM_FLASH:
-                    raise ImageError(f"{addr:#06x} is in the image, but isn't flash on {self.chip}")
+                    raise ImageError(
+                        f"{addr:#06x} is in the image, but isn't flash on {self.chip}{hint}"
+                    )
         for address, data in pieces.items():
             self._library.f2mc8_load(self._handle, address, data, len(data))
 
