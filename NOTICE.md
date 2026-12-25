@@ -19,12 +19,20 @@ above, and are the numbers printed on the pages, not the ones a PDF viewer shows
 
 ## Tools
 
-One, for a test only: [f2mc8dasm](https://github.com/mnaberez/f2mc8dasm), a
-disassembler for F2MC-8 chips by Mike Naberezny, under the BSD 3-Clause licence.
-Thank you: it is a second opinion on every opcode. `make f2mc8dasm` runs it as a
-separate program and compares what it prints with this project's disassembler. None
-of its code or tables is included or was read to write this project, and nothing
-here needs it to build, run or pass `make check`.
+Two. Each was run as a separate program, and nothing here needs either to build, run or
+pass `make check`.
+
+[f2mc8dasm](https://github.com/mnaberez/f2mc8dasm), a disassembler for F2MC-8 chips by
+Mike Naberezny, under the BSD 3-Clause licence. Thank you: it is a second opinion on
+every opcode. `make f2mc8dasm` runs it and compares what it prints with this project's
+disassembler. None of its code or tables is included or was read to write this project.
+
+[ASxxxx](https://shop-pdp.net/ashtml/) V06.10, a collection of assemblers by Alan R.
+Baldwin, under the GPL: its F2MC-8 assembler `asf2mc8` and its linker `aslink`. They were
+run by hand to compare their bytes with those of this project's assembler, and to find
+where the two read the same source differently, which
+[`docs/assembler.md`](docs/assembler.md#if-you-know-asxxxx) lists. No test runs them,
+their source wasn't read, and nothing of them is included.
 
 ## Trademarks
 
