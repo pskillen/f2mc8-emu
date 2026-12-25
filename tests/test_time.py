@@ -92,6 +92,17 @@ class TimeTest(unittest.TestCase):
                 cycles = m.cycles_with_extras if extras else m.cycles
                 self.assertEqual(m.time_ps, wait + tick * cycles // 1, (main, sub))
 
+    def test_a_second_reset_starts_a_new_sum(self):
+        # What was left of a picosecond before it is gone.
+        main, wait = 3_000_001, 1024 * 10**12 // 3_000_001
+        for cycles in range(1, 30):
+            m = chip("loop: INCW A\nJMP loop", main_cr_hz=main)
+            before = m.run(max_cycles=cycles).time_ps
+            for _ in range(2):
+                m.reset("pin")
+                self.assertEqual(m.time_ps, before + wait + RESET * 16 * 10**12 // main)
+                before = m.time_ps
+
     def test_a_long_run_loses_nothing(self):
         # Four million remainders of 1/3 ps and more.
         m = chip("loop: JMP loop", main_cr_hz=3_000_001)
@@ -169,6 +180,12 @@ class TimeTest(unittest.TestCase):
                 first = (RESET + wait + 8) // period * period + 3 * period
                 wanted = [first + 3 * period * n for n in range(3)]
                 self.assertEqual([time for _, time in pins(m)][:3], wanted, (select, wait))
+                # After another reset they start again, whatever has run before.
+                m.reset("pin")
+                m.log.clear()
+                start = m.time_ps - RESET * CYCLE
+                m.run(max_cycles=400)
+                self.assertEqual([(entry.time_ps - start) // CYCLE for entry in m.log][:3], wanted)
 
 
 class OrderTest(unittest.TestCase):
@@ -264,6 +281,13 @@ class OrderTest(unittest.TestCase):
             m = chip(f"MOV 0x11,#{delay}\nMOV 0x12,#{COUNT}\nMOV 0x12,#0\nNOP\nNOP\nMOV A,0x17")
             m.run(max_instructions=6)
             self.assertEqual((m.reg.a & 0xFF, m.assumed), (count, assumed), delay)
+
+    def test_a_write_to_another_register_of_the_block(self):
+        # It neither reads anything nor takes the event back, but it might have come first.
+        for block, assumed in ((0x11, {16: 1}), (0x21, {})):
+            m = chip(f"MOV 0x11,#2\nMOV 0x12,#{COUNT}\nMOV 0x{block:02x},#9\nNOP")
+            m.run(max_instructions=4)
+            self.assertEqual(m.assumed, assumed)
 
     def test_a_flag_that_is_raised_while_it_is_cleared(self):
         # MOV takes 4 cycles: up to its end the flag goes up first, and is lost.
@@ -561,6 +585,25 @@ class InterruptTest(unittest.TestCase):
         m.run(max_instructions=9)
         self.assertEqual((m._counts().interrupts, m.assumed), (1, {}))
 
+    def test_a_new_level_is_marked_once_and_in_time(self):
+        # The request comes up inside the write that lowers its level: with the old level it
+        # is taken as well, so the entry relies on nothing. Nor does the step after it.
+        source = (f"MOVW SP,#0x0400\nMOVW A,#0x70\nMOVW PS,A\nMOV 0x79,#0xcf\nMOV 0x11,#2\n"
+                  f"MOV 0x12,#{RAISE}\nMOV 0x79,#")
+        routines = ".org 0xa000\non2: NOP\nNOP\non5: NOP\non9: NOP\n"
+        m = chip(source + "0xef\nNOP", routines)
+        m.run(max_instructions=9)
+        self.assertEqual((m._counts().interrupts, m.reg.pc, m.assumed), (1, 0xA002, {}))
+        # Without a level it isn't taken, and that does rely on the choice. The next step is
+        # where it shows, even if that has to be made twice.
+        m = chip(source + "0xff\n.db 0x44", routines)
+        for _ in range(2):
+            self.assertEqual(m.run(max_instructions=20).reason, "undefined-opcode")
+            self.assertEqual(m.assumed, {})
+        m.note("undefined-opcode")
+        m.run(max_instructions=1)
+        self.assertEqual((m._counts().interrupts, m.assumed), (0, {3: 1, 7: 1}))
+
     def test_a_call_can_be_interrupted(self):
         m = chip(f"MOV 0x79,#0xcf\nMOV 0x11,#30\nMOV 0x12,#{RAISE}\nRET", """
             .org 0xa000
@@ -622,6 +665,16 @@ class DoubtfulHTest(unittest.TestCase):
         # The new H is certain when RETI takes it; the NOP after it leaves the usual doubt.
         self.assertEqual(self.interrupted("MOV A,#0x70\nMOV 0x03fd,A", "DAA"), {1: 1})
         self.assertEqual(self.interrupted("MOV A,#0x70\nMOV 0x03fc,A", "DAA"), {2: 1})
+
+    def test_a_new_byte_next_to_it(self):
+        # Poked, as a byte of its own, from both sides.
+        m = self.waiting()
+        self.nested(m, 1)
+        for addr in (0x03FC, 0x03FE):
+            m.ram[addr] = 0x11
+        m.load({0xA000: assemble(".org 0\nMOV A,0x03fd")[0]})
+        m.run(max_instructions=1)
+        self.assertEqual(m.assumed.get(2), 1)
 
     def nested(self, m, times):
         """Enter interrupts one after the other, none of which ends."""
@@ -844,6 +897,17 @@ class ResetTest(unittest.TestCase):
         m.reg.pc = 0x9015
         m.run_for(cycles=1000)
         self.assertEqual(len(m.log), 2)
+
+    def test_events_after_it_in_the_same_step(self):
+        # Both events fall into DIVU, the reset 5 cycles after the last MOV. What comes after
+        # it never happens, though the reset itself waits for the end of the instruction.
+        for delay, levels in ((4, [1, None]), (6, [])):
+            m = chip(f"MOV 0x11,#{8 + 5}\nMOV 0x12,#{RESTART}\nMOV 0x11,#{delay}\n"
+                     f"MOV 0x13,#{TOGGLE}\nMOVW A,#1\nDIVU A")
+            m.record_pins("PA1")
+            stop = m.run(max_cycles=100)
+            self.assertEqual((stop.reason, stop.cycles), ("reset", RESET + 16 + 3 + 17 + RESET))
+            self.assertEqual([entry.level for entry in m.log], levels, delay)
 
     def test_without_a_valid_start(self):
         m = chip("MOV 0x18,#2")
