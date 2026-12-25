@@ -28,6 +28,10 @@ usual frequencies that is 0.32 ms after a power-on and 0.256 ms after any other 
 `Machine(main_cr_hz=..., sub_cr_hz=...)` sets other frequencies than 4 MHz and 100 kHz, as
 real oscillators are never exact. They are fixed when the machine is made, and in the report.
 
+Two points here rest on no page. The prescaler, which divides the machine clock by 2 to 32 for
+the blocks, starts from 0 at the end of the wait. And after a power-on, both oscillators
+start together.
+
 ## Which count drives it
 
 The manuals leave open how long some instructions take, so there are two counts of cycles
