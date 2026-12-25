@@ -91,10 +91,8 @@ A reset by the watchdog, or by the program through STBC, ends the run with the r
 After a power-on, EXTS and WDTR are undefined on a chip (p. 68), and the seed sets them here. So
 WDTR may be 1 then without any reset by a watchdog.
 
-**The reset output isn't modelled.** On a chip a reset by the watchdog or by the program pulls PF2
-low for a while (p. 63 and 104), as that pin is the reset output after a power-on (p. 606-607). Here
-PF2 doesn't move, and nothing in the log, the notes or the report says so. How long the pulse is
-isn't clear either: p. 33 has 3 machine cycles, p. 63 and 104 the whole reset.
+On a chip such a reset also pulls PF2 low for a while. Here it doesn't: that
+[reset output](blocks.md#pins) is missing.
 
 ## Sleep
 

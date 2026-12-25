@@ -321,9 +321,10 @@ are over:
 - `bench.time_ps` and `stop.time_ps` are later: the end of the cycle in which the reset happened,
   and then 256 µs and 7 cycles. That is so for every reset but a power-on, whether a peripheral, a
   write or the reset pin made it.
-- The chip lets go of its pins at the end of that cycle, before the waits.
-- PF2 stays as it is: the reset output, which a chip pulls low during such a reset, isn't modelled
-  ([clocks.md](clocks.md#the-watchdog)). Don't wait for that pulse in a test.
+- The chip lets go of its pins at the end of that cycle, before the waits. That includes PF2: the
+  [reset output](blocks.md#pins), which can hold it low on a chip, is missing. `output` stays
+  `None`, `level` is what the board makes of it, and neither the log nor a device gets a change.
+  Don't wait for that pulse in a test.
 - The cause is in `stop.detail`. With `allow="reset"` there is no error and no `stop`, but
   `reset_ps` is there all the same.
 
