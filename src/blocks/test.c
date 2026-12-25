@@ -36,7 +36,8 @@ enum { ONLY_COUNT, RAISE_0, RAISE_1, TOGGLE, RESET, SAMPLE, ACTIONS };
  */
 #define LISTENS  0x01u
 #define RAISES   0x02u             /* line 0, at each change */
-#define ANSWERS  0x04u             /* and books slot 3 as if that had been written */
+#define ANSWERS  0x04u             /* and books slot 3, whose register doesn't show it */
+#define RESETS   0x08u             /* the chip, at that very time */
 #define ONCE     0x80u
 
 enum { AWAKE, SLEEP, RESTART, COMMANDS };
@@ -79,7 +80,7 @@ static uint8_t usable(const f2mc8 *m, const struct use *u, uint32_t reg)
     case TEST_OUT:
         return CLAIMS | LEVEL;
     case TEST_IN:
-        return LISTENS | RAISES | ANSWERS | ONCE;
+        return LISTENS | RAISES | ANSWERS | RESETS | ONCE;
     case TEST_LEVEL:
         return 0;
     case TEST_PULL:
@@ -274,6 +275,8 @@ static void pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, ui
             s->reload[SLOTS - 1][1] = 1;
         book(m, u, s, SLOTS - 1);
     }
+    if (s->in & RESETS)
+        f2mc8_ask_reset(m, F2MC8_RESET_WATCHDOG);
     if (s->in & ONCE) {
         s->in &= (uint8_t)~(ONCE | LISTENS);
         f2mc8_listen(m, u, TEST_PIN_IN, false);

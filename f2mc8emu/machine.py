@@ -890,6 +890,15 @@ class Machine:
         return _time(self._counts().time_ps)
 
     @property
+    def reset_ps(self) -> int | None:
+        """The exact time of the last reset itself, without the waits that follow it.
+
+        It can be inside a cycle, if a peripheral has reset the chip. time_ps has only got past
+        the waits when a run ends with "reset".
+        """
+        return _time(self._counts().reset_ps)
+
+    @property
     def instructions(self) -> int:
         return self._counts().instructions
 

@@ -161,6 +161,50 @@ class BenchTest(unittest.TestCase):
         bench.write("LINESA", 0x07, allow="unbuilt-mode")
         self.assertEqual(bench.read("LINESA"), 0)
 
+    def test_a_refused_read_of_a_bit_instruction(self):
+        bench = Bench()
+        for register, reason in (("RSRR", "unbuilt"), (0x0100, "read-unwritten")):
+            with self.assertRaises(StopError) as caught:
+                bench.read(register, rmw=True)
+            stop = caught.exception.stop
+            self.assertEqual((stop.reason, stop.access), (reason, "read"))
+        # And what such a read leads to, or finds: a conflict that goes on.
+        bench = Bench("test")
+        bench.write("DDR0", 0x01)
+        bench.pin("P00").drive(1)
+        with self.assertRaisesRegex(StopError, "pin-conflict"):
+            bench.read("DDR0", rmw=True)
+
+    def test_when_a_reset_was(self):
+        # By an event, by the board in the middle of a cycle, and by a write.
+        for main_cr_hz in (None, 3_999_999):
+            bench = Bench("test", main_cr_hz=main_cr_hz)
+            self.assertEqual(bench.machine.reset_ps, 0)  # the power-on
+            start, wait = bench.time_ps, bench.time_ps - 320_000_000
+            bench.write("DLYLA", 10)
+            bench.write("SLOT0A", 0xC0)
+            bench.idle(20, allow="reset")
+            moment = start + 10 * 16 * 10**12 // (main_cr_hz or 4_000_000)
+            self.assertEqual(bench.machine.reset_ps, moment)
+            self.assertEqual(bench.time_ps, moment + wait)  # it was at the end of a cycle
+
+            bench.write("INA", 0x09)
+            start = bench.time_ps
+            bench.pin("P06").drive(1, at=start + 2 * CYCLE + 1234)
+            with self.assertRaisesRegex(StopError, "reset") as caught:
+                bench.idle(20)
+            self.assertEqual(bench.machine.reset_ps, start + 2 * CYCLE + 1234)
+            stop = caught.exception.stop
+            self.assertEqual(stop.time_ps, bench.time_ps)
+            self.assertIn(bench.time_ps - start - 3 * CYCLE - wait, range(6))
+
+            before = bench.time_ps
+            bench.write("CMDA", 2, cycles=4, allow="reset")
+            self.assertIn(bench.machine.reset_ps - before - 4 * CYCLE, range(6))
+            before = bench.time_ps
+            bench.reset("pin")
+            self.assertEqual(bench.machine.reset_ps, before)
+
     def test_what_an_access_leads_to(self):
         bench = Bench("test")
         bench.write("DLYLA", 1)

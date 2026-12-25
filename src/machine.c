@@ -347,6 +347,7 @@ int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts)
     c.resets = m->resets;
     c.time_ps = m->chip == NULL ? F2MC8_NO_TIME : m->time_ps;
     c.cycles_asleep = m->slept;
+    c.reset_ps = m->chip == NULL ? F2MC8_NO_TIME : m->reset_ps;
     f2mc8_give(counts, &c, sizeof c);
     return F2MC8_OK;
 }

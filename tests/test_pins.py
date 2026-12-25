@@ -4,8 +4,8 @@ The registers of a test block that have to do with pins, after those in test_tim
 
     +9      bit 7 claims P07, and bits 1-0 drive it: 0 low, 1 high, 2 not at all
     +10     bit 0 listens to a pin, P06 for the first block and PA0 for the second. At each
-            change bit 1 raises line 0, bit 2 books slot 3 anew, and bit 7 ends the listening,
-            when the block clears both.
+            change bit 1 raises line 0, bit 2 books slot 3 anew without showing that there,
+            bit 3 resets the chip, and bit 7 ends the listening, when the block clears both.
     +11     the level of that pin
     +12     how many changes there were
     +13     what slots with action 5 have sampled there, the last one in bit 0

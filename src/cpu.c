@@ -1201,6 +1201,7 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
     if (m == NULL || cause > F2MC8_RESET_PIN || !can_tell(info, stop))
         return F2MC8_E_ARG;
     memset(&w, 0, sizeof w);
+    m->reset_ps = m->time_ps;
     f2mc8_forget_pin_trouble(m);
     reset(m, &w, cause);
     tell_step(&w, info);

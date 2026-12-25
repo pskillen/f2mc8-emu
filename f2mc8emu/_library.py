@@ -128,6 +128,7 @@ class Counts(_Sized):
         ("resets", c_uint64),
         ("time_ps", c_uint64),
         ("cycles_asleep", c_uint64),
+        ("reset_ps", c_uint64),
     ]
 
 

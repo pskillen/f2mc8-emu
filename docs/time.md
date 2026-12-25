@@ -26,6 +26,10 @@ cycles of the sub-CR clock, and then, as after any other reset, 1,024 cycles of 
 clock. With the usual frequencies that is 0.576 ms after a power-on and 0.256 ms otherwise. The
 7 cycles of the reset itself follow.
 
+`Machine.reset_ps` is the time of the last reset itself, before all that. If a block of the chip
+made it, that can be in the middle of an instruction, whose end the waits begin at. A run that
+ends with the reason `reset` has got past them, so its `Stop.time_ps` is later.
+
 `Machine(main_cr_hz=..., sub_cr_hz=...)` sets other frequencies than 4 MHz and 100 kHz, as
 real oscillators are never exact. They are fixed when the machine is made, and in the report.
 

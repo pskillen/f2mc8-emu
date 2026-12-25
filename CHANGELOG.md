@@ -19,6 +19,7 @@ peripherals need to do things by themselves. No peripheral uses that yet.
 - `f2mc8emu.testing.Bench`: a chip whose registers a test reads and writes without a program, for
   tests of single peripherals. [`docs/bench.md`](docs/bench.md) has all of it.
 - The interrupt level registers ILR0 to ILR5 work.
+- `Machine.reset_ps`, the exact time of the last reset, and `reset_ps` in the counts in C.
 - `Machine.cycles_asleep`, and in the report the time and the new settings.
 - In C: `until_ps` in the arguments of a run, `cycles_asleep` in the counts, three options,
   `F2MC8_RUN_GOES_ON`, `F2MC8_RUN_PAUSES`, `F2MC8_STEP_SLEPT`, `f2mc8_get_asleep` and

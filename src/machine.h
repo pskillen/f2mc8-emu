@@ -310,6 +310,7 @@ struct f2mc8 {
     bool time_with_extras;
     bool rehearsal;                /* only admit wants to know: the services do nothing */
     bool asleep;
+    uint64_t reset_ps;             /* when the last reset was asked for, or began */
     uint8_t reset_asked;           /* the cause of a reset that a block wants, or NO_RESET */
     uint8_t reset_untold;          /* of one that no run has ended with yet, or NO_RESET */
 

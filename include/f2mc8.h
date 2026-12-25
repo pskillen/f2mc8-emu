@@ -100,6 +100,8 @@ typedef struct f2mc8_counts {
     uint64_t time_ps;                      /* picoseconds since creation, the waits of resets included; after
                                               213 days it starts again at 0 */
     uint64_t cycles_asleep;                /* of the machine clock, while the processor slept; not in cycles */
+    uint64_t reset_ps;                     /* the exact time_ps of the last reset itself, before its waits: when a
+                                              block did it, the write that did it ended, or f2mc8_reset was called */
 } f2mc8_counts;
 
 int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts);

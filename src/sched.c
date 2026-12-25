@@ -104,8 +104,10 @@ void f2mc8_drop_events(f2mc8 *m)
 
 void f2mc8_ask_reset(f2mc8 *m, uint32_t cause)
 {
-    if (!m->rehearsal)
-        m->reset_asked = (uint8_t)cause;
+    if (m->rehearsal)
+        return;
+    m->reset_asked = (uint8_t)cause;
+    m->reset_ps = f2mc8_now(m);
 }
 
 void f2mc8_sleep(f2mc8 *m)

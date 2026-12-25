@@ -311,6 +311,28 @@ class OrderTest(unittest.TestCase):
             # The reset itself comes when the instruction has ended.
             self.assertEqual(fed.cycles, RESET + 16 + RESET)
 
+    def test_when_the_reset_was(self):
+        # Inside DIVU, 17 cycles: by a pin in the middle of a cycle, whatever comes after it.
+        m = chip("MOV 0x1A,#9\nDIVU A\nMOV 0x18,#2")
+        m.pin("P06").pull(0)
+        m.reg.a = 1
+        moment = m.time_ps + 9 * CYCLE + 777
+        m.pin("P06").pull(1, at=moment)
+        there = m.snapshot()
+        for _ in range(2):
+            m.restore(there)
+            self.assertEqual(m.reset_ps, 0)
+            stop = m.run(max_cycles=1000)
+            self.assertEqual((stop.reason, stop.detail), ("reset", 2))
+            self.assertEqual(m.reset_ps, moment)
+            self.assertEqual(stop.time_ps, moment - 777 + (4 + 17 - 9 + 7) * CYCLE + 256_000_000)
+        self.assertIsNone(Machine("cpu").reset_ps)
+        # An instruction's write is lost if an event has reset the chip before its end.
+        m = chip("MOV 0x11,#4\nMOV 0x12,#0xc0\nNOP\nMOV 0x18,#2")
+        moment = m.time_ps + 12 * CYCLE
+        stop = m.run(max_cycles=1000)
+        self.assertEqual((stop.detail, m.reset_ps), (2, moment))
+
     def test_a_store_to_a_pin_that_a_reset_forestalls(self):
         for delay, moved in ((3, [None]), (4, [1, None])):
             m = chip(f"MOV 0x01,#1\nMOV 0x11,#{delay}\nMOV 0x12,#{RESTART}\nMOV 0x00,#1")
