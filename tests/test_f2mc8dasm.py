@@ -6,6 +6,7 @@ prints from our table as it is, while a test changes the table that the comparis
 
 import contextlib
 import re
+import sys
 import unittest
 from unittest import mock
 
@@ -43,7 +44,7 @@ def listing(image):
         else:
             symbols.update(re.findall(r"[ ,](0x\w+)", line.text))
 
-    text = ["    .area CODE1 (ABS)", "    .org 0xf000", ""]
+    text = ["    .area CODE1 (ABS)", "    .org 0x8000", ""]
     text += [f"    mem_{name[2:]} = {name}" for name in sorted(symbols)]
     addr = base
     while addr < 0x10000:
@@ -84,10 +85,15 @@ def table(names):
 
 def compared_with(names):
     with table(names):
-        image, tests = comparison.make_image()
-    output = listing(image)
-    with table(names):
-        return comparison.compare(image, tests, output)
+        images = comparison.make_images()
+    compared, problems = set(), []
+    for image, tests in images:
+        output = listing(image)
+        with table(names):
+            agree, wrong = comparison.compare(image, tests, output)
+        compared |= agree
+        problems += wrong
+    return compared, problems
 
 
 def opcodes(problems):
@@ -97,17 +103,29 @@ def opcodes(problems):
 class ComparisonTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.image, cls.tests = comparison.make_image()
+        (cls.image, cls.tests), cls.undefined = comparison.make_images()
         cls.output = listing(cls.image)
 
     def problems(self, output):
         return comparison.compare(self.image, self.tests, output)[1]
 
+    def test_the_undefined_opcode(self):
+        image, tests = self.undefined
+        self.assertEqual([test.opcode for test in tests], [0x44])
+        output = listing(image)
+        self.assertEqual(comparison.compare(image, tests, output), (set(), []))
+        for old, new, problem in (
+            (".byte 0x44", "nop", "undefined here, there nop"),
+            ("clrc", ".byte 0x81", "didn't get there"),
+        ):
+            self.assertEqual(output.count(old), 1)
+            _, problems = comparison.compare(image, tests, output.replace(old, new))
+            self.assertIn(problem, *problems)
+
     def test_all_opcodes_are_compared(self):
         compared, problems = comparison.compare(self.image, self.tests, self.output)
         self.assertEqual(problems, [])
         self.assertEqual(compared, set(range(256)) - {0x44})
-        self.assertEqual({test.opcode for test in self.tests}, set(range(256)))
 
     def test_operands_tell_fields_apart(self):
         forwards, backwards = [], []
@@ -156,20 +174,11 @@ class ComparisonTest(unittest.TestCase):
         self.assertIn("not in the output", problems[-1])
         self.assertIn("the line before it ends at", problems[0])
 
-    def test_44_must_be_reached_and_be_data(self):
-        line, = re.findall(r"^ +\.byte 0x44 .*\n", self.output, re.M)
-        code = line.replace(".byte 0x44", "nop       ")
-        self.assertIn("undefined here, there nop", *self.problems(self.output.replace(line, code)))
-        at = self.output.index(line)
-        before = self.output[:at].rindex("clrc     ")
-        output = self.output[:before] + ".byte 0x81" + self.output[before + 9 :]
-        self.assertIn("didn't get there", *self.problems(output))
-
     def test_output_that_cannot_be_read(self):
         for what, old, new in (
             ("an unknown directive", ".area", ".macro"),
-            ("no address and bytes", ";f000 ", ";"),
-            ("isn't what the image has", ";f000  31", ";f000  32"),
+            ("no address and bytes", ";9000 ", ";"),
+            ("isn't what the image has", ";9000  31", ";9000  32"),
             ("mem_65 isn't a number", "mem_65 = 0x65", ""),
             ("has two values", "mem_65 = 0x65", "mem_65 = 0x65\nmem_65 = 0x66"),
             ("isn't a number", "mem_65 = 0x65", "mem_65 = 065"),
@@ -178,6 +187,12 @@ class ComparisonTest(unittest.TestCase):
                 self.assertIn(old, self.output)
                 problems = self.problems(self.output.replace(old, new, 1))
                 self.assertTrue(any(what in text for text in problems), problems)
+
+    def test_how_the_tool_failed(self):
+        code = "import sys; print('some output'); sys.exit('first\\nthe error')"
+        output, failure = comparison.run([sys.executable, "-c", code], b"")
+        self.assertEqual(output, "some output\n")
+        self.assertTrue(failure.endswith("ended with 1: the error"), failure)
 
     def test_a_symbol_or_a_label_with_a_wrong_address(self):
         problems = self.problems(self.output.replace("mem_65 = 0x65", "mem_65 = 0x66"))

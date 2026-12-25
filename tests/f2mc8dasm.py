@@ -12,6 +12,9 @@ doesn't go on to the next one therefore hides no other test.
 Compared are the length, the instruction, and the kind and value of each operand. A label or a
 symbol counts as the address that the output itself gives it. An opcode that was printed as
 data or not at all is an error, and so is any line that can't be read.
+
+The undefined opcode 44 has an image of its own: if the tool stops there, the others are
+still compared.
 """
 
 import argparse
@@ -26,14 +29,16 @@ from pathlib import Path
 from f2mc8emu._opcodes import NAMES
 from f2mc8emu.asm import decode
 
-BASE = 0xF000  # the image goes from here to the top of memory
+BASE = 0x8000  # the image goes from here to the top of memory
+START = 0x9000  # the calls, then the tests. All else is filled with RET, which ends any trace
+UNDEFINED = 0x44
 VECTORS = 0xFFC0
 CALL, RET, CLRC = 0x31, 0x20, 0x81
 
-# What the operands are, in two rounds. All bytes differ, and so do their halves.
+# What the operands are, in two rounds. All bytes differ. No address is in the image.
 VALUES = (
     {"dir": b"\x65", "#d8": b"\x5c", "#d16": b"\x1e\x4b", "ext": b"\x2d\x7a", "@IX+off": b"\x27"},
-    {"dir": b"\x9b", "#d8": b"\xa9", "#d16": b"\xd2\x8c", "ext": b"\xc5\x93", "@IX+off": b"\xc4"},
+    {"dir": b"\x9b", "#d8": b"\xa9", "#d16": b"\x52\x8c", "ext": b"\x73\x9e", "@IX+off": b"\xc4"},
 )
 
 # The same thing, written in two ways: pattern, replacement, reason. Applied to both sides,
@@ -83,21 +88,27 @@ class Line:
 # ---- The image ----
 
 
-def make_image():
+def make_images():
+    """Return [(image, tests)]: one with every other opcode, one with 44."""
+    return [make_image(set(range(256)) - {UNDEFINED}), make_image({UNDEFINED})]
+
+
+def make_image(opcodes):
     """Return the image, which ends at FFFF, and the tests in it."""
     branches, others = [], []
-    for opcode, name in enumerate(NAMES):
+    for opcode in sorted(opcodes):
+        name = NAMES[opcode]
         fields = _fields(name)
         for values in VALUES if fields else VALUES[:1]:
             (branches if "rel" in fields else others).append((opcode, fields, values))
     # All that branch forwards, one RET that all branches go to, all that branch backwards.
     order = branches[::2] + [None] + branches[1::2] + others
 
-    first = BASE + 3 * (len(order) - 1) + 3  # after the calls and a JMP to itself
+    first = START + 3 * (len(order) - 1) + 3  # after the calls and a JMP to itself
     addr, starts = first, []
     for test in order:
         starts.append(addr)
-        addr += 1 if test is None else _length(test) + 1 + (test[0] == 0x44)
+        addr += 1 if test is None else _length(test) + 1 + (test[0] == UNDEFINED)
     end = addr
     near = starts[order.index(None)]
 
@@ -108,7 +119,7 @@ def make_image():
             continue
         opcode, fields, values = test
         calls += bytes([CALL]) + start.to_bytes(2, "big")
-        if opcode == 0x44:  # code in front of it shows that the tool got there
+        if opcode == UNDEFINED:  # code in front of it shows that the tool got there
             code.append(CLRC)
             start += 1
         tests.append(Test(opcode, start))
@@ -122,15 +133,15 @@ def make_image():
                 code += values[field]
         code.append(RET)
     code.append(RET)  # at `end`
-    stop = BASE + len(calls)
+    stop = START + len(calls)
     calls += b"\x21" + stop.to_bytes(2, "big")
 
-    image = bytearray(b"\xff" * (0x10000 - BASE))
-    image[: len(calls) + len(code)] = calls + code
-    vectors = near.to_bytes(2, "big") * ((0xFFFC - VECTORS) // 2)
-    vectors += b"\xff\x00" + BASE.to_bytes(2, "big")  # reserved, mode byte, reset
-    if first + len(code) > VECTORS or len(image) != 0x10000 - BASE:
+    if first + len(code) > VECTORS:
         raise ValueError("the tests don't fit the image")
+    image = bytearray([RET] * (0x10000 - BASE))
+    image[START - BASE : first - BASE + len(code)] = calls + code
+    vectors = near.to_bytes(2, "big") * ((0xFFFC - VECTORS) // 2)
+    vectors += b"\xff\x00" + START.to_bytes(2, "big")  # reserved, mode byte, reset
     image[VECTORS - BASE :] = vectors
     return bytes(image), tests
 
@@ -268,11 +279,8 @@ def _difference(ours, theirs, lines, names):
     return None if same else f"{ours.text} here, there {theirs.text}"
 
 
-def main():
-    parser = argparse.ArgumentParser(prog="python3 -m tests.f2mc8dasm")
-    parser.add_argument("--tool", default="f2mc8dasm", help="the command that runs f2mc8dasm")
-    tool = shlex.split(parser.parse_args().tool)
-    image, tests = make_image()
+def run(tool, image):
+    """Return (what the tool printed, how it failed or None)."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "image.bin"
         path.write_bytes(image)
@@ -280,17 +288,46 @@ def main():
             done = subprocess.run([*tool, path], capture_output=True, text=True, timeout=120)
         except FileNotFoundError:
             sys.exit(f"there is no {tool[0]}; CONTRIBUTING.md says how to install it")
-    if done.returncode:
-        sys.exit(f"{done.stdout}{done.stderr}\n{tool[0]} ended with {done.returncode}")
-    compared, problems = compare(image, tests, done.stdout)
+        except subprocess.TimeoutExpired:
+            return "", f"{tool[0]} didn't end"
+    if done.returncode == 0:
+        return done.stdout, None
+    # Only the error: a traceback would show lines of the tool's source.
+    error = (done.stderr.strip().splitlines() or ["no message"])[-1]
+    return done.stdout, f"{tool[0]} ended with {done.returncode}: {error}"
+
+
+def shortened(output):
+    """The output without the middle of long runs of data."""
+    kept, run_length = [], 0
+    for line in output.splitlines():
+        run_length = run_length + 1 if line.strip().startswith(".") else 0
+        if run_length <= 20:
+            kept.append(line)
+        elif run_length == 21:
+            kept.append("    [more data]")
+    return "\n".join(kept)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python3 -m tests.f2mc8dasm")
+    parser.add_argument("--tool", default="f2mc8dasm", help="the command that runs f2mc8dasm")
+    tool = shlex.split(parser.parse_args().tool)
+    compared, wrong, places = set(), 0, 0
+    for image, tests in make_images():
+        output, failure = run(tool, image)
+        agree, problems = (set(), [failure]) if failure else compare(image, tests, output)
+        compared |= agree
+        places += len(tests)
+        wrong += len(problems)
+        if problems:
+            print(shortened(output))
+            print(f"---- the output of {tool[0]} ends here ----")
+            print("\n".join(problems))
     defined = sum(name is not None for name in NAMES)
-    if problems:
-        print(f"{done.stdout}\n{done.stderr}\n---- the output of {tool[0]} ends here ----")
-        print("\n".join(problems))
-        sys.exit(f"{len(problems)} problems; {len(compared)} of {defined} instructions agree")
-    if len(compared) != defined:
-        sys.exit(f"only {len(compared)} of {defined} instructions were compared")
-    print(f"{defined} instructions agree, compared at {len(tests)} places; 44 is undefined in both")
+    if wrong or len(compared) != defined:
+        sys.exit(f"{wrong} problems; {len(compared)} of {defined} instructions agree")
+    print(f"{defined} instructions agree, compared at {places} places; 44 is undefined in both")
 
 
 if __name__ == "__main__":
