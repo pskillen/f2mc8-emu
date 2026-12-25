@@ -184,7 +184,8 @@ class Cpu:
         self._old_limit = None
         self._after_entry = False
 
-    # PM 26-28, HM 5-10. The mirror is live even during stack accesses.
+    # PM 26-28, HM 5-10. Whether the mirror is live during the stack accesses
+    # of an interrupt entry or RETI is open: P033.
     def _ps(self):
         return ((self.rp << 11) | (self.dp << 8) | (self.h << 7) |
                 (self.i << 6) | (self.il << 4) | (self.n << 3) |
@@ -660,9 +661,9 @@ class Cpu:
         # PM 17, 20, 225-236, HM 13, 625.
         pc = self.pc
         op = self.mem[pc]
-        self._after_entry = False
         if op == 0x44:
             return Step("undefined", op, 1, None, 0, (), (), False)
+        self._after_entry = False
         self._begin()
         row, col = divmod(op, 16)
         length = _length(op, row, col)
