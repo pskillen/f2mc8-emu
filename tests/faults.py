@@ -509,7 +509,7 @@ IN_THE_PORTS = [
     Fault("the rule for the reset pin holds for its data 1", PORT,
           "ports[n].reset & (uint8_t)~s->data[n])\n", "ports[n].reset & s->data[n])\n"),
     Fault("SYSC moves the pins only with the next write to the port", PORT,
-          "        choose_pins(m, s);\n        for", "        for"),
+          "            drive(m, s, n);\n", ""),
     Fault("PFSEL and PGSEL change places", CHIP, "sysc & 0x40 ? 0x03", "sysc & 0x80 ? 0x03"),
     Fault("the reset pin with a reset output counts as an assumption", PORT,
           "s->sysc & SYSC_RSTOE ? 0 :", "s->sysc & SYSC_RSTOE ? port->reset :"),

@@ -57,12 +57,16 @@ static void look_at_reset_pin(struct work *w, const struct ports *s, uint32_t n)
  * The other two things that a pin has. Without the port function it has no pull-up and no
  * input, 002-04627 p. 12; but the reset pin goes on being read, p. 52.
  */
-static void connect(f2mc8 *m, const struct ports *s, uint32_t n)
+static void pull(f2mc8 *m, const struct ports *s, uint32_t n)
+{
+    f2mc8_pull_up(m, n, s->pull_up[n] & s->own[n]);
+}
+
+static void open_inputs(f2mc8 *m, const struct ports *s, uint32_t n)
 {
     const struct port *port = &m->chip->ports[n];
     const uint8_t given_away = port->pins & (uint8_t)~(s->own[n] | port->reset);
 
-    f2mc8_pull_up(m, n, s->pull_up[n] & s->own[n]);
     f2mc8_close_inputs(m, n, (port->analogue & (uint8_t)~s->aidrl) | given_away);
 }
 
@@ -75,11 +79,11 @@ static void choose_pins(f2mc8 *m, struct ports *s)
 
         s->own[n] = port->pins & m->chip->own_pins(n, s->sysc);
         s->holds_reset[n] = s->sysc & SYSC_RSTOE ? 0 : port->reset & (uint8_t)~s->own[n];
-        drive(m, s, n);
-        connect(m, s, n);
+        open_inputs(m, s, n);
     }
 }
 
+/* The core has released all pins already, pull-ups included, before the wait for a clock: p. 62. */
 static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
 {
     struct ports *s = f2mc8_state(m, u);
@@ -186,17 +190,20 @@ __attribute__((noinline)) static void set_up(f2mc8 *m, struct ports *s, struct w
 
     if (reg < PORT_AIDRL) {
         s->pull_up[reg - PORT_PULL_UP] = value;
-        connect(m, s, reg - PORT_PULL_UP);
+        pull(m, s, reg - PORT_PULL_UP);
     } else if (reg == PORT_AIDRL) {
         s->aidrl = value;
         for (n = 0; n < PORTS; n++)
             if (m->chip->ports[n].analogue)
-                connect(m, s, n);
+                open_inputs(m, s, n);
     } else {
         s->sysc = value;
         choose_pins(m, s);
-        for (n = 0; n < PORTS; n++)
+        for (n = 0; n < PORTS; n++) {
+            drive(m, s, n);
+            pull(m, s, n);
             look_at_reset_pin(w, s, n);
+        }
     }
 }
 
