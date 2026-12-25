@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "f2mc8emu"
-version = "0.0.0"
+version = "0.1.0"
 description = "Software emulator for the F2MC-8FX MB95630H series of microcontrollers"
 readme = "README.md"
 requires-python = ">=3.11"
