@@ -543,6 +543,156 @@ static void chip_snapshot(const f2mc8 *m, uint8_t *to)
     }
 }
 
+/* ---- Pins and the bench ---- */
+
+static uint32_t pin_named(const f2mc8 *m, const char *name)
+{
+    uint32_t pin = UINT32_MAX;
+
+    CHECK(f2mc8_pin_find(m, name, &pin) == F2MC8_OK);
+    CHECK(strcmp(f2mc8_pin_name(m, pin), name) == 0);
+    return pin;
+}
+
+/* A watched pin ends the run after the instruction that moved it, a recorded one doesn't. */
+static void test_watched_pins(void)
+{
+    /* MOV 0x01,#1; MOV 0x00,#1; NOP; NOP */
+    static const uint8_t code[] = {0x85, 0x01, 0x01, 0x85, 0x00, 0x01, 0x00, 0x00};
+    int watch;
+
+    for (watch = 0; watch < 2; watch++) {
+        f2mc8_run_args args = {.size = sizeof args, .max_instructions = 3};
+        f2mc8_stop stop = {.size = sizeof stop};
+        f2mc8 *m = NULL;
+        uint32_t pin, level, turn;
+
+        CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+        pin = pin_named(m, "P00");
+        start_at(m, 0x100, 0x400, code, sizeof code);
+        CHECK((watch ? f2mc8_pin_watch : f2mc8_pin_record)(m, pin, 1) == F2MC8_OK);
+        for (turn = 0; watch && turn < 2; turn++) {
+            f2mc8_counts counts = {.size = sizeof counts};
+
+            CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK);
+            CHECK(stop.reason == F2MC8_STOP_PIN && stop.detail == pin);
+            CHECK(stop.pc == 0x103 + 3 * turn);
+            CHECK(f2mc8_pin_output(m, pin, &level) == F2MC8_OK && level == turn);
+            CHECK(f2mc8_get_counts(m, &counts) == F2MC8_OK && counts.instructions == turn + 1);
+            args.max_instructions = 2 - turn;
+        }
+        CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK);
+        CHECK(stop.reason == F2MC8_STOP_INSTRUCTIONS && stop.pc == 0x107);
+        CHECK(take_log(m) == 2);
+
+        /* By single steps: a change is told in place of the next one. */
+        CHECK(f2mc8_pin_watch(m, pin, 1) == F2MC8_OK);
+        start_at(m, 0x100, 0x400, (const uint8_t[]){0x85, 0x00, 0x00, 0x00}, 4);
+        CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, NULL, &stop) == F2MC8_OK && stop.pc == 0x103);
+        CHECK(stop.reason == F2MC8_STOP_NONE);
+        CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, NULL, &stop) == F2MC8_OK && stop.pc == 0x103);
+        CHECK(stop.reason == F2MC8_STOP_PIN);
+        CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, NULL, &stop) == F2MC8_OK && stop.pc == 0x104);
+        CHECK(f2mc8_pin_watch(m, pin, 0) == F2MC8_OK && f2mc8_pin_record(m, pin, 0) == F2MC8_OK);
+        f2mc8_destroy(m);
+    }
+}
+
+/* A run goes on after a stop for a pin, and counts its stop address where it starts. */
+static void test_a_stop_address_after_a_pin(void)
+{
+    /* MOV 0x01,#1; JMP 0x0100 */
+    static const uint8_t code[] = {0x85, 0x01, 0x01, 0x21, 0x01, 0x00};
+    f2mc8_run_args args = {.size = sizeof args, .max_instructions = 9, .stop_pc = 0x103,
+                           .flags = F2MC8_RUN_STOP_PC};
+    f2mc8_stop stop = {.size = sizeof stop};
+    f2mc8 *m = NULL;
+    f2mc8_counts counts = {.size = sizeof counts};
+
+    CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+    start_at(m, 0x100, 0x400, code, sizeof code);
+    f2mc8_pin_watch(m, pin_named(m, "P00"), 1);
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_PIN);
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_PC);
+    CHECK(f2mc8_get_counts(m, &counts) == F2MC8_OK && counts.instructions == 1);
+    /* But a run that has got nowhere before the change was told hasn't begun. */
+    f2mc8_reset(m, F2MC8_RESET_PIN, NULL, NULL);
+    start_at(m, 0x103, 0x400, code + 3, 3);
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_PIN);
+    CHECK(f2mc8_run(m, &args, &stop) == F2MC8_OK && stop.pc == 0x103);
+    CHECK(f2mc8_get_counts(m, &counts) == F2MC8_OK && counts.instructions > 1);
+    f2mc8_destroy(m);
+}
+
+static void test_pin_and_bench_arguments(void)
+{
+    f2mc8 *m = NULL, *cpu = create(1);
+    f2mc8_run_args args = {.size = sizeof args, .max_cycles = 1};
+    f2mc8_stop stop = {.size = sizeof stop};
+    f2mc8_access access = {.addr = 0x0100, .kind = F2MC8_WRITE, .value = 5};
+    f2mc8_counts counts = {.size = sizeof counts};
+    uint32_t pin, number;
+
+    CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+    pin = pin_named(m, "PA0");
+    CHECK(f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK);
+    CHECK(f2mc8_pin_name(m, UINT32_MAX)[0] == 0 && f2mc8_pin_name(m, 12)[0] == 0);
+    CHECK(f2mc8_pin_name(NULL, 0)[0] == 0 && f2mc8_pin_name(cpu, 0)[0] == 0);
+    CHECK(f2mc8_pin_level(m, pin, NULL) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_level(NULL, pin, &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_level(cpu, pin, &number) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_pin_level(m, 12, &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_level(m, pin, &number) == F2MC8_OK && number == F2MC8_FLOATING);
+    CHECK(f2mc8_pin_drive(m, pin, F2MC8_FLOATING, 0) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_drive(m, 40, F2MC8_LOW, 0) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_drive(m, pin, F2MC8_LOW, 1) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_drive(m, pin, F2MC8_LOW, UINT64_MAX) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_pull(cpu, pin, F2MC8_LOW, 0) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_pin_wire(m, pin, pin) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_wire(m, pin, 12) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_watch(m, pin, 2) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_watch(m, 12, 1) == F2MC8_E_ARG);
+
+    CHECK(f2mc8_get_requests(m, NULL) == F2MC8_E_ARG);
+    CHECK(f2mc8_get_requests(NULL, &number) == F2MC8_E_ARG);
+    CHECK(f2mc8_bus_access(NULL, &access, 0, &stop) == F2MC8_E_ARG);
+    CHECK(f2mc8_bus_access(m, NULL, 0, &stop) == F2MC8_E_ARG);
+    CHECK(f2mc8_bus_access(m, &access, 0, NULL) == F2MC8_E_ARG);
+    CHECK(f2mc8_bus_access(m, &access, 33, &stop) == F2MC8_E_ARG);
+    CHECK(f2mc8_bus_access(cpu, &access, 0, &stop) == F2MC8_E_UNSUPPORTED);
+    access.rmw = 1;
+    CHECK(f2mc8_bus_access(m, &access, 0, &stop) == F2MC8_E_ARG);
+    access.rmw = 0;
+    access.reserved[2] = 1;
+    CHECK(f2mc8_bus_access(m, &access, 0, &stop) == F2MC8_E_ARG);
+    access.reserved[2] = 0;
+    access.kind = F2MC8_FETCH;
+    CHECK(f2mc8_bus_access(m, &access, 0, &stop) == F2MC8_E_ARG);
+    access.kind = F2MC8_WRITE;
+    CHECK(f2mc8_bus_access(m, &access, 32, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_NONE);
+    access.kind = F2MC8_READ;
+    access.value = 0;
+    CHECK(f2mc8_bus_access(m, &access, 0, &stop) == F2MC8_OK && access.value == 5);
+
+    CHECK(f2mc8_idle(cpu, &args, &stop) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_idle(NULL, &args, &stop) == F2MC8_E_ARG);
+    CHECK(f2mc8_idle(m, NULL, &stop) == F2MC8_E_ARG);
+    CHECK(f2mc8_idle(m, &args, NULL) == F2MC8_E_ARG);
+    args.flags = F2MC8_RUN_STOP_PC;
+    CHECK(f2mc8_idle(m, &args, &stop) == F2MC8_E_ARG);
+    args.flags = 0;
+    args.max_instructions = 1;
+    CHECK(f2mc8_idle(m, &args, &stop) == F2MC8_E_ARG);
+    args.max_instructions = 0;
+    CHECK(f2mc8_idle(m, &args, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_CYCLES);
+    CHECK(f2mc8_get_counts(m, &counts) == F2MC8_OK);
+    CHECK(counts.cycles == 7 + 32 && counts.cycles_asleep == 1 && counts.instructions == 0);
+    args.max_cycles = 0;
+    CHECK(f2mc8_idle(m, &args, &stop) == F2MC8_E_ARG);
+    f2mc8_destroy(m);
+    f2mc8_destroy(cpu);
+}
+
 /*
  * Random code on the chip: it repeats exactly, stays inside the machine, and
  * whatever trouble it meets has changed nothing.
@@ -720,6 +870,9 @@ int main(void)
     test_no_reset();
     test_steps_of_a_sleeper();
     test_full_log();
+    test_watched_pins();
+    test_a_stop_address_after_a_pin();
+    test_pin_and_bench_arguments();
     test_log_entry_sizes();
     test_random_code_on("mb95f636k", 0x17D);   /* all but division, unbuilt-read and two more */
     test_random_code_on("test", 0x13D);

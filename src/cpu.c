@@ -1242,12 +1242,12 @@ static void catch_up(f2mc8 *m, struct work *w)
     reset_if_asked(m);
 }
 
-/* What the last step has left to tell comes before the next one. */
-static bool is_held_up(f2mc8 *m, struct work *w)
+/* What the last step has left to tell comes before the next one, trouble with pins if asked. */
+static bool is_held_up(f2mc8 *m, struct work *w, bool by_trouble)
 {
     if (f2mc8_log_is_full(m))
         w->reason = F2MC8_STOP_LOG_FULL;
-    else if (m->pins.trouble)
+    else if (by_trouble && m->pins.trouble)
         f2mc8_tell_pin_trouble(m, w);
     else if (m->reset_untold != NO_RESET)
         tell_reset(m, w);
@@ -1288,7 +1288,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
         m->asleep = false;
     if (m->state != STARTED) {
         w.reason = F2MC8_STOP_NOT_STARTED;
-    } else if (is_held_up(m, &w)) {
+    } else if (is_held_up(m, &w, true)) {
         /* That step has to wait. */
     } else if (m->asleep) {
         sleep_on(m, &w);
@@ -1421,5 +1421,95 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
     }
     m->paused = moved && (reason == F2MC8_STOP_LOG_FULL || reason == F2MC8_STOP_PIN);
     tell_stop(m, &w, reason, stop);
+    return F2MC8_OK;
+}
+
+/* ---- Without a program ---- */
+
+/* No instruction takes longer, and the log has room for the events of so short a time. */
+#define LONGEST_ACCESS 32u
+
+int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop *stop)
+{
+    struct work w;
+    bool is_read, may;
+
+    if (m == NULL || access == NULL || !f2mc8_can_give(stop) || cycles > LONGEST_ACCESS)
+        return F2MC8_E_ARG;
+    is_read = access->kind == F2MC8_READ;
+    if ((!is_read && access->kind != F2MC8_WRITE) || access->rmw > is_read ||
+        (access->reserved[0] | access->reserved[1] | access->reserved[2]))
+        return F2MC8_E_ARG;
+    if (m->chip == NULL)
+        return F2MC8_E_UNSUPPORTED;
+
+    m->paused = false;
+    memset(&w, 0, sizeof w);
+    catch_up(m, &w);
+    begin(&w);
+    /* This very access may be the one that ends a conflict. */
+    if (!is_held_up(m, &w, false)) {
+        may = is_read ? may_read(m, &w, access->addr, access->rmw)
+                      : may_write(m, &w, access->addr, access->value);
+        if (may && is_read)
+            access->value = read_byte(m, &w, access->addr, access->rmw);
+        else if (may)
+            write_byte(m, &w, access->addr, access->value);
+        if (may) {
+            m->step_pc = m->pc;
+            finish(m, &w, F2MC8_STEP_INSTRUCTION, cycles);
+        }
+    }
+    reset_if_asked(m);
+    tell_stop(m, &w, w.reason, stop);
+    return F2MC8_OK;
+}
+
+int f2mc8_idle(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
+{
+    f2mc8_run_args limits;
+    struct work w;
+    uint64_t last_cycle = NEVER;
+
+    if (m == NULL || !f2mc8_can_give(stop) || !f2mc8_take(&limits, sizeof limits, args))
+        return F2MC8_E_ARG;
+    if ((limits.flags & ~(F2MC8_RUN_GOES_ON | F2MC8_RUN_PAUSES)) || limits.reserved != 0 ||
+        limits.max_instructions != 0 || (limits.max_cycles == 0 && limits.until_ps == 0))
+        return F2MC8_E_ARG;
+    if (m->chip == NULL)
+        return F2MC8_E_UNSUPPORTED;
+    if (limits.until_ps == 0)
+        limits.until_ps = NEVER;
+
+    m->paused = false;
+    memset(&w, 0, sizeof w);
+    catch_up(m, &w);
+    if (limits.max_cycles != 0 && limits.max_cycles < NEVER - m->cycles - m->slept)
+        last_cycle = m->cycles + m->slept + limits.max_cycles;
+    for (;;) {
+        begin(&w);
+        if (is_held_up(m, &w, true))
+            break;
+        if (m->cycles + m->slept >= last_cycle) {
+            w.reason = F2MC8_STOP_CYCLES;
+            break;
+        }
+        if (m->time_ps >= limits.until_ps) {
+            w.reason = F2MC8_STOP_TIME;
+            break;
+        }
+        f2mc8_doze(m, &w, limits.until_ps, last_cycle - m->cycles - m->slept);
+        settle(m, &w);
+        reset_if_asked(m);
+    }
+    tell_stop(m, &w, w.reason, stop);
+    return F2MC8_OK;
+}
+
+int f2mc8_get_requests(const f2mc8 *m, uint32_t *requests)
+{
+    if (m == NULL || requests == NULL)
+        return F2MC8_E_ARG;
+    *requests = m->requests;
     return F2MC8_OK;
 }

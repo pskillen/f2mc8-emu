@@ -350,6 +350,28 @@ int f2mc8_pin_wire(f2mc8 *m, uint32_t pin, uint32_t other);
 int f2mc8_pin_record(f2mc8 *m, uint32_t pin, uint32_t on);
 int f2mc8_pin_watch(f2mc8 *m, uint32_t pin, uint32_t on);
 
+/* ---- Without a program ---- */
+
+/*
+ * One access to the bus as an instruction of that many cycles makes it, 32 at most, with the processor held: all that
+ * f2mc8_run says about one step holds, but nothing is fetched and no register of the processor changes. access has
+ * kind READ or WRITE, addr, rmw for the read of a bit instruction, and the value to write; a read puts its own there.
+ * The reason is F2MC8_STOP_NONE if it was made. Otherwise nothing has happened: it is trouble, or F2MC8_STOP_LOG_FULL,
+ * _PIN or _RESET, which something before it has left to tell; then ask again. Trouble with a pin that came before
+ * doesn't hold it up, as this access may end it: f2mc8_idle tells of what is left.
+ */
+int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop *stop);
+
+/*
+ * Lets time pass, with the processor held and events coming as in f2mc8_run. Of args only max_cycles and until_ps
+ * count, and flags that say something about an instruction are refused. Whether the machine has started, sleeps, or
+ * has a request to take doesn't matter. These cycles are cycles_asleep.
+ */
+int f2mc8_idle(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop);
+
+/* Bit n: something holds request n now. */
+int f2mc8_get_requests(const f2mc8 *m, uint32_t *requests);
+
 /* ---- Snapshots ---- */
 
 /*
