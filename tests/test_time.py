@@ -850,6 +850,27 @@ class SleepTest(unittest.TestCase):
         m.call(0x9100, sp=0x0400)
         self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
 
+    def test_a_call_in_which_an_interrupt_is_taken(self):
+        # Its routine clears the request, so that nothing else tells that the sleep is over.
+        m = self.sleeper(after="INCW IX\nMOV 0x18,#1\n.org 0x9100\nNOP\nRET")
+        m.run(max_instructions=7)
+        m.call(0x9100)
+        self.assertEqual((m._counts().interrupts, m.run(max_cycles=1).reason), (0, "cycle-limit"))
+        self.assertEqual((m.reg.ix, m.cycles_asleep), (0, 1))  # not yet
+        while not m._counts().interrupts:
+            m.call(0x9100)
+        m.run(max_instructions=1)
+        self.assertEqual((m.reg.ix, m.reg.pc, m.cycles_asleep), (1, 0x9014, 1))
+
+    def test_a_call_that_stops_half_way(self):
+        m = self.sleeper(after="INCW IX\n.org 0x9100\nINCW EP\nNOP\n.db 0x44\nRET")
+        m.run(max_instructions=7)
+        with self.assertRaisesRegex(StopError, "undefined-opcode"):
+            m.call(0x9100)
+        m.note("undefined-opcode")  # the machine is awake there, and can go on
+        m.run_until(pc=0x0000, max_cycles=20)
+        self.assertEqual((m.reg.ep, m.cycles_asleep), (1, 0))
+
     def test_many_short_sleeps(self):
         # Three of 8 s: the ten seconds are those of one sleep.
         m = chip(f"MOV 0x79,#0xcf\nMOV 0x10,#244\nMOV 0x12,#{RAISE + AGAIN + 5}\n"

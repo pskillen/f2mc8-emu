@@ -151,7 +151,14 @@ also ends so, after ten seconds in which nothing woke it, neither an event nor a
 given to `at`.
 
 Setting a register from the test, as in `m.reg.pc = 0x9000`, also ends a sleep. `call` puts it
-back: the routine runs, and the program then sleeps on unless a request has come.
+back, and the program sleeps on after the routine, with two exceptions:
+
+- an interrupt was taken during the call: that has woken the program;
+- a request has come that wasn't taken, because I is 0 or IL too low, and is still there after
+  the call: it wakes the program then.
+
+If the called routine itself clears such a request, nothing is left to wake the program, and
+it sleeps on. After a call that didn't return, the machine is awake, in the routine.
 
 ## Resets
 

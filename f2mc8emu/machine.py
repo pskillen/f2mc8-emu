@@ -547,7 +547,7 @@ class Machine:
         """Call the routine at addr and run until it returns.
 
         Registers that aren't given keep their values. Afterwards PC is what it was, and a
-        program that was asleep there sleeps on.
+        program that was asleep there sleeps on, unless an interrupt was taken during the call.
         If the routine doesn't return, StopError is raised and the machine stays there.
         An interrupt from the keyboard also leaves PC and SP as they are in the routine, with
         the return address 0000 on the stack. Set both before you use the machine again, or
@@ -567,6 +567,7 @@ class Machine:
         back_to, caller_sp = regs.pc, regs.sp
         asleep = ctypes.c_uint32()
         self._library.f2mc8_get_asleep(self._handle, asleep)
+        asleep = asleep.value
         stack = regs.sp - 2
         if stack < 0 or any(
             info & lib.MEM_KIND != lib.MEM_RAM for info in self._mem_info(stack, 2)
@@ -609,7 +610,9 @@ class Machine:
         )
         regs.pc = back_to
         self._set_regs(regs)
-        self._library.f2mc8_set_asleep(self._handle, asleep)
+        # An interrupt has woken the program, even if its routine has left no request behind.
+        if asleep and after.interrupts == before.interrupts:
+            self._library.f2mc8_set_asleep(self._handle, 1)
         return result
 
     def _run(self, *limits):
