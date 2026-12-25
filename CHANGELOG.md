@@ -6,13 +6,15 @@ The chip keeps time, and has everything around its peripherals that they need to
 themselves. No peripheral uses that yet.
 
 - `Machine.time_ps`, `run_for(ms=...)`, `run(max_ms=...)`, and `Machine.at(time_ps, function)`,
-  which calls a function at a time. [`docs/time.md`](docs/time.md) has the rules.
+  which calls a function at a time. [`docs/time.md`](docs/time.md) has the rules, also for what
+  comes first when a block does something while an instruction runs.
 - `Machine(time_from=..., main_cr_hz=..., sub_cr_hz=...)`: which count of cycles drives time,
   and how fast the chip's oscillators are.
 - The interrupt level registers ILR0 to ILR5 work.
 - `Machine.cycles_asleep`, and in the report the time and the new settings.
 - In C: `until_ps` in the arguments of a run, `cycles_asleep` in the counts, three options,
-  `F2MC8_RUN_GOES_ON` and `F2MC8_STEP_SLEPT`. The version of the interface is still 1.
+  `F2MC8_RUN_GOES_ON`, `F2MC8_RUN_PAUSES`, `F2MC8_STEP_SLEPT`, `f2mc8_get_asleep` and
+  `f2mc8_set_asleep`. The version of the interface is still 1.
 - `make speed` measures how fast the emulator is.
 
 What changes for users of 0.1.0:

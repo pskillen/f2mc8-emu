@@ -120,7 +120,8 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /
 int f2mc8_mem_info(const f2mc8 *m, uint32_t addr, uint8_t *info, size_t n);
 
 /* Chip "cpu" only: its 65,536 bytes, to read and write directly between calls; null for other chips.
-   The byte at 0x0078 is unused here: use f2mc8_peek and f2mc8_poke, or rp and dp. */
+   The byte at 0x0078 is unused here: use f2mc8_peek and f2mc8_poke, or rp and dp. A write here goes past what is known
+   about a stacked H, so assumption 1 or 2 can be marked for a byte that was replaced; f2mc8_forget ends that. */
 uint8_t *f2mc8_memory(f2mc8 *m);
 
 /* ---- Reasons to stop ------------------------------------------------------------------------------------------- */

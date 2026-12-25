@@ -96,18 +96,19 @@ on the same one, so test decimal sums on a machine of their own.
 - the reason of a note, such as `"unbuilt-read"`: trouble that was counted instead of
   stopping the run, as in `Machine.notes`. A division by zero or an opcode 44 that is
   passed over comes twice, as a note and as assumption 6 or 7;
-- `"ending"`: a run ended in trouble, for want of a valid start, with a reset by the program
-  or a watchdog, in a sleep that nothing ends, or at the limit of the log; or a function
-  given to [`Machine.at`](time.md) raised an error. `Machine.run` returns that without raising an error, so it is easily missed, and the
-  report keeps it for good. The same ending at the same place is one line with a count. An
-  ending that `allow` lets through is kept as well. One that was raised as a `StopError` is
-  here only until the next run or call. So is the limit of the log, however it was met:
-  nothing goes on before the log is cleared or the limit raised.
+- `"ending"`: a run ended in trouble, for want of a valid start, with a reset by the
+  program or a watchdog, in a sleep that nothing ends, or at the limit of the log; or a
+  function given to [`Machine.at`](time.md) raised an error. `Machine.run` returns the
+  former without raising an error, so they are easily missed, and the report keeps them
+  for good. The same ending at the same place is one line with a count. An ending that
+  `allow` lets through is kept as well. One that was raised as a `StopError` is here only
+  until the next run or call. So is the limit of the log, however it was met: nothing goes
+  on before the log is cleared or the limit raised.
 
-A run that reaches its limit of cycles, instructions or time is not here, even if it was meant to
-get somewhere else. `run_until` and `call` raise an error then, but `run` with `until_pc`
-only returns the reason `cycle-limit`, `instruction-limit` or `time`: use `run_until`, or check that
-the reason is `pc`.
+A run that reaches its limit of cycles, instructions or time is not here, even if it was
+meant to get somewhere else. `run_until` and `call` raise an error then, but `run` with
+`until_pc` only returns the reason `cycle-limit`, `instruction-limit` or `time`: use
+`run_until`, or check that the reason is `pc`.
 
 ## Which assumption goes where
 
@@ -135,7 +136,7 @@ the moment of an event or an interrupt (3, 12, 16 and 17).
 | 13 A mode byte other than 00 | first if no byte was loaded there, second if the image has a wrong one | an image of a single routine has no mode byte, and needs none; but a whole program with a wrong one wouldn't start on a chip |
 | 14 How many cycles the known extras take | first | every count with extras rests on it, so it is never marked |
 | 15 A new RP or DP in the very next instruction | first | most programs that change a register bank use it at once |
-| 16 An event inside an instruction that uses its block | first | the program sees the event one instruction later; a loop that waits for a flag meets it all the time |
+| 16 An event inside an instruction that uses its block | first | the program sees the event one instruction later, or a write undoes it; a loop that waits for a flag meets it all the time |
 | 17 When a new clock setting takes effect | first | what follows moves by less than one instruction |
 
 Some of these were close:
@@ -146,10 +147,10 @@ Some of these were close:
   another is loaded on top. Its count is that of the resets that read such a byte; while
   there are none, the line says "no reset has read one yet". A `.bin` file that is filled up
   with FF has a wrong one too, even if it holds a single routine: leave the filling out.
-- **15 can change a result**: on a chip with a delay, the instruction would use the old bank. But a warning in most real programs would teach
-  people to ignore the second half. So the report always shows how often it was relied on,
-  and a test that must not depend on it says `self.assertNotIn(15, m.assumed)`. A NOP after
-  the change removes the doubt.
+- **15 can change a result**: on a chip with a delay, the instruction would use the old
+  bank. But a warning in most real programs would teach people to ignore the second half.
+  So the report always shows how often it was relied on, and a test that must not depend
+  on it says `self.assertNotIn(15, m.assumed)`. A NOP after the change removes the doubt.
 - **1 and 2** also come from sound code that only saves PS and puts it back, where H rarely
   matters. The emulator can't tell that from code that uses H, and a wrong decimal sum must
   not pass unseen, so they stay in the second half.

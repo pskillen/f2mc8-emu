@@ -107,7 +107,6 @@ class Report:
             lines.append("This run did nothing unusual.")
         return "\n".join(lines)
 
-
     def _time(self):
         slept = f", asleep for {self.cycles_asleep} more cycles" if self.cycles_asleep else ""
         return in_ms(self.time_ps) + slept
