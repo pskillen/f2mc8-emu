@@ -223,8 +223,9 @@ typedef struct f2mc8_run_args {
 
 /*
  * What happens between two steps, in this order:
- * 1. A run ends if it has to: not started, log full, trouble with a pin, max_cycles, max_instructions, until_ps, a
- *    reset by a block, a watched pin that has changed.
+ * 1. A run ends if it has to: not started, a reset by a block, log full, trouble with a pin, max_cycles,
+ *    max_instructions, until_ps, a watched pin that has changed. So the run in which a block reset the chip says so,
+ *    whatever else it meets, and no other run does.
  * 2. One step: an interrupt entry if one is due, otherwise the end of the run at stop_pc, otherwise one instruction.
  *    While the processor sleeps, time goes on to the next event instead. Reads see the chip as it was when the step
  *    began, and what a read does besides, such as clearing a flag, is done with it.

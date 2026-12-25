@@ -467,6 +467,55 @@ static void test_full_log(void)
 }
 
 /* A caller whose entries are shorter or longer than the library's. */
+/* The write that resets the chip is the entry that fills the log. The reset is told first, and once. */
+static void test_a_reset_with_a_full_log(void)
+{
+    static const uint8_t code[] = {0x85, 0x18, 0x02};      /* MOV 18,#2 */
+    static const uint8_t start[] = {0, 0x90, 0x00};
+    uint32_t way;
+
+    for (way = 0; way < 3; way++) {
+        f2mc8 *m = NULL;
+        f2mc8_run_args limits;
+        f2mc8_access access;
+        f2mc8_stop stop;
+        uint32_t i;
+
+        memset(&limits, 0, sizeof limits);
+        limits.size = sizeof limits;
+        limits.max_cycles = 4;
+        memset(&access, 0, sizeof access);
+        access.kind = F2MC8_WRITE;
+        access.addr = 0x11;
+        stop.size = sizeof stop;
+        CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+        CHECK(f2mc8_load(m, 0x9000, code, sizeof code) == F2MC8_OK);
+        CHECK(f2mc8_load(m, 0xFFFD, start, sizeof start) == F2MC8_OK);
+        CHECK(f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK);
+        CHECK(f2mc8_log_register(m, 0x11, F2MC8_READS_STOP) == F2MC8_OK);
+        CHECK(f2mc8_log_register(m, 0x18, F2MC8_READS_STOP) == F2MC8_OK);
+        for (i = 0; i < 4096; i++)
+            CHECK(f2mc8_bus_access(m, &access, 0, &stop) == F2MC8_OK && stop.reason == 0);
+        if (way == 0) {
+            CHECK(f2mc8_run(m, &limits, &stop) == F2MC8_OK);
+        } else {
+            access.addr = 0x18;
+            access.value = 2;
+            CHECK(f2mc8_bus_access(m, &access, 4, &stop) == F2MC8_OK && stop.reason == 0);
+            if (way == 1)
+                CHECK(f2mc8_idle(m, &limits, &stop) == F2MC8_OK);
+            else
+                CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, NULL, &stop) == F2MC8_OK);
+        }
+        CHECK(stop.reason == F2MC8_STOP_RESET && stop.detail == F2MC8_RESET_SOFTWARE);
+        CHECK(get_counts(m).resets == 2);
+        CHECK(run(m, 4, 0) == F2MC8_STOP_LOG_FULL);
+        CHECK(take_log(m) == 4097);
+        CHECK(f2mc8_idle(m, &limits, &stop) == F2MC8_OK && stop.reason == F2MC8_STOP_CYCLES);
+        f2mc8_destroy(m);
+    }
+}
+
 static void test_log_entry_sizes(void)
 {
     /* MOV 03,#FF ; MOV 01,#0F */
@@ -888,6 +937,7 @@ int main(void)
     test_no_reset();
     test_steps_of_a_sleeper();
     test_full_log();
+    test_a_reset_with_a_full_log();
     test_watched_pins();
     test_two_watched_pins();
     test_a_stop_address_after_a_pin();

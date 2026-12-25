@@ -1246,12 +1246,12 @@ static void catch_up(f2mc8 *m, struct work *w)
 /* What the last step has left to tell comes before the next one, trouble with pins if asked. */
 static bool is_held_up(f2mc8 *m, struct work *w, bool by_trouble)
 {
-    if (f2mc8_log_is_full(m))
+    if (m->reset_untold != NO_RESET)
+        tell_reset(m, w);
+    else if (f2mc8_log_is_full(m))
         w->reason = F2MC8_STOP_LOG_FULL;
     else if (by_trouble && m->pins.trouble)
         f2mc8_tell_pin_trouble(m, w);
-    else if (m->reset_untold != NO_RESET)
-        tell_reset(m, w);
     else if (m->pins.moved_first != NO_PIN)
         f2mc8_tell_moved(m, w);
     return w->reason != F2MC8_STOP_NONE;
@@ -1358,6 +1358,10 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
             reason = F2MC8_STOP_NOT_STARTED;
             break;
         }
+        if (m->reset_untold != NO_RESET) {
+            reason = tell_reset(m, &w);
+            break;
+        }
         if (f2mc8_log_is_full(m)) {
             reason = F2MC8_STOP_LOG_FULL;
             break;
@@ -1376,10 +1380,6 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         }
         if (m->time_ps >= limits.until_ps) {
             reason = F2MC8_STOP_TIME;
-            break;
-        }
-        if (m->reset_untold != NO_RESET) {
-            reason = tell_reset(m, &w);
             break;
         }
         if (m->pins.moved_first != NO_PIN) {

@@ -443,6 +443,13 @@ AROUND_IT = [
           "!m->rehearsal && heard(level_of(m, pin)) == F2MC8_FLOATING"),
     Fault("a limit hides a conflict", CPU, "        if (m->pins.trouble) {",
           "        if (m->pins.trouble && m->cycles + m->slept < last_cycle) {"),
+    Fault("a limit hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
+          "        if (m->reset_untold != NO_RESET && m->cycles + m->slept < last_cycle) {"),
+    Fault("time that has come hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
+          "        if (m->reset_untold != NO_RESET && m->time_ps < limits.until_ps) {"),
+    Fault("a reset is told twice", CPU,
+          "    w->detail = m->reset_untold;\n    m->reset_untold = NO_RESET;\n",
+          "    w->detail = m->reset_untold;\n"),
     Fault("two claims outlast a reset", PINS, "    p->doubled = 0;\n", ""),
     Fault("a wire counts only from the next change on", PINS,
           "    m->pins.wired[other] = next;\n    look(m, pin);\n",
@@ -466,6 +473,8 @@ AROUND_IT = [
 ]
 
 SEEN_FROM_C = [
+    Fault("a full log hides a reset", CPU, "        if (m->reset_untold != NO_RESET) {",
+          "        if (m->reset_untold != NO_RESET && !f2mc8_log_is_full(m)) {"),
     Fault("a pin's change makes a value refused that was allowed", TEST_BLOCK,
           "    if (s->in & ANSWERS) {\n",
           "    if (s->in & ANSWERS) {\n        s->setting[SLOTS - 1] |= BOOKED;\n"),

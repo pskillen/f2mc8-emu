@@ -697,11 +697,14 @@ class Machine:
             return self._end(self._stop_here(_LOG_LIMIT, self.log_limit))
         stop = lib.Stop()
         self._tell_devices()
+        resets = self._counts().resets
         while True:
             self._call_planned()
             self._library.f2mc8_bus_access(self._handle, access, cycles, stop)
-            self._take_log()
-            self._tell_devices()
+            if stop.reason == lib.STOP_NONE and self._counts().resets != resets:
+                # It is told at once, before anything else can end the call.
+                self._library.f2mc8_idle(self._handle, lib.RunArgs(until_ps=self.time_ps), stop)
+            self._take_in(stop)
             if stop.reason == lib.STOP_NONE:
                 return None
             if stop.reason not in (lib.STOP_LOG_FULL, lib.STOP_PIN):
@@ -726,7 +729,7 @@ class Machine:
 
     def _run_on(self, cycles, instructions, pc=None, sp=None, until_ps=None, held=False):
         """Run on through a full log, watched pins and the functions of `at`. If several things
-        end the run, a limit comes first, then the address, then the limit of the log.
+        end the run, a reset comes first, then a limit, the address, and the limit of the log.
 
         held: only let time pass, without the processor.
         """
@@ -761,11 +764,7 @@ class Machine:
             nearest = self._planned[0][0] if self._planned else None
             args.until_ps = min((t for t in (nearest, until_ps) if t is not None), default=0)
             go(self._handle, args, stop)
-            self._take_log()
-            if stop.reason in (lib.STOP_RESET, lib.STOP_NOT_STARTED):
-                self._lowest_sp = None
-                self._started = stop.reason == lib.STOP_RESET
-            self._tell_devices()
+            self._take_in(stop)
             now = self._counts()
             if stop.reason == lib.STOP_TIME:
                 if until_ps is not None and now.time_ps >= until_ps:
@@ -794,6 +793,19 @@ class Machine:
                 if regs.pc == pc and sp in (None, regs.sp):
                     return self._stop_here("pc")
                 return self._stop_here(_LOG_LIMIT, self.log_limit)
+
+    def _take_in(self, stop):
+        """What the C library has done, up to this stop: the log, a reset, news for devices."""
+        self._take_log()
+        if stop.reason in (lib.STOP_RESET, lib.STOP_NOT_STARTED):
+            self._lowest_sp = None
+            self._started = stop.reason == lib.STOP_RESET
+        try:
+            self._tell_devices()
+        except Exception as error:
+            if stop.reason == lib.STOP_RESET:
+                error.add_note("the chip was reset in the same run")
+            raise
 
     def _log_is_at_its_limit(self):
         return self._log_limit is not None and len(self.log) >= self._log_limit

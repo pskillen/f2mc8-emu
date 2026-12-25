@@ -205,6 +205,54 @@ class BenchTest(unittest.TestCase):
             bench.reset("pin")
             self.assertEqual(bench.machine.reset_ps, before)
 
+    def test_a_reset_is_told_by_its_own_call(self):
+        def fail(m):
+            raise KeyError("oops")
+
+        waits = 256_000_000 + 7 * CYCLE
+        by_a_write = [lambda bench, n=n: bench.write("CMDA", 2, cycles=n) for n in (0, 4)]
+        # 10 cycles after the start, by an event.
+        by_an_event = [lambda bench, n=n: bench.idle(n) for n in (10, 11, 17, 1000)]
+        by_an_event += [
+            lambda bench, ps=ps: bench.run_to(bench.time_ps + 10 * CYCLE + ps)
+            for ps in (0, 1, waits - 1, waits)
+        ]
+        by_an_event += [lambda bench: bench.idle(ms=0.05), lambda bench: bench.idle(ms=0.3)]
+        by_an_event += [lambda bench: bench.read("DLYLA", cycles=10)]
+        for call in by_a_write + by_an_event:
+            for what in (None, "log", "at", "device"):
+                bench = Bench("test")
+                m = bench.machine
+                m.record_pins("P07")
+                bench.write("OUTA", 0x81)
+                bench.write("DLYLA", 10)
+                if call in by_an_event:
+                    bench.write("SLOT0A", 0xC0)
+                if what == "log":
+                    m.log_limit = 2  # the pin's release fills it
+                elif what == "at":
+                    m.at(bench.time_ps + 4 * CYCLE if call is by_a_write[1]
+                         else bench.time_ps + 10 * CYCLE * (call in by_an_event) + 1, fail)
+                elif what == "device":
+                    echo = Echo()
+                    echo.stateless = True
+                    m.attach(echo, "P07")
+                with self.assertRaises(StopError) as caught:
+                    call(bench)
+                stop = caught.exception.stop
+                self.assertEqual((stop.reason, stop.access), ("reset", None))
+                self.assertEqual((stop.time_ps, m.reset_ps), (bench.time_ps, stop.time_ps - waits))
+                self.assertEqual([entry.level for entry in m.log], [1, None])
+                there = m.snapshot()
+                for _ in range(2):  # and no other call does
+                    m.restore(there)
+                    if what == "at":
+                        with self.assertRaises(KeyError):
+                            bench.idle(1)
+                    m.log.clear()
+                    bench.idle(1)
+                    self.assertEqual(bench.read("DLYLA"), 0)
+
     def test_what_an_access_leads_to(self):
         bench = Bench("test")
         bench.write("DLYLA", 1)

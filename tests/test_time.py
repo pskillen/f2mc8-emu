@@ -301,15 +301,15 @@ class OrderTest(unittest.TestCase):
             m = chip(f"MOV 0x01,#1\nMOV 0x11,#{delay}\nMOV 0x12,#{RESTART}\nMOV 0x12,#0\n"
                      "loop: JMP loop")
             m.log_register(0x12)
-            fed = m.run(max_instructions=4)
-            stop = m.run(max_cycles=20)
+            stop = m.run(max_instructions=4)
             if delay == 4:
-                self.assertEqual((stop.reason, len(m.log)), ("cycle-limit", 2))
+                self.assertEqual((stop.reason, len(m.log)), ("instruction-limit", 2))
+                self.assertEqual(m.run(max_cycles=20).reason, "cycle-limit")
                 continue
             self.assertEqual((stop.reason, stop.detail), ("reset", 2))
             self.assertEqual([entry.value for entry in m.log], [RESTART])  # the feeding is lost
             # The reset itself comes when the instruction has ended.
-            self.assertEqual(fed.cycles, RESET + 16 + RESET)
+            self.assertEqual(stop.cycles, RESET + 16 + RESET)
 
     def test_when_the_reset_was(self):
         # Inside DIVU, 17 cycles: by a pin in the middle of a cycle, whatever comes after it.
@@ -419,13 +419,6 @@ class OrderTest(unittest.TestCase):
             # MN702-00009 p. 78: 26 cycles at most from the request, 17 and 9.
             self.assertEqual(stop.cycles, RESET + 3 + 4 + 3 + 1 + 3 + 4 + 4 + 17 + 9)
             self.assertEqual(m.ram[m.reg.sp + 2 : m.reg.sp + 4], b"\x90\x14")
-
-    def test_a_reset_is_told_after_the_limits(self):
-        m = chip("MOV 0x18,#2")
-        self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
-        self.assertEqual((m._counts().resets, m.reg.pc), (2, 0x9000))
-        self.assertEqual(m.run(max_instructions=1).reason, "reset")
-        self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
 
     def test_two_runs_give_the_same_log(self):
         rand = random.Random(3)
@@ -986,6 +979,130 @@ class ResetTest(unittest.TestCase):
             with self.assertRaisesRegex(StopError, words):
                 m.run_for(cycles=1000)
             m.run_for(cycles=1000, allow="reset")
+
+    # Each resets the chip at the end of its last instruction, 20 cycles after the start: the
+    # one by itself, the other by an event. P07 is released then.
+    BITTEN = (
+        ("MOV 0x19,#0x81\nNOP\nNOP\nNOP\nNOP\nNOP\nNOP\nMOVW IX,#1\nMOVW IX,#1\nMOV 0x18,#2", 3),
+        (f"MOV 0x19,#0x81\nMOV 0x11,#8\nMOV 0x12,#{RESTART}\nloop: JMP loop", 2),
+    )
+
+    def bitten(self, source, **more):
+        m = chip(source, **more)
+        m.record_pins("P07")
+        return m
+
+    def told_once(self, m, run):
+        """This run tells the reset, and neither the next one nor one after a restore does."""
+        stop = run()
+        self.assertEqual((stop.reason, stop.pc, m._counts().resets), ("reset", 0x9000, 2))
+        there = m.snapshot()
+        for _ in range(2):
+            m.restore(there)
+            m.log.clear()
+            self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+            self.assertEqual(m._counts().resets, 2)
+        return stop
+
+    def test_a_limit_during_its_waits(self):
+        for source, detail in self.BITTEN:
+            whole = self.bitten(source)
+            start = whole.time_ps
+            stop = self.told_once(whole, lambda: whole.run(max_cycles=1000))
+            self.assertEqual(whole.reset_ps, start + 20 * CYCLE)
+            self.assertEqual(stop.time_ps, whole.reset_ps + 256_000_000 + RESET * CYCLE)
+            before = 10 if detail == 3 else 5  # instructions
+            limits = [{"max_instructions": before}, {"max_instructions": before + 1}]
+            limits += [{"max_cycles": cycles} for cycles in range(20, 20 + RESET + 1)]
+            waits = stop.time_ps - whole.reset_ps
+            limits += [{"max_ms": Fraction(20 * CYCLE + ps, 10**9)}
+                       for ps in (0, 1, 1_000_000, 255_999_999, waits - 1, waits)]
+            for limit in limits:
+                for address in (None, 0x9000):
+                    m = self.bitten(source)
+                    with self.subTest(limit, detail=detail, address=address):
+                        got = self.told_once(m, lambda: m.run(**limit, until_pc=address))
+                        self.assertEqual(got, stop)
+            # And a limit that comes before it: nothing has happened yet.
+            for limit in ({"max_instructions": 3}, {"max_cycles": 9},
+                          {"max_ms": Fraction(9 * CYCLE, 10**9)}):
+                self.assertNotEqual(self.bitten(source).run(**limit).reason, "reset")
+
+    def test_a_stop_address_after_it(self):
+        for source, detail in self.BITTEN:
+            m = self.bitten(source)
+            with self.assertRaises(StopError) as caught:
+                m.run_until(pc=0x9000)
+            self.assertEqual(caught.exception.stop.detail, detail)
+            m = self.bitten(source)
+            self.told_once(m, lambda: m.run_until(pc=0x9000, allow="reset"))
+
+    def test_a_full_log_during_its_waits(self):
+        # The pin that the reset releases is the entry that fills it. And the C library's own
+        # log gets full in the same moment.
+        for source, detail in self.BITTEN:
+            m = self.bitten(source, log_limit=2)
+            self.assertEqual(self.told_once(m, lambda: m.run(max_cycles=20)).detail, detail)
+            m = self.bitten(source, log_limit=2)
+            m.run(max_cycles=1000)
+            self.assertEqual([entry.level for entry in m.log], [1, None])
+            self.assertEqual(m.run(max_cycles=1000).reason, "log-limit")
+        for entries in range(4094, 4100):
+            m = chip(f"MOVW A,#{entries - 1}\nloop: MOV 0x01,A\nDECW A\nBNE loop\nMOV 0x18,#2")
+            m.log_register(0x01)
+            m.log_register(0x18)
+            stop = m.run(max_cycles=10**6)
+            self.assertEqual((stop.reason, len(m.log)), ("reset", entries))
+            self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+
+    def test_a_watched_pin_during_its_waits(self):
+        class Watcher:
+            def __init__(self, fails=False):
+                self.told, self.fails = [], fails
+
+            def on_pin(self, machine, change):
+                self.told.append(change.level)
+                if self.fails and change.level is None:
+                    raise KeyError("oops")
+
+        for source, _ in self.BITTEN:
+            for limit in ({"max_cycles": 20}, {"max_cycles": 1000}):
+                m = self.bitten(source)
+                watcher = Watcher()
+                m.attach(watcher, "P07")
+                stop = m.run(**limit)
+                self.assertEqual((stop.reason, watcher.told), ("reset", [1, None]))
+                self.assertNotEqual(m.run(max_instructions=1).reason, "reset")
+            # An error is all that comes out, so it says it too.
+            m = self.bitten(source)
+            m.attach(Watcher(fails=True), "P07")
+            with self.assertRaises(KeyError) as caught:
+                m.run(max_cycles=1000)
+            self.assertIn("the chip was reset in the same run", caught.exception.__notes__)
+            self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+
+    def test_functions_during_its_waits(self):
+        def fail(m):
+            raise KeyError("oops")
+
+        for source, _ in self.BITTEN:
+            for ps in (0, 1, 128_000_000, 256_000_000 + RESET * CYCLE):
+                m = self.bitten(source)
+                m.at(m.time_ps + 20 * CYCLE + ps, fail)
+                self.assertEqual(m.run(max_cycles=1000).reason, "reset", ps)
+                with self.assertRaises(KeyError):
+                    m.run(max_cycles=1000)
+                self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+
+    def test_during_a_call(self):
+        for source, detail in self.BITTEN:
+            for cycles in (20, 24, 27, 1000):
+                m = self.bitten(source)
+                with self.assertRaises(StopError) as caught:
+                    m.call(0x9000, sp=0x0400, max_cycles=cycles)
+                stop = caught.exception.stop
+                self.assertEqual((stop.reason, stop.detail, stop.pc), ("reset", detail, 0x9000))
+                self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
 
     def test_everything_booked_is_gone(self):
         m = chip(f"MOV 0x79,#0xcf\nMOV 0x11,#200\nMOV 0x12,#{TOGGLE}\nMOV 0x13,#{TOGGLE}\n"

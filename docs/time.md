@@ -93,9 +93,9 @@ order of their times, and at the same time in the order in which they were given
 
 Between two instructions, in this order:
 
-1. The run ends if it has to: a full log, trouble with a pin, a limit of cycles, instructions or
-   time, or a reset that a block of the chip has caused. [Devices](board.md#devices) have been
-   told by then what the chip has done to their pins.
+1. The run ends if it has to: a reset that the program or a block of the chip has caused, trouble
+   with a pin, a limit of cycles, instructions or time, or, after the address of step 2, a full
+   log. [Devices](board.md#devices) have been told by then what the chip has done to their pins.
 2. One step: an interrupt entry if a request is due, otherwise the end of the run if PC is at
    its address, otherwise one instruction.
 3. Every event of a block that was due before the end of that step, and every change that the
@@ -173,3 +173,8 @@ it sleeps on. After a call that didn't return, the machine is awake, in the rout
 If the program or a block resets the chip, the run ends with the reason `reset`, after the
 reset. `Stop.detail` is 2 for the watchdog and 3 for the program. The next run starts the
 program again. Where a reset is expected, use `run_for(..., allow="reset")`.
+
+The run in which the chip was reset says so, whatever else would have ended it there: a limit
+that is reached during the waits, a stop address, a full log. No later run does. Functions of
+`Machine.at` that are due during the waits are left to the next run. Only an error that a device
+raises comes out instead, with a note about the reset.
