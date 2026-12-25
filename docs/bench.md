@@ -268,8 +268,11 @@ self.assertEqual((stop.reason, stop.register), ("unbuilt", "TBTC"))
 - If `stop.access` is `None`, the access was made, and this is what came of it. In an `idle` or
   `run_to`, time has got to the end of the cycle in which it happened. After a reset it has got
   further, past the waits.
-- `log-limit` is the exception: `stop.access` is `None`, but nothing has happened. The call can be
-  made again when the log is cleared.
+- `log-limit` is the exception: `stop.access` is always `None`. If the log was at its limit before
+  the call, which `len(bench.machine.log)` tells, nothing has happened, and the call can be made
+  again once the log is cleared. If the call itself has filled it, the access has been made with
+  all its cycles, or an `idle` has got as far as `stop.time_ps`: don't make it again, but ask for
+  the time that is left.
 
 A register that isn't modelled can still be read as long as nothing has written it: it gives its
 reset value. Those with bits that no document gives a reset value for can't, and stop with

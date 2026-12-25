@@ -175,6 +175,7 @@ reset. `Stop.detail` is 2 for the watchdog and 3 for the program. The next run s
 program again. Where a reset is expected, use `run_for(..., allow="reset")`.
 
 The run in which the chip was reset says so, whatever else would have ended it there: a limit
-that is reached during the waits, a stop address, a full log. No later run does. Functions of
-`Machine.at` that are due during the waits are left to the next run. Only an error that a device
-raises comes out instead, with a note about the reset.
+that is reached during the waits, a stop address, a full log. No later run does. There is one
+exception: if the reset finds no valid mode byte, the run ends with `not-started` instead, and no
+run says `reset`. Functions of `Machine.at` that are due during the waits are left to the next run.
+Only an error that a device raises comes out instead, with a note about the reset.
