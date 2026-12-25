@@ -69,6 +69,52 @@ enum assumption {
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
 
+/* ---- What a block is ---- */
+
+/*
+ * An on-chip block is a table of functions, and a chip lists the uses that it
+ * makes of blocks: two composite timers are two uses of one block. `reg` numbers
+ * the registers of a use, src/blocks/blocks.h has the numbers.
+ *
+ * The rules, which tests/test_blocks.c checks for every block:
+ * - admit is complete and changes nothing. After its yes, read and write can't fail.
+ *   It refuses what isn't built with unbuilt-mode and the bits at fault in
+ *   w->detail, and what a manual forbids with reserved-setting. Nothing is stored
+ *   and ignored.
+ * - The state of a use is state_size plain bytes: no pointers, and nothing kept
+ *   anywhere else. reset gets the cause and sets all of it.
+ * - A block touches only its own state and the services declared below.
+ *
+ * Any function may be null. A null admit allows everything.
+ */
+#define NO_LINE 0xFFu
+#define LINES 2u                   /* request lines that a use can have */
+
+struct use {
+    const struct block *block;
+    uint8_t requests[LINES];       /* the request number of each line, or NO_LINE */
+};
+
+struct work;
+
+struct block {
+    const char *name;
+    uint32_t built;                /* bit n: register n is modelled */
+    uint16_t state_size;
+    void (*reset)(f2mc8 *m, const struct use *u, uint32_t cause);
+    /* A read must have no effect here, and none in peek, which gives its value. */
+    bool (*admit)(const f2mc8 *m, const struct use *u, struct work *w, uint32_t reg,
+                  const f2mc8_access *access);
+    uint8_t (*peek)(const f2mc8 *m, const struct use *u, uint32_t reg, bool rmw);
+    /* What a read does besides giving a value. */
+    void (*read)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg);
+    /*
+     * Called when the instruction has ended, for each of its writes in order. Also
+     * for a register that isn't built, if the program was allowed to write it.
+     */
+    void (*write)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value);
+};
+
 /* ---- What a chip is ---- */
 
 /* The two I/O areas, 0x0000-0x007F and 0x0F80-0x0FFF, in one table. */
@@ -76,14 +122,13 @@ enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
 #define SLOT(addr) ((addr) < 0x0080u ? (addr) : (addr) - 0x0F80u + 0x0080u)
 #define SLOT_ADDRESS(slot) ((slot) < 0x0080u ? (slot) : (slot) - 0x0080u + 0x0F80u)
 
-enum block { UNBUILT, BANK_POINTERS, PORT_DATA, PORT_DIRECTION };
-
 struct io_register {
     const char *name;              /* null: there is no register at this address */
     uint8_t reset;                 /* the value after a reset */
     uint8_t unknown;               /* its bits that the documents leave open */
     uint8_t kept;                  /* its bits that only a power-on resets */
-    uint8_t block;                 /* enum block */
+    uint8_t use;                   /* which of the chip's uses it belongs to */
+    uint8_t reg;                   /* and its number there */
 };
 
 #define PORTS 5u
@@ -93,7 +138,6 @@ struct port {
     char letter;                   /* the pins are P, letter, bit number */
     uint8_t pins;                  /* bits that have a pin */
     uint8_t open_drain;            /* pins that are never driven high */
-    uint16_t data, direction;      /* register addresses */
 };
 
 struct area {
@@ -105,15 +149,19 @@ struct chip {
     struct area ram;
     struct area flash[2];
     const struct io_register *registers;       /* REGISTERS of them, by SLOT */
+    const struct use *uses;        /* the first is for registers of no built block */
+    uint32_t use_count;
     const struct port *ports;                  /* PORTS of them */
-    uint16_t pin_select;           /* the register that shares pins out */
-    /* The pins that are port pins while that register holds `select`. */
-    uint8_t (*own_pins)(uint32_t port, uint8_t select);
+    /* The pins that are port pins while SYSC holds this value. */
+    uint8_t (*own_pins)(uint32_t port, uint8_t sysc);
 };
 
 const struct chip *f2mc8_find_chip(const char *name);
 
 /* ---- A machine ---- */
+
+#define USES 16u
+#define ARENA 1024u                /* bytes for the state of all blocks of a chip */
 
 struct f2mc8 {
     const struct chip *chip;       /* null for the bare processor */
@@ -130,6 +178,7 @@ struct f2mc8 {
     uint32_t requests;             /* bit n: request n is present */
 
     uint16_t a, t, ix, ep, sp, pc;
+    uint16_t step_pc;              /* PC before the present step, for the log */
     uint8_t psh;                   /* RP and DP */
     uint8_t ccr;
 
@@ -151,6 +200,10 @@ struct f2mc8 {
     bool logged[REGISTERS];
     int16_t reads[REGISTERS];      /* of a logged, unbuilt register, or F2MC8_READS_STOP */
     uint8_t recorded[PORTS];       /* pins, by port */
+    uint8_t low[PORTS], high[PORTS];           /* pins that the chip drives to that level */
+
+    uint16_t state_at[USES];       /* where in the arena each use has its state */
+    uint64_t arena[ARENA / 8];
 
     uint32_t log_first, log_count;
     f2mc8_log_entry log[LOG_SIZE];
@@ -161,7 +214,7 @@ struct f2mc8 {
 struct work {
     f2mc8_step_info info;
     uint64_t noted;                /* bit n: trouble n was met and passed over */
-    uint32_t logged;               /* log entries made, whose stamps are still to come */
+    uint32_t late;                 /* writes in info.bus that are still to be made */
     /* Why the step doesn't happen: */
     uint32_t reason;
     uint32_t detail;
@@ -180,15 +233,32 @@ bool f2mc8_stops(const f2mc8 *m, struct work *w, uint32_t reason);
 bool f2mc8_admit_read(const f2mc8 *m, struct work *w, uint16_t addr, bool rmw);
 bool f2mc8_admit_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
 
+/* What a read gives. */
+uint8_t f2mc8_peek_special(const f2mc8 *m, uint16_t addr, bool rmw);
 /* The same accesses, made. */
-uint8_t f2mc8_read_special(const f2mc8 *m, uint16_t addr);
+uint8_t f2mc8_read_special(f2mc8 *m, struct work *w, uint16_t addr, bool rmw);
 void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
 
 /* What a reset does outside the processor. */
-void f2mc8_reset_chip(f2mc8 *m, struct work *w, bool power_on);
-/* Gives the step's log entries the time at which it ended. */
-void f2mc8_stamp_log(f2mc8 *m, uint32_t entries);
+void f2mc8_reset_chip(f2mc8 *m, uint32_t cause);
+
+/* ---- The log ---- */
+
+void f2mc8_log(f2mc8 *m, uint32_t kind, uint32_t id, uint16_t addr, uint32_t value);
 bool f2mc8_log_is_full(const f2mc8 *m);
+
+/* ---- What blocks may use ---- */
+
+/* The state of a use. */
+static inline void *f2mc8_state(const f2mc8 *m, const struct use *u)
+{
+    return (uint8_t *)(uintptr_t)m->arena + m->state_at[u - m->chip->uses];
+}
+
+/* From now on the chip drives these pins of a port, and has released the others. */
+void f2mc8_drive(f2mc8 *m, uint32_t port, uint8_t low, uint8_t high);
+
+/* ---- The rest ---- */
 
 /* RAM as after a power-on: seeded values that count as unwritten. */
 void f2mc8_scramble_ram(f2mc8 *m);

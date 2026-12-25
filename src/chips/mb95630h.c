@@ -10,42 +10,76 @@
  */
 #include <string.h>
 
-#include "../machine.h"
+#include "../blocks/blocks.h"
 
 /* An address without a row has no register, and mustn't be used: 002-04627 p. 30. */
-#define BUILT(addr, name, block)     [SLOT(addr)] = {name, 0x00, 0x00, 0x00, block}
-#define R(addr, name, reset)         [SLOT(addr)] = {name, reset, 0x00, 0x00, UNBUILT}
-#define OPEN(addr, name, reset, unknown) [SLOT(addr)] = {name, reset, unknown, 0x00, UNBUILT}
-#define KEPT(addr, name, reset, kept) [SLOT(addr)] = {name, reset, 0x00, kept, UNBUILT}
+#define ROW(addr, name, reset, unknown, kept, use, reg) \
+    [SLOT(addr)] = {name, reset, unknown, kept, use, reg}
+#define B(addr, name, reset, use, reg) ROW(addr, name, reset, 0x00, 0x00, use, reg)
+#define R(addr, name, reset) B(addr, name, reset, UNMODELLED, 0)
+#define OPEN(addr, name, reset, unknown) ROW(addr, name, reset, unknown, 0x00, UNMODELLED, 0)
+
+/*
+ * The uses of blocks. Between events of the same moment the first use goes first. The
+ * order is this list's own: no document gives one.
+ */
+enum {
+    UNMODELLED, INTERRUPTS, PORT, CLOCK, RESET, TBT, WDT, NVR, CTIMER_0, CTIMER_1, LINUART, UARTSIO
+};
+
+/* Request numbers: 002-04627 p. 56. */
+static const struct use uses[] = {
+    [UNMODELLED] = {&f2mc8_unmodelled, {NO_LINE, NO_LINE}},
+    [INTERRUPTS] = {&f2mc8_unmodelled, {NO_LINE, NO_LINE}},
+    [PORT] = {&f2mc8_port, {NO_LINE, NO_LINE}},
+    [CLOCK] = {&f2mc8_clock, {NO_LINE, NO_LINE}},
+    [RESET] = {&f2mc8_reset_source, {NO_LINE, NO_LINE}},
+    [TBT] = {&f2mc8_tbt, {19, NO_LINE}},
+    [WDT] = {&f2mc8_wdt, {NO_LINE, NO_LINE}},
+    [NVR] = {&f2mc8_nvr, {NO_LINE, NO_LINE}},
+    [CTIMER_0] = {&f2mc8_ctimer, {[CTIMER_LOWER] = 5, [CTIMER_UPPER] = 6}},
+    [CTIMER_1] = {&f2mc8_ctimer, {[CTIMER_LOWER] = 22, [CTIMER_UPPER] = 14}},
+    [LINUART] = {&f2mc8_linuart, {[LINUART_RECEPTION] = 7, [LINUART_TRANSMISSION] = 8}},
+    [UARTSIO] = {&f2mc8_uartsio, {4, NO_LINE}},
+};
+
+enum { PORT_0, PORT_1, PORT_6, PORT_F, PORT_G };
+#define PORT_ROWS(addr, name, n) \
+    B(addr, "PDR" name, 0x00, PORT, PORT_DATA + 2 * n), \
+    B(addr + 1, "DDR" name, 0x00, PORT, PORT_DIRECTION + 2 * n)
+#define PULL_UPS(addr, name, n) B(addr, name, 0x00, PORT, PORT_PULL_UP + n)
 
 static const struct io_register registers[REGISTERS] = {
-    /* RP and DP, p. 6. It has no name of its own. */
-    BUILT(0x0078, "", BANK_POINTERS),
+    /* RP and DP, p. 6: no block, but kept in the processor. It has no name of its own. */
+    R(0x0078, "", 0x00),
 
     /* Ports, p. 82-85 */
-    BUILT(0x0000, "PDR0", PORT_DATA), BUILT(0x0001, "DDR0", PORT_DIRECTION),
-    BUILT(0x0002, "PDR1", PORT_DATA), BUILT(0x0003, "DDR1", PORT_DIRECTION),
-    BUILT(0x0016, "PDR6", PORT_DATA), BUILT(0x0017, "DDR6", PORT_DIRECTION),
-    BUILT(0x0028, "PDRF", PORT_DATA), BUILT(0x0029, "DDRF", PORT_DIRECTION),
-    BUILT(0x002A, "PDRG", PORT_DATA), BUILT(0x002B, "DDRG", PORT_DIRECTION),
-    R(0x002C, "PUL0", 0x00), R(0x002D, "PUL1", 0x00), R(0x0033, "PUL6", 0x00),
-    R(0x0035, "PULG", 0x00), R(0x0FC3, "AIDRL", 0x00),
+    PORT_ROWS(0x0000, "0", PORT_0),
+    PORT_ROWS(0x0002, "1", PORT_1),
+    PORT_ROWS(0x0016, "6", PORT_6),
+    PORT_ROWS(0x0028, "F", PORT_F),
+    PORT_ROWS(0x002A, "G", PORT_G),
+    PULL_UPS(0x002C, "PUL0", PORT_0), PULL_UPS(0x002D, "PUL1", PORT_1),
+    PULL_UPS(0x0033, "PUL6", PORT_6), PULL_UPS(0x0035, "PULG", PORT_G),
+    B(0x0FC3, "AIDRL", 0x00, PORT, PORT_AIDRL),
 
     /* Clocks and standby, p. 28-36. Only a power-on resets WATR, p. 70. */
-    KEPT(0x0005, "WATR", 0xFF, 0xFF),
-    OPEN(0x0006, "PLLC", 0x00, 0x10), OPEN(0x0007, "SYCC", 0x1B, 0xE0),
-    OPEN(0x000D, "SYCC2", 0x03, 0xF0),
-    R(0x0008, "STBC", 0x00), R(0x000E, "STBC2", 0x00),
+    ROW(0x0005, "WATR", 0xFF, 0x00, 0xFF, CLOCK, CLOCK_WATR),
+    ROW(0x0006, "PLLC", 0x00, 0x10, 0x00, CLOCK, CLOCK_PLLC),
+    ROW(0x0007, "SYCC", 0x1B, 0xE0, 0x00, CLOCK, CLOCK_SYCC),
+    ROW(0x000D, "SYCC2", 0x03, 0xF0, 0x00, CLOCK, CLOCK_SYCC2),
+    B(0x0008, "STBC", 0x00, CLOCK, CLOCK_STBC), B(0x000E, "STBC2", 0x00, CLOCK, CLOCK_STBC2),
 
     /* Reset source, p. 67 */
-    OPEN(0x0009, "RSRR", 0x00, 0x1F),
+    ROW(0x0009, "RSRR", 0x00, 0x1F, 0x00, RESET, RESET_RSRR),
 
     /* Interrupt levels, p. 73 */
     R(0x0079, "ILR0", 0xFF), R(0x007A, "ILR1", 0xFF), R(0x007B, "ILR2", 0xFF),
     R(0x007C, "ILR3", 0xFF), R(0x007D, "ILR4", 0xFF), R(0x007E, "ILR5", 0xFF),
 
     /* Time-base timer, p. 96; watchdog, p. 107; watch prescaler, p. 120 */
-    R(0x000A, "TBTC", 0x00), OPEN(0x000C, "WDTC", 0x00, 0x30), R(0x000B, "WPCR", 0x00),
+    B(0x000A, "TBTC", 0x00, TBT, TBT_TBTC), ROW(0x000C, "WDTC", 0x00, 0x30, 0x00, WDT, WDT_WDTC),
+    R(0x000B, "WPCR", 0x00),
 
     /* Wild registers, p. 129-132 */
     R(0x0076, "WREN", 0x00), R(0x0077, "WROR", 0x00),
@@ -54,21 +88,32 @@ static const struct io_register registers[REGISTERS] = {
     R(0x0F86, "WRARH2", 0x00), R(0x0F87, "WRARL2", 0x00), R(0x0F88, "WRDR2", 0x00),
 
     /* Composite timers, p. 160-170 */
-    R(0x0036, "T01CR1", 0x00), R(0x0037, "T00CR1", 0x00),
-    R(0x0038, "T11CR1", 0x00), R(0x0039, "T10CR1", 0x00),
-    R(0x0F92, "T01CR0", 0x00), R(0x0F93, "T00CR0", 0x00),
-    R(0x0F94, "T01DR", 0x00), R(0x0F95, "T00DR", 0x00), R(0x0F96, "TMCR0", 0x00),
-    R(0x0F97, "T11CR0", 0x00), R(0x0F98, "T10CR0", 0x00),
-    R(0x0F99, "T11DR", 0x00), R(0x0F9A, "T10DR", 0x00), R(0x0F9B, "TMCR1", 0x00),
+    B(0x0036, "T01CR1", 0x00, CTIMER_0, CTIMER_T01CR1),
+    B(0x0037, "T00CR1", 0x00, CTIMER_0, CTIMER_T00CR1),
+    B(0x0038, "T11CR1", 0x00, CTIMER_1, CTIMER_T01CR1),
+    B(0x0039, "T10CR1", 0x00, CTIMER_1, CTIMER_T00CR1),
+    B(0x0F92, "T01CR0", 0x00, CTIMER_0, CTIMER_T01CR0),
+    B(0x0F93, "T00CR0", 0x00, CTIMER_0, CTIMER_T00CR0),
+    B(0x0F94, "T01DR", 0x00, CTIMER_0, CTIMER_T01DR),
+    B(0x0F95, "T00DR", 0x00, CTIMER_0, CTIMER_T00DR),
+    B(0x0F96, "TMCR0", 0x00, CTIMER_0, CTIMER_TMCR0),
+    B(0x0F97, "T11CR0", 0x00, CTIMER_1, CTIMER_T01CR0),
+    B(0x0F98, "T10CR0", 0x00, CTIMER_1, CTIMER_T00CR0),
+    B(0x0F99, "T11DR", 0x00, CTIMER_1, CTIMER_T01DR),
+    B(0x0F9A, "T10DR", 0x00, CTIMER_1, CTIMER_T00DR),
+    B(0x0F9B, "TMCR1", 0x00, CTIMER_1, CTIMER_TMCR0),
 
     /* External interrupts, p. 184; interrupt pin selection, p. 193 */
     R(0x0048, "EIC00", 0x00), R(0x0049, "EIC10", 0x00), R(0x004A, "EIC20", 0x00),
     R(0x004B, "EIC30", 0x00), R(0x004C, "EIC01", 0x00), R(0x0FEF, "WICR", 0x40),
 
     /* LIN-UART, p. 244-257 */
-    R(0x0050, "SCR", 0x00), R(0x0051, "SMR", 0x00), R(0x0052, "SSR", 0x08),
-    R(0x0053, "RDR/TDR", 0x00), R(0x0054, "ESCR", 0x04), OPEN(0x0055, "ECCR", 0x00, 0x03),
-    R(0x0FBC, "BGR1", 0x00), R(0x0FBD, "BGR0", 0x00),
+    B(0x0050, "SCR", 0x00, LINUART, LINUART_SCR), B(0x0051, "SMR", 0x00, LINUART, LINUART_SMR),
+    B(0x0052, "SSR", 0x08, LINUART, LINUART_SSR),
+    B(0x0053, "RDR/TDR", 0x00, LINUART, LINUART_DATA),
+    B(0x0054, "ESCR", 0x04, LINUART, LINUART_ESCR),
+    ROW(0x0055, "ECCR", 0x00, 0x03, 0x00, LINUART, LINUART_ECCR),
+    B(0x0FBC, "BGR1", 0x00, LINUART, LINUART_BGR1), B(0x0FBD, "BGR0", 0x00, LINUART, LINUART_BGR0),
 
     /* A/D converter, p. 273-277 */
     R(0x006C, "ADC1", 0x00), R(0x006D, "ADC2", 0x00),
@@ -119,9 +164,11 @@ static const struct io_register registers[REGISTERS] = {
     OPEN(0x0FE2, "TMBUR", 0x00, 0xFF), OPEN(0x0FE3, "TMBLR", 0x00, 0xFF),
 
     /* UART/SIO, p. 477-484, and its baud rate generator, p. 490-491 */
-    R(0x0056, "SMC10", 0x00), R(0x0057, "SMC20", 0x20), R(0x0058, "SSR0", 0x01),
-    R(0x0059, "TDR0", 0x00), R(0x005A, "RDR0", 0x00),
-    R(0x0FBE, "PSSR0", 0x00), R(0x0FBF, "BRSR0", 0x00),
+    B(0x0056, "SMC10", 0x00, UARTSIO, UARTSIO_SMC1),
+    B(0x0057, "SMC20", 0x20, UARTSIO, UARTSIO_SMC2), B(0x0058, "SSR0", 0x01, UARTSIO, UARTSIO_SSR),
+    B(0x0059, "TDR0", 0x00, UARTSIO, UARTSIO_TDR), B(0x005A, "RDR0", 0x00, UARTSIO, UARTSIO_RDR),
+    B(0x0FBE, "PSSR0", 0x00, UARTSIO, UARTSIO_PSSR),
+    B(0x0FBF, "BRSR0", 0x00, UARTSIO, UARTSIO_BRSR),
 
     /* I2C, p. 514-526 */
     R(0x0060, "IBCR00", 0x00), R(0x0061, "IBCR10", 0x00), R(0x0062, "IBSR0", 0x00),
@@ -132,25 +179,25 @@ static const struct io_register registers[REGISTERS] = {
     OPEN(0x0074, "FSR3", 0x00, 0x1F), R(0x0075, "FSR4", 0x00),
 
     /* Stored settings, p. 585-588 */
-    OPEN(0x0FE4, "CRTH", 0x00, 0x1F), OPEN(0x0FE5, "CRTL", 0x00, 0x1F),
-    OPEN(0x0FE7, "CRTDA", 0x00, 0x1F),
-    OPEN(0x0FEB, "WDTH", 0x00, 0xFF), OPEN(0x0FEC, "WDTL", 0x00, 0xFF),
+    ROW(0x0FE4, "CRTH", 0x00, 0x1F, 0x00, NVR, NVR_CRTH),
+    ROW(0x0FE5, "CRTL", 0x00, 0x1F, 0x00, NVR, NVR_CRTL),
+    ROW(0x0FE7, "CRTDA", 0x00, 0x1F, 0x00, NVR, NVR_CRTDA),
+    ROW(0x0FEB, "WDTH", 0x00, 0xFF, 0x00, NVR, NVR_WDTH),
+    ROW(0x0FEC, "WDTL", 0x00, 0xFF, 0x00, NVR, NVR_WDTL),
 
     /* Comparator, p. 601 */
     R(0x0042, "CMR0C", 0x05),
 
     /* System configuration, p. 606. Only a power-on resets the two low bits, p. 607. */
-    KEPT(0x0FE8, "SYSC", 0xC3, 0x03),
+    ROW(0x0FE8, "SYSC", 0xC3, 0x00, 0x03, PORT, PORT_SYSC),
 };
 
-enum { PORT_0, PORT_1, PORT_6, PORT_F, PORT_G };
-
 static const struct port ports[PORTS] = {
-    [PORT_0] = {'0', 0xFF, 0x00, 0x0000, 0x0001},
-    [PORT_1] = {'1', 0xFF, 0x04, 0x0002, 0x0003},
-    [PORT_6] = {'6', 0xFF, 0x03, 0x0016, 0x0017},
-    [PORT_F] = {'F', 0x07, 0x04, 0x0028, 0x0029},
-    [PORT_G] = {'G', 0x06, 0x00, 0x002A, 0x002B},
+    [PORT_0] = {'0', 0xFF, 0x00},
+    [PORT_1] = {'1', 0xFF, 0x04},
+    [PORT_6] = {'6', 0xFF, 0x03},
+    [PORT_F] = {'F', 0x07, 0x04},
+    [PORT_G] = {'G', 0x06, 0x00},
 };
 
 /*
@@ -174,7 +221,7 @@ static uint8_t own_pins_h(uint32_t port, uint8_t sysc)
 
 #define MEMBER(name, ram_last, flash_first, own) \
     {name, {0x0090, ram_last}, {{0x1000, 0x1FFF}, {flash_first, 0xFFFF}}, \
-     registers, ports, 0x0FE8, own}
+     registers, uses, sizeof uses / sizeof uses[0], ports, own}
 
 static const struct chip chips[] = {
     MEMBER("mb95f632h", 0x018F, 0xF000, own_pins_h),

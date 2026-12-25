@@ -76,7 +76,7 @@ static void build_processor(f2mc8 *m)
 static void build_chip(f2mc8 *m)
 {
     const struct chip *chip = m->chip;
-    uint32_t slot, i;
+    uint32_t slot, i, used = 0;
 
     for (i = 0; i < 2; i++) {
         size_t size = chip->flash[i].last - chip->flash[i].first + 1;
@@ -85,6 +85,10 @@ static void build_chip(f2mc8 *m)
         memset(m->info + chip->flash[i].first, F2MC8_MEM_FLASH | MAY_READ, size);
     }
     f2mc8_scramble_ram(m);
+    for (i = 0; i < chip->use_count; i++) {
+        m->state_at[i] = (uint16_t)used;
+        used += (chip->uses[i].block->state_size + 7u) & ~7u;
+    }
     for (slot = 0; slot < REGISTERS; slot++) {
         m->reads[slot] = F2MC8_READS_STOP;
         if (chip->registers[slot].name != NULL) {
