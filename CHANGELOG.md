@@ -40,6 +40,9 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
   [`docs/clocks.md`](docs/clocks.md) has all of it. `Machine(crystal_hz=..., coarse_step_hz=...,
   fine_step_hz=...)` belong to it, with three more options in C, and the report names them and the
   watchdog that flash selects. There are seven new [assumptions](docs/assumptions.md), 18 to 24.
+- The UART/SIO sends and receives in asynchronous mode, with its baud rate generator, interrupt and
+  pins. [`docs/uart-sio.md`](docs/uart-sio.md) has the rules, and what stops. Assumptions 40, 41, 42
+  and 44 are new.
 
 What changes for users of 0.1.0:
 
@@ -52,6 +55,9 @@ What changes for users of 0.1.0:
   Writing them no longer stops a run with `unbuilt`, reading them is no longer counted as
   `unbuilt-read`, and `log_register` takes no `reads` for them. A program that waits for a bit in
   SYCC needs no help any more: take `log_register(0x07, reads=...)` out, it raises `ValueError`.
+- SMC10, SMC20, SSR0, TDR0, RDR0, PSSR0 and BRSR0 work as well: no `unbuilt`, no `unbuilt-read`, and
+  no `reads` for them in `log_register`. A program that reads RDR0 clears RDRF, and one that sets RXE
+  needs a level at P16. Clocked mode and the clock output end a run with `unbuilt-mode`.
 - An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
   gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
   1.31 s with the usual sub-CR clock. An image without these bytes gets none.

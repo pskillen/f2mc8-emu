@@ -4,7 +4,8 @@ A machine keeps the time that has passed on the chip, in picoseconds. Blocks of 
 use it to do things by themselves, between two instructions or in the middle of one. This
 page says what time is made of, in which order things happen, and what a test can do with it.
 
-The [clocks](clocks.md), the time-base timer and the watchdog use all of this;
+The [clocks](clocks.md), the time-base timer, the watchdog and the [UART/SIO](uart-sio.md) use all
+of this;
 [`blocks.md`](blocks.md) says what else is modelled. The chip `test`, which nobody makes, has a
 block that books events and raises requests; this project's own tests use it, and
 `tests/test_time.py` describes it.

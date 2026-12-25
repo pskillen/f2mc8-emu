@@ -94,9 +94,10 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-184 faults are in the parts that those two can't see: the run loop, stops, registers,
-memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
-the clocks and the watchdog, which have 45. The other tests must catch these.
+222 faults are in the parts that those two can't see: the run loop, stops, registers,
+memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench,
+the clocks and the watchdog, which have 45, and the UART/SIO, which has 38. The other tests must
+catch these.
 Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -164,6 +165,11 @@ And the test of the reset output is left out until [that](blocks.md#pins) is mod
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
+
+`tests/test_uartsio.py` has the [UART/SIO](uart-sio.md): each edge and flag by hand from the pages,
+the limits of the other side's rate from both sides, and all 256 values of each register in eight
+states. A second UART in Python, made in another way, agrees with it over 120 random sequences of
+bytes, formats, rates, gaps, disturbances and wrong frames.
 
 ## The chip around the processor
 

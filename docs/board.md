@@ -4,8 +4,8 @@ A pin has two sides. The chip drives it or lets it go, and so does whatever is o
 This page says how the two make a level, how a test plays the board, and how a device in Python
 answers what the chip does.
 
-Programs read pins through their ports. No peripheral with pins is modelled yet
-([`blocks.md`](blocks.md)); the chip `test`, which nobody makes, has blocks that stand in for
+Programs read pins through their ports. Of the peripherals with pins only the
+[UART/SIO](uart-sio.md) is modelled yet ([`blocks.md`](blocks.md)); the chip `test`, which nobody makes, has blocks that stand in for
 one, and `tests/test_pins.py` describes them.
 
 ## The level of a pin
@@ -112,8 +112,9 @@ none.
 
 Without `at`, a change happens at once. With it, it happens at exactly that picosecond, also in
 the middle of an instruction. Changes for the same time are made in the order in which they
-were given. If a peripheral does something at that time too, the board comes first. Up to 1,024
-changes can wait. A reset of the chip leaves the board's side and what waits alone.
+were given. If a peripheral does something at that time too, the board comes first; only the
+UART/SIO's receiver still samples [the level before](uart-sio.md#in-a-test). Up to 1,024 changes
+can wait. A reset of the chip leaves the board's side and what waits alone.
 
 ## Devices
 

@@ -43,8 +43,8 @@ is where MN702-00009 starts to describe the registers.
 | 16-bit PPG | stops | PCNTH1, PCNTL1, PDCRH1, PDCRL1, PCSRH1, PCSRL1, PDUTH1, PDUTL1 | 345 |
 | 16-bit reload timer | stops | TMCSRH1, TMCSRL1, TMRH1/TMRLRH1, TMRL1/TMRLRL1 | 370 |
 | Multi-pulse generator | stops | OPCUR, OPCLR, IPCUR, IPCLR, NCCR, TCSR, OPDBRH0, OPDBRL0, OPDBRH1, OPDBRL1, OPDBRH2, OPDBRL2, OPDBRH3, OPDBRL3, OPDBRH4, OPDBRL4, OPDBRH5, OPDBRL5, OPDBRH6, OPDBRL6, OPDBRH7, OPDBRL7, OPDBRH8, OPDBRL8, OPDBRH9, OPDBRL9, OPDBRHA, OPDBRLA, OPDBRHB, OPDBRLB, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR, TMBLR | 427 |
-| UART/SIO | stops | SMC10, SMC20, SSR0, TDR0, RDR0 | 477 |
-| UART/SIO baud rate | stops | PSSR0, BRSR0 | 490 |
+| UART/SIO | **built** in asynchronous mode; clocked mode (MD) and the clock output (SCKE) stop with `unbuilt-mode`, the external clock (CKS) with `reserved-setting`; [uart-sio.md](uart-sio.md) | SMC10, SMC20, SSR0, TDR0, RDR0 | 477 |
+| UART/SIO baud rate | **built** | PSSR0, BRSR0 | 490 |
 | I2C | stops | IBCR00, IBCR10, IBSR0, IDDR0, IAAR0, ICCR0 | 514 |
 | Flash control | stops | FSR2, FSR, SWRE0, FSR3, FSR4 | 563 |
 | Stored settings | **built**, but for a change of CRTDA, which stops with `unbuilt-mode` | CRTH, CRTL, CRTDA, WDTH, WDTL | 585 |
@@ -52,7 +52,7 @@ is where MN702-00009 starts to describe the registers.
 
 Also missing:
 
-- **interrupts from peripherals**: only the time-base timer raises a request yet;
+- **interrupts from peripherals**: only the time-base timer and the UART/SIO raise requests yet;
 - **the reset output**: no reset pulls PF2 low, as most do on a chip ([Pins](#pins));
 - **the reset pin**: the board can drive PF2, but that doesn't reset the chip. Use
   `Machine.reset("pin")`;
