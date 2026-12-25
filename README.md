@@ -1,8 +1,8 @@
 # f2mc8-emu
 
 A software emulator for the Fujitsu F2MC-8FX MB95630H series of 8-bit
-microcontrollers, for testing firmware on a PC. Fujitsu's own papers would call
-a program like this a simulator: it is software only and needs no hardware.
+microcontrollers, for testing firmware on a PC. Some vendors call a program like
+this a simulator: it is software only and needs no hardware.
 
 It was written to test firmware for an MB95F636K-based handset.
 
