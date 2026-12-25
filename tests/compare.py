@@ -349,8 +349,9 @@ class Pair:
         elif kind == 6:
             a = g.word()
             self.set("a", a)
-            self.set("t", (a, a ^ 0xFF00, a ^ 0x8000, a + 1 & 0xFFFF)[g.bits(2)]
-                     if g.bits(1) else g.word())
+            # Near A for comparisons, near -A for sums of 0.
+            near = (a, a ^ 0xFF00, a ^ 0x8000, a + 1, a - 1, -a, -a, -a - 1)[g.bits(3)]
+            self.set("t", near & 0xFFFF if g.bits(1) else g.word())
         elif kind == 7:
             self.set("sp", g.stack())
         elif kind == 8:
