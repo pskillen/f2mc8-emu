@@ -245,10 +245,8 @@ AROUND_IT = [
     Fault("P12 is driven high", CHIP, "{'1', 0xFF, 0x04}", "{'1', 0xFF, 0x00}"),
     Fault("reading a pin gives the data bit", PORT, "|| access->rmw)",
           "|| access->rmw || w != NULL)"),
-    Fault("a write to flash is lost without a word", ACCESS,
-          "    case F2MC8_MEM_FLASH:\n        w->reason = F2MC8_STOP_UNBUILT;\n"
-          "        return false;",
-          "    case F2MC8_MEM_FLASH:\n        return true;"),
+    Fault("a program can write flash like RAM", MACHINE, "F2MC8_MEM_FLASH | MAY_READ, size",
+          "F2MC8_MEM_FLASH | MAY_READ | MAY_WRITE, size"),
     Fault("log entries are stamped with extras in both counts", ACCESS,
           "entry->cycles = m->cycles;", "entry->cycles = m->cycles_with_extras;"),
     # Time
