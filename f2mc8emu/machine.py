@@ -314,7 +314,9 @@ class Machine:
         self.reg = Registers(self)
         self.ram = Memory(self)
         self.log: list[RegisterWrite | PinChange] = []
-        self._entries = (lib.LogEntry * _LOG_ROOM)()
+        self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
+        self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
+        self._records = None  # an iterator over the same as records, once they are made
         self._pins = {}  # the core's number: name
         self._names = {}  # address: register name, as found so far
         self._lowest_sp = None  # before the core's own count was last restarted
@@ -348,6 +350,7 @@ class Machine:
         """Reset the chip: "power-on" loses RAM, "pin" keeps it. Counts and the log go on."""
         if cause not in _RESETS:
             raise ValueError(f"cause must be 'power-on' or 'pin', not {cause!r}")
+        self._take_log()  # what an interrupted run left there
         stop = lib.Stop()
         self._library.f2mc8_reset(self._handle, _RESETS[cause], None, stop)
         self._started = stop.reason == lib.STOP_NONE
@@ -614,25 +617,39 @@ class Machine:
                     raise
                 raise ValueError(f"{self.chip} has no port pin {name!r}") from None
             found[number.value] = name
+        self._pins.update(found)
         for number in found:
             self._library.f2mc8_pin_record(self._handle, number, 1)
-        self._pins.update(found)
 
     def _take_log(self):
+        """Move the core's log to the end of self.log.
+
+        A KeyboardInterrupt may come between any two steps here. Whatever was left undone is
+        done by the next call, before anything else: nothing is lost, and nothing comes twice.
+        """
         if self.chip == "cpu":
             return
-        taken = ctypes.c_size_t(_LOG_ROOM)
-        size = ctypes.sizeof(lib.LogEntry)
-        while taken.value == _LOG_ROOM:
-            self._library.f2mc8_log_take(self._handle, self._entries, size, _LOG_ROOM, taken)
-            for entry in self._entries[: taken.value]:
-                stamps = (entry.cycles, entry.cycles_with_extras, _time(entry.time_ps), entry.pc)
-                if entry.kind == lib.LOG_PIN:
-                    level = None if entry.value == lib.RELEASED else entry.value
-                    self.log.append(PinChange(*stamps, self._pins[entry.id], level))
-                else:
-                    name = self._name(entry.addr)
-                    self.log.append(RegisterWrite(*stamps, entry.addr, name, entry.value))
+        while True:
+            if self._records is None:
+                if self._taken.value == 0:
+                    size = ctypes.sizeof(lib.LogEntry)
+                    self._library.f2mc8_log_take(
+                        self._handle, self._entries, size, _LOG_ROOM, self._taken
+                    )
+                if self._taken.value == 0:
+                    return
+                self._records = iter([self._record(e) for e in self._entries[: self._taken.value]])
+            # One step in C: it leaves the iterator either untouched or used up.
+            self.log.extend(self._records)
+            self._taken.value = 0
+            self._records = None
+
+    def _record(self, entry):
+        stamps = (entry.cycles, entry.cycles_with_extras, _time(entry.time_ps), entry.pc)
+        if entry.kind == lib.LOG_PIN:
+            level = None if entry.value == lib.RELEASED else entry.value
+            return PinChange(*stamps, self._pins[entry.id], level)
+        return RegisterWrite(*stamps, entry.addr, self._name(entry.addr), entry.value)
 
     # ---- Below ----
 

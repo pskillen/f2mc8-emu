@@ -2,6 +2,7 @@
 
 import ctypes
 import dataclasses
+import sys
 import unittest
 import unittest.mock
 
@@ -745,6 +746,72 @@ class LogTest(unittest.TestCase):
                 self.assertEqual(m.run_until(pc=pc).pc, pc)
                 self.assertEqual(m.instructions, before + 3)
                 self.assertEqual(len(m.log), self.FULL + 16)
+
+    def interrupt_the_taking(self, m, point):
+        """Run on, with an exception at one point while the log is taken. False: not reached.
+
+        A point is a bytecode instruction, the finest step at which Python can be interrupted.
+        """
+        points = 0
+        taking = Machine._take_log.__code__
+
+        def is_taking(frame):
+            while frame is not None and frame.f_code is not taking:
+                frame = frame.f_back
+            return frame is not None
+
+        def trace(frame, event, _):
+            nonlocal points
+            if event == "call":
+                if not is_taking(frame):
+                    return None
+                frame.f_trace_opcodes = True
+            elif event == "opcode":
+                points += 1
+                if points == point:
+                    raise KeyboardInterrupt
+            return trace
+
+        before = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            m.run(max_instructions=7)
+        except KeyboardInterrupt:
+            return True
+        finally:
+            sys.settrace(before)
+        return False
+
+    def test_an_interrupt_loses_and_doubles_nothing(self):
+        def started():
+            m = machine(store_dir(0x01, 0x03), store_dir(0x00, 0x03), store_dir(0x00, 0x00),
+                        jump(CODE + 3))
+            m.record_pins("P00", "P01")
+            m.log_register(0x00)
+            return m
+
+        # Few at a time, so that the taking goes round more than once.
+        with unittest.mock.patch("f2mc8emu.machine._LOG_ROOM", 4):
+            whole = started()
+            whole.run(max_instructions=7)
+            whole.run(max_instructions=3)
+            self.assertEqual(len(whole.log), 2 + 6 * 3)
+            for finish in ("run", "reset"):
+                point, reached = 0, True
+                while reached:
+                    point += 1
+                    m = started()
+                    reached = self.interrupt_the_taking(m, point)
+                    self.assertEqual(m.log, whole.log[: len(m.log)], point)
+                    if finish == "run":
+                        # An interrupt before the run starts leaves all of it to do.
+                        m.run(max_instructions=10 - m.instructions)
+                        self.assertEqual(m.log, whole.log, point)
+                    elif m.instructions == 7:
+                        m.reset()
+                        self.assertEqual(m.log[:14], whole.log[:14], point)
+                        self.assertEqual([entry.level for entry in m.log[14:]], [None, None])
+                self.assertGreater(point, 500)
 
     def test_run_until_isnt_disturbed_by_a_full_log(self):
         # Fill the log on the very way to the breakpoint: 4,097 writes in a row, then it.
