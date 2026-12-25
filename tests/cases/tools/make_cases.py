@@ -332,7 +332,7 @@ def single_byte_things():
     for op, name in ((0x80, "CLRI"), (0x90, "SETI"), (0x81, "CLRC"), (0x91, "SETC")):
         flag = "i" if op in (0x80, 0x90) else "c"
         def tw(r, j): r[flag] = (j + (op >> 4 & 1)) % 2 ^ 1
-        plain(op, lambda r, j: f"{name}: {flag.upper()} was {r[flag]}, nothing else moves", 2, tw)
+        plain(op, lambda r, j: f"{name}: {flag.upper()} was {r[flag]}, other flags stay, H is open", 2, tw)
     # PS to and from A
     pss = [(0, 0, 0, 0, 0, 0, 0, 0, 0), (31, 7, 1, 1, 3, 1, 1, 1, 1), (22, 5, 0, 1, 2, 0, 1, 0, 1), (9, 2, 1, 0, 1, 1, 0, 1, 0)]
     plain(0x70, lambda r, j: f"MOVW A,PS: PS is {Step(r, {}, b'').ps():04x}, T stays", 4,
@@ -353,7 +353,7 @@ def single_byte_things():
         us = [0x00FF, 0x7FFF, 0x0000] + ([0xFFFF] if k != "sp" else [])
         dsn = [0x0100, 0x8000, 0x0001] + ([0x0000] if k != "sp" else [])
         for op, vs, name in ((0xC0 | lo, us, "INCW"), (0xD0 | lo, dsn, "DECW")):
-            plain(op, lambda r, j: f"{name} {k.upper()}: from {vs[j]:04x}, no flag moves", len(vs),
+            plain(op, lambda r, j: f"{name} {k.upper()}: from {vs[j]:04x}, N, Z, V and C stay", len(vs),
                   lambda r, j: r.update({k: vs[j], "z": j % 2, "n": 1 - j % 2}))
     # register moves; the loaded value would set or clear Z and N if they were touched
     word = [0x0000, 0x8001, 0x7FFF]
