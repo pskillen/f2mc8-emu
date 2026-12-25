@@ -46,6 +46,16 @@ loop:   SETB 0x00:5
         MOV 0x00,#0x5A
         JMP loop
 """,
+    "scan": """
+        .org 0x9000
+start:  MOV A,#0xFF
+        MOV 0x0FC3,A            ; AIDRL: port 0 can be read
+loop:   MOV 0x01,#0x10          ; one column low after the other
+        MOV A,0x00
+        MOV 0x01,#0x20
+        MOV A,0x00
+        JMP loop
+""",
     "mixed": """
         .org 0x9000
 start:  MOVW SP,#0x0480
@@ -80,6 +90,9 @@ def speed(source):
     m = Machine(image=assemble(source + START))
     if source is PROGRAMS["mixed"]:
         m.ram[0x0100:0x0108] = bytes(8)
+    if source is PROGRAMS["scan"]:
+        for bit in range(8):
+            m.pin(f"P0{bit}").pull(1)  # pins with something on the board are followed
     began = time.process_time()
     m.run_for(cycles=HERTZ * SECONDS)
     return SECONDS / (time.process_time() - began)

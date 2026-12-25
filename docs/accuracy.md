@@ -159,7 +159,7 @@ the emulator's wrote them from the manuals alone, without sight of the code. The
 in the emulator, which is corrected. Where a page leaves a point open, or a time is rounded, some
 of their expected values were widened since; comments there say why.
 
-`make speed` measures how fast three programs run. It fails if one of them runs slower than
+`make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
 
 ## The chip around the processor
