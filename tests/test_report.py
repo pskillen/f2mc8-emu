@@ -53,6 +53,12 @@ class HalvesTest(unittest.TestCase):
         self.assertIn("assumption 14  How many cycles the known extras take (in every count",
                       str(m.report()))
 
+    def test_code_that_reads_ps(self):
+        save = "MOVW A,PS\nPUSHW A\nCLRI\nPOPW A\nMOVW PS,A"
+        for before, wanted in (("MOV A,#1", [1]), ("CMP A,#1", [2]), ("CLRC\nADDC A,#1", [])):
+            with self.subTest(before):
+                self.assertEqual(whats(called(f"{before}\n{save}")), wanted)
+
     def test_an_image_without_a_start(self):
         m = Machine(image=assemble(f".org {CODE}\nRET"))
         m.call(CODE, sp=0x0480)

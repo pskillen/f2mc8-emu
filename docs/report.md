@@ -43,7 +43,8 @@ this emulator lacks is in [`blocks.md`](blocks.md).
 
 ## In a test
 
-The second half is `unusual`, a tuple that is empty after an ordinary run. End a test with
+The second half is `unusual`, a tuple that is empty if there was nothing of the kind. End a
+test with
 
 ```python
 self.assertFalse(m.report().unusual)
@@ -62,6 +63,20 @@ and so still fails for anything else:
 ```python
 self.assertEqual([item.what for item in m.report().unusual], [5])
 ```
+
+**What that line leaves out.** It says nothing about the first half, and one assumption there
+can change a result: 15. If the code under test changes RP or DP, add
+
+```python
+self.assertNotIn(15, m.assumed)
+```
+
+It also says nothing about an image without a mode byte (13), which wouldn't start on a chip.
+
+**Code that reads PS**, to save it or to change a bank, relies on 1 or 2 each time, unless H
+comes straight from an addition or a subtraction. A test of such code expects that, with
+`[1]` or `[2]` in the place of `[5]` above. It then no longer notices a DAA or DAS that
+relies on the same assumption, so test decimal sums on a machine of their own.
 
 `what` is one of these:
 
@@ -84,9 +99,11 @@ the reason is `pc`.
 
 ## Which assumption goes where
 
-A warning that comes with every ordinary program is soon read by nobody. So an assumption
-is in the first half if ordinary programs rely on it, or if it can't make a wrong result
-look right. All others are in the second half, also when that is a nuisance at times.
+A warning that comes with nearly every program is soon read by nobody, but one that is
+missing can let a wrong result pass. So an assumption is in the second half if it can change
+what a program computes or does, also when sound programs rely on it at times, as with 1
+and 2. The first half has those that change only the count of cycles (11 and 14), an image
+that was never meant to start by itself (13), and one exception, 15.
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -110,13 +127,13 @@ Four of these were close:
 
 - **13** keeps a program from starting, but only until the test calls a routine or sets a
   register. From then on `run` runs the program as if it had started. So a wrong byte in an
-  image must be seen. That holds too if an image with one was loaded over later.
+  image must be seen, and the report goes on showing it when another image is loaded on top.
 - **15 can change a result**, unlike the others in the first half: on a chip with a delay,
   the instruction would use the old bank. But a warning in most real programs would teach
   people to ignore the second half. So the report always shows how often it was relied on,
   and a test that must not depend on it says `self.assertNotIn(15, m.assumed)`. A NOP after
   the change removes the doubt.
-- **1 and 2** also come from code that only saves PS and puts it back, where H rarely
+- **1 and 2** also come from sound code that only saves PS and puts it back, where H rarely
   matters. The emulator can't tell that from code that uses H, and a wrong decimal sum must
   not pass unseen, so they stay in the second half.
 - **1, 2, 3 and 12 with interrupts.** An interrupt entry stacks the whole PS, and so

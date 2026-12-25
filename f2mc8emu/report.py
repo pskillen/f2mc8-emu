@@ -60,8 +60,8 @@ class Unusual:
 class Report:
     """The state of a machine's counts when it was asked. `str` gives all of it as text.
 
-    `unusual` is empty after an ordinary run, so a test can end with
-    `self.assertFalse(m.report().unusual)`. All counts are since the machine was made, except
+    A test can end with `self.assertFalse(m.report().unusual)`; docs/report.md says what that
+    covers. Code that reads PS leaves assumption 1 or 2 there most of the time. All counts are since the machine was made, except
     lowest_sp, which starts again at a reset.
     """
 
