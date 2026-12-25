@@ -9,7 +9,8 @@ material.
 Name the source for every behaviour you add or change, in the code or its test
 and in the pull request. A source is one of:
 
-- a document number and page, such as "002-07004 p. 28";
+- a document number and page, such as "002-07004 p. 28", using the number printed
+  on the page, not the one a PDF viewer shows;
 - a measurement on a real chip: name the exact part, and say what you ran and
   what you saw.
 

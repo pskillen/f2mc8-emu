@@ -15,7 +15,7 @@ The emulator's behaviour is to be written from three published documents:
 
 They belong to their publishers. They are cited by document number and page, and
 are not copied, quoted or distributed here. Page numbers refer to the revisions
-above.
+above, and are the numbers printed on the pages, not the ones a PDF viewer shows.
 
 ## Tools
 
