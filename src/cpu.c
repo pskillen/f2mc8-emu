@@ -1254,6 +1254,8 @@ enum about_trouble { PASSED_OVER, ANNOUNCED, TOLD };
  */
 static bool is_held_up(f2mc8 *m, struct work *w, enum about_trouble trouble)
 {
+    if (m->pins.trouble)
+        f2mc8_let_answer(m, 0);
     if (m->reset_untold != NO_RESET) {
         tell_reset(m, w);
     } else if (f2mc8_log_is_full(m)) {
@@ -1295,6 +1297,7 @@ static void sleep_on(f2mc8 *m, struct work *w)
 int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop)
 {
     struct work w;
+    uint64_t begun;
 
     if (m == NULL || what > F2MC8_DO_INTERRUPT || !can_tell(info, stop))
         return F2MC8_E_ARG;
@@ -1302,6 +1305,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
         return F2MC8_E_ARG;
 
     m->paused = false;
+    begun = m->time_ps;
     memset(&w, 0, sizeof w);
     catch_up(m, &w);
     begin(&w);
@@ -1326,6 +1330,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
             next_instruction(m, &w);
     }
     reset_if_asked(m);
+    f2mc8_let_answer(m, begun);
     tell_step(&w, info);
     tell_stop(m, &w, w.reason, stop);
     return F2MC8_OK;
@@ -1446,6 +1451,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
 int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop *stop)
 {
     struct work w;
+    uint64_t begun;
     bool is_read, may, was_asleep;
 
     if (m == NULL || access == NULL || !f2mc8_can_give(stop) || cycles > LONGEST_ACCESS)
@@ -1459,6 +1465,7 @@ int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop
 
     m->paused = false;
     was_asleep = m->asleep;
+    begun = m->time_ps;
     memset(&w, 0, sizeof w);
     catch_up(m, &w);
     begin(&w);
@@ -1480,6 +1487,7 @@ int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop
     if (!was_asleep)
         f2mc8_wake(m);                 /* there is nobody to sleep */
     reset_if_asked(m);
+    f2mc8_let_answer(m, begun);
     tell_stop(m, &w, w.reason, stop);
     return F2MC8_OK;
 }

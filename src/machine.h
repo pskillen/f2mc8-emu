@@ -685,6 +685,12 @@ void f2mc8_forget_pin_trouble(f2mc8 *m);
 /* When the first change that waits is due, or NEVER, and that change made. */
 uint64_t f2mc8_board_due(const f2mc8 *m);
 void f2mc8_change_board(f2mc8 *m);
+/*
+ * At the end of a step. Whoever answers what the chip has done to its pins can do so only now. So a conflict
+ * that an event has begun inside the step, and that is still there, counts from now on. One that was there
+ * at `begun`, when the step began, has lasted.
+ */
+void f2mc8_let_answer(f2mc8 *m, uint64_t begun);
 /* What pins.trouble or pins.moved_first is about, for the end of a run. */
 uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w);
 /* The pin that it would name. */

@@ -43,7 +43,7 @@ METHODS = {
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
                     "tests.test_clocks_and_pins"],
     "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
-                    "tests.test_ctimer_from_the_manual"],
+                    "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -345,8 +345,8 @@ AROUND_IT = [
     Fault("a reset leaves the listeners", PINS,
           "    memset(p->listeners, 0, sizeof p->listeners);\n", ""),
     Fault("a conflict inside an instruction goes unnoticed", PINS,
-          "before == F2MC8_CONFLICT && p->clashed_since[pin] == f2mc8_now(m)",
-          "before == F2MC8_CONFLICT"),
+          "    } else if (p->clashed_since[pin] == f2mc8_now(m)) {",
+          "    } else if (level != F2MC8_CONFLICT) {"),
     Fault("a conflict that is over is told for ever", PINS,
           "            p->clashed &= ~MARK(pin);\n", "            (void)p;\n"),
     Fault("a conflict is told once, however long it lasts", PINS,
@@ -561,6 +561,9 @@ IN_THE_PORTS = [
 ]
 
 SEEN_FROM_C = [
+    Fault("whoever makes single steps can't answer an event inside one", CPU,
+          "    f2mc8_let_answer(m, begun);\n    tell_step(",
+          "    (void)begun;\n    tell_step("),
     Fault("a run that was held up at its start stops at its stop address", CPU,
           "m->paused = moved && (reason", "m->paused = (reason"),
     Fault("trouble with a pin comes before the change that a device waits for", CPU,
@@ -731,6 +734,19 @@ IN_THE_CLOCKS = [
 ]
 
 # The composite timers, whose tests aren't run for any other fault.
+# An event moves a pin inside an instruction, and a device answers at its end.
+WITH_A_DEVICE = [
+    Fault("a device's answer to an event comes too late in a program", CPU,
+          "        f2mc8_let_answer(m, 0);\n", "        (void)0;\n"),
+    Fault("a device's answer to an event comes too late on the bench", CPU,
+          "    f2mc8_let_answer(m, begun);\n    tell_stop(",
+          "    (void)begun;\n    tell_stop("),
+    Fault("a conflict from before an access is forgotten in it", PINS,
+          "p->clashed_since[pin] > begun ? m->time_ps : LASTED", "m->time_ps + 0 * begun"),
+    Fault("a conflict that was over is forgotten if another follows at once", PINS,
+          "        p->clashed_since[pin] = LASTED; ", "        (void)LASTED; "),
+]
+
 IN_THE_TIMERS = [
     Fault("a period has n + 1 counts", CTIMER,
           "        t->match += t->latch;",
@@ -946,7 +962,7 @@ FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
-FAULTS += [(fault, TIMERS) for fault in IN_THE_TIMERS]
+FAULTS += [(fault, TIMERS) for fault in IN_THE_TIMERS + WITH_A_DEVICE]
 
 
 class Broken(Exception):

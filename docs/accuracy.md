@@ -97,8 +97,9 @@ instruction cases or the comparison must catch each fault in the processor. Anot
 184 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45. The other tests must catch these.
-Another 57 are in the composite timers, and only the tests of these run against them.
-Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
+Another 61 are in the composite timers and in how a device answers them, and only the tests of the
+timers run against them.
+Another 12 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
 ```sh
@@ -172,6 +173,9 @@ nine states of the timers.
 They found no mistake in the count or the times. Three were changed to run here: two read the count
 in a way that no program can, and one had the noise filter stop, which p. 168 and 169 of the manual
 don't ask for.
+
+`tests/test_timers_and_pins.py` has the timers' outputs on a board: devices that answer them, a port
+that is read while a timer has its pin, pull-ups, and snapshots.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
