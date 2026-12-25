@@ -12,7 +12,7 @@ processor is in [`blocks.md`](blocks.md).
 | [Instruction cases](test-cases.md): 1,026 single steps with their expected results, written from the documents without sight of the emulator | `make check` | slips in the emulator | a misreading that the emulator and the cases share; whatever no case touches |
 | Comparison with a second model: random steps on both | `make check`, some seconds; `make compare`, 10 million steps | slips and misreadings that only one of the two has, in combinations nobody thought of | what both read wrongly in the same way, and errors in the documents |
 | Arithmetic: all products, quotients multiplied back, sums taken back, decimal sums | `make check` | wrong results and carries, whatever a document says | which register or flag a result belongs in |
-| Planted faults: 69 faults in the processor, one at a time | `make faults` | checks that can't see | kinds of fault that aren't on the list |
+| Planted faults: 82 faults in the processor, one at a time | `make faults` | checks that can't see | kinds of fault that aren't on the list |
 
 The first two rest on the same three documents ([NOTICE](../NOTICE.md)). If a document
 is wrong about a cycle count or an interrupt, everything above passes. Only
@@ -40,10 +40,10 @@ over FFFF, stacks at the ends of RAM and over 0078, code that overwrites itself.
 
 **Open points aren't skipped.** For each, a rule in the script names the entry of the
 [assumptions](assumptions.md) that settles it, and works out from its text what the
-core must do. The core must do exactly that and, except for the flag H and at an opcode
-that it refuses, mark the entry in the same step. The run prints how often each rule was used and how often it changed
-the second model's result. A point without a rule fails, and so does a long run in which
-a rule was never used. The rules that change a result are these:
+core must do. The core must do exactly that. It must also mark the entries of the rules
+that the step uses, and no others; only the marks for the flag H are left out. The run
+prints how often each rule was used and how often it changed the second model's result.
+A point without a rule fails, and so does a long run in which a rule was never used. The rules that change a result are these:
 
 | Rule | Assumption |
 |---|---|
@@ -60,10 +60,15 @@ python3 -m tests.compare --first 5000000    # other steps than those of `make co
 
 A run needs about 30 MB of memory for each part.
 
-Not compared: how the core marks assumptions about H, about a store into the next
-instruction, about a direct word at the edge of a bank and about new bank pointers;
-code at 0078, which the core refuses; and `f2mc8_run`, which runs many steps in one
-call. `make check` has tests of its own for these.
+Not compared: the marks for H (entries 1 and 2), which are given where H is used and rest
+on whichever earlier instruction left it, not on the step itself; code at 0078, which
+the core refuses; and `f2mc8_run`, which runs many steps in one call. `make check` has
+tests of its own for these.
+
+Where the second model names no doubt, the script works out from the entry's text when
+the core must mark it: a store into the next instruction (4), a direct word at the edge
+of a bank (10), new bank pointers (15), a RETI with SP = 0077, and a stack over 0078
+that leaves RP and DP as they were (both 9).
 
 ## Planted faults
 

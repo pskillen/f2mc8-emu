@@ -11,7 +11,8 @@ Both sides must agree on everything: kind, length, cycles, data accesses, regist
 memory, the request that is due, the totals. Where the documents leave a point open,
 RULES says which entry of docs/assumptions.md settles it, and the model's result is
 changed to what that entry says before the two are compared. So a rule never hides a
-difference: it says which value the core must have. A point without a rule fails.
+difference: it says which value the core must have. A point without a rule fails. The
+core must mark the entries of the rules that a step uses, and no others.
 """
 
 import argparse
@@ -31,9 +32,13 @@ MOST_FAILURES = 5
 
 PSH = 0x0078  # RP and DP as a byte of memory
 RETI = 0x30
-PUSHES = {0x31, 0x40, 0x41, *range(0xE8, 0xF0)}  # CALL, PUSHW, CALLV
+CALLS = {0x31, *range(0xE8, 0xF0)}  # CALL, CALLV
+PUSHES = CALLS | {0x40, 0x41}  # and PUSHW
 POPS = {0x20, 0x50, 0x51}  # RET, POPW
 INCW_DECW_A = (0xC0, 0xD0)
+MOVW_DIR = (0xC5, 0xD5)
+USE_DIRECT = {*range(0x05, 0xA0, 0x10), *MOVW_DIR, *range(0xA0, 0xC0)}
+USE_R0_TO_R7 = {opcode for opcode in range(0xE0) if opcode & 8 and not 0xA0 <= opcode < 0xC0}
 
 state_of = attrgetter(*REGISTERS)
 _memcmp = ctypes.CDLL(None).memcmp
@@ -91,7 +96,10 @@ def reti_over_psh(model, step, before):
 
 
 class Rule:
-    """Settles one open point as an entry of docs/assumptions.md says."""
+    """Settles one open point as an entry of docs/assumptions.md says.
+
+    Where the second model names no doubt, _unnamed finds the steps from the entry.
+    """
 
     def __init__(self, entry, title, settle, marked=True):
         self.entry = entry
@@ -100,7 +108,8 @@ class Rule:
         self.marked = marked  # the core marks the entry in the same step
 
 
-# H is marked when it is used, which is later, so those rules can't ask for a mark.
+# H is marked when it is used, which can be many steps later: not compared.
+H_ENTRIES = {1, 2}
 RULES = {
     "P004 h": Rule(1, "H after AND, OR, XOR, ROLC, RORC", keep_h, marked=False),
     "P005 h": Rule(1, "H after INCW and DECW of SP, IX, EP", keep_h, marked=False),
@@ -110,12 +119,17 @@ RULES = {
     "P003 a": Rule(5, "DAA outside its table", adjust_outside_the_table),
     "P002 a": Rule(6, "A and T after a division by zero", as_the_model),
     "wrap": Rule(8, "an address past either end of memory", as_the_model),
+    "ahead": Rule(4, "a store into the next two bytes of code", as_the_model),
     "P033 mem": Rule(9, "an interrupt entry that stacks over 0078", entry_over_psh),
     "P033 pc": Rule(9, "RETI that reads PC over 0078", reti_over_psh),
+    "same bank": Rule(9, "the same, but RP and DP don't change", as_the_model),
+    "reti 0077": Rule(9, "RETI with SP = 0077", as_the_model),
+    "dir edge": Rule(10, "a direct word at the edge of a bank", as_the_model),
     "P008 cycles": Rule(11, "the cycles of CMPW A", one_cycle),
     "P009 cycles": Rule(11, "the cycles of XCHW A,SP", one_cycle),
     "P032 accept": Rule(12, "a request right after an interrupt entry", as_the_model),
     "P006 start": Rule(13, "a mode byte other than 00", as_the_model),
+    "bank": Rule(15, "a new RP or DP in the very next instruction", as_the_model),
 }
 # Open together with the item that the rule is listed under.
 WITH = {
@@ -125,12 +139,38 @@ WITH = {
 STACK = {
     "entry": "interrupt entries",
     "reti": "RETI",
-    "ccr": "RETI with SP = 0077, where the model names no doubt",
     "other": "other stack instructions",
 }
 
 
-def rules_for(step):
+def _unnamed(step, before, code, moved):
+    """The rules for what the second model does without naming a doubt.
+
+    `code` is the instruction, `moved` says whether the one before it changed RP and DP.
+    """
+    if step.kind == "interrupt":
+        if any(access.addr == PSH for access in step.bus[2:-1]):
+            yield "same bank"
+        return
+    if step.kind != "instruction":
+        return
+    opcode, operand = step.opcode, code[1]
+    if opcode in INCW_DECW_A:
+        yield "incw a"
+    if opcode == RETI and any(access.addr == PSH for access in step.bus[1:]):
+        yield "reti 0077" if before["sp"] == 0x0077 else "same bank"
+    if opcode in MOVW_DIR and (operand == 0xFF or operand == 0x7F and before["dp"]):
+        yield "dir edge"
+    if opcode not in CALLS:
+        after = before["pc"] + step.length
+        if any(access.kind == "w" and (access.addr - after) & 0xFFFF < 2 for access in step.bus):
+            yield "ahead"
+    if (moved[0] and opcode in USE_R0_TO_R7
+            or moved[1] and opcode in USE_DIRECT and operand >= 0x80):
+        yield "bank"
+
+
+def rules_for(step, before, code, moved):
     """The rules that apply to a step of the model. KeyError if a point has none."""
     found = []
     for entry in step.open:
@@ -140,8 +180,10 @@ def rules_for(step):
             raise KeyError(key)
         if key not in found:
             found.append(key)
-    if step.opcode in INCW_DECW_A:
-        found.append("incw a")
+    for key in _unnamed(step, before, code, moved):
+        # The model names the doubt over 0078 only where it changes something.
+        if key != "same bank" or not {"P033 mem", "P033 pc"} & set(found):
+            found.append(key)
     if step.wrapped:
         found.append("wrap")
     return found
@@ -255,6 +297,7 @@ class Pair:
         self.core_memory = self.core._library.f2mc8_memory(self.core._handle)
         self.model_memory = ctypes.addressof(model_block)
         self.block = model_block  # keeps the address valid
+        self.moved = (False, False)  # RP and DP, by the instruction before
 
     def set(self, name, value):
         setattr(self.core, name, value)
@@ -263,6 +306,7 @@ class Pair:
     def forget(self):
         self.core.forget()
         self.model.forget()
+        self.moved = (False, False)
 
     def poke(self, addr, value):
         self.core.mem[addr] = value
@@ -315,8 +359,12 @@ class Pair:
         elif kind == 9:
             self.set("pc", g.word())
         elif kind == 10:
-            self.set("rp", g.bits(5))
-            self.set("dp", g.bits(3))
+            old = self.model.rp, self.model.dp
+            bank = self.model.pc >> 8 * g.bits(1) & 0xFF if g.bits(1) else g.bits(8)
+            self.set("rp", bank >> 3)
+            self.set("dp", bank & 7)
+            if old != (self.model.rp, self.model.dp):
+                self.moved = (False, False)  # new ones are no instruction's doing
         elif kind == 11:
             for name in "hnzvc":
                 self.set(name, g.bits(1))
@@ -365,7 +413,7 @@ def _in_io_area(addr):
     return addr < 0x0080 or 0x0F80 <= addr < 0x1000
 
 
-def take_step(pair, g, tally, totals):
+def take_step(pair, g, tally, totals, code):
     """Take one step on both and compare it. Raises Difference."""
     core, model = pair.core, pair.model
     values = state_of(model)
@@ -388,19 +436,20 @@ def take_step(pair, g, tally, totals):
     extras = core._info.extras
     model_said = wanted
 
-    for key in rules_for(wanted):
+    marks = set()
+    for key in rules_for(wanted, before, code, pair.moved):
         rule = RULES[key]
+        if rule.marked:
+            marks.add(rule.entry)
         old = state_of(model), wanted
         wanted = rule.settle(model, wanted, before)
         tally.used[key] += 1
         tally.changed[key] += old != (state_of(model), wanted)
-        # An undefined opcode is a step that the core didn't take, so it marks nothing.
-        happened = got.kind != "undefined"
-        if rule.marked and happened and rule.entry not in got.assumed:
-            raise Difference(f"the core doesn't mark assumption {rule.entry}: {rule.title}\n"
-                             f"    model: {_show_step(model_said)}")
-    if 8 in got.assumed and not wanted.wrapped:
-        raise Difference("the core marks assumption 8, and the model sees no address wrap")
+    if got.kind == "undefined":
+        marks.clear()  # the core didn't take the step, so it marks nothing
+    if set(got.assumed) - H_ENTRIES != marks:
+        raise Difference(f"assumptions: the core marks {sorted(set(got.assumed) - H_ENTRIES)}, "
+                         f"by the rules {sorted(marks)}\n    model: {_show_step(model_said)}")
 
     if _values(got) != _values(wanted) or got.bus != wanted.bus:
         raise Difference(f"core:  {_show_step(got)}\n    model: {_show_step(wanted)}")
@@ -412,6 +461,11 @@ def take_step(pair, g, tally, totals):
         addr = next(n for n in range(0x10000) if core.mem[n] != model.mem[n])
         raise Difference(f"memory at {addr:04x}: core {core.mem[addr]:02x}, "
                          f"model {model.mem[addr]:02x}\n    after {_show_step(got)}")
+
+    # RETI brings back the interrupted program's own RP and DP.
+    pair.moved = (False, False)
+    if got.kind == "instruction" and got.opcode != RETI:
+        pair.moved = (model.rp != before["rp"], model.dp != before["dp"])
 
     kind = got.kind
     tally.steps += 1
@@ -442,7 +496,7 @@ def take_step(pair, g, tally, totals):
         if kind == "interrupt":
             tally.stack["entry"] += 1
         elif got.opcode == RETI:
-            tally.stack["ccr" if before["sp"] == 0x0077 else "reti"] += 1
+            tally.stack["reti"] += 1
         elif got.opcode in PUSHES | POPS:
             tally.stack["other"] += 1
 
@@ -471,7 +525,7 @@ def run_case(pair, number, tally):
                 pair.set("pc", 0x9000 + g.bits(8))
             values, pc = state_of(pair.model), pair.model.pc
             code = bytes(pair.model.mem[(pc + n) & 0xFFFF] for n in range(3))
-            take_step(pair, g, tally, totals)
+            take_step(pair, g, tally, totals, code)
             if code[0] == 0x44 and pair.model.pc == pc:
                 pair.set("pc", (pc + 1) & 0xFFFF)
                 pair.forget()
