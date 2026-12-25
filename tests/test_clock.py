@@ -868,6 +868,16 @@ class SleepTest(unittest.TestCase):
             self.assertEqual(stop.reason, "time" if asleep else "instruction-limit")
             self.assertEqual(m.cycles_asleep > 0, asleep)
 
+    def test_a_refused_step_doesnt_sleep(self):
+        # A push writes the byte at the higher address first: SLP to STBC, and then the subclock
+        # to SYCC, which is refused.
+        m = Machine(image=program("MOVW SP,#0x0009\nMOVW A,#0x0040\nPUSHW A\nNOP"))
+        for _ in range(2):  # asleep, it would do nothing the second time
+            stop = m.run(max_instructions=3, max_ms=1)
+            self.assertEqual((stop.reason, stop.register, stop.pc),
+                             ("unbuilt-mode", "SYCC", 0x9006))
+        self.assertEqual(m.cycles_asleep, 0)
+
     def test_a_watchdog_and_a_sleep(self):
         # p. 103. The program sleeps for 2^23 cycles, 2.1 s, longer than any watchdog waits.
         source = """

@@ -638,6 +638,11 @@ def build(folder, fault=None, c_tests=()):
     return folder / "build/libf2mc8.so"
 
 
+def fails_an_assertion(result):
+    """An assertion in the library is a catch as well."""
+    return result.returncode == -signal.SIGABRT and "Assertion" in result.stderr
+
+
 def c_tests_catch(names, library):
     """The same for test programs, which build put next to the library."""
     for name in names:
@@ -648,9 +653,7 @@ def c_tests_catch(names, library):
             raise Broken(f"{name} didn't end: plant a fault that doesn't hang") from None
         if result.returncode == 0:
             continue
-        # An assertion in the library is a catch as well.
-        aborted = result.returncode == -signal.SIGABRT and "Assertion" in result.stderr
-        if not aborted and (result.returncode != 1 or not result.stderr):
+        if not fails_an_assertion(result) and (result.returncode != 1 or not result.stderr):
             raise Broken(f"{name} ended with {result.returncode}:\n{result.stderr[-2000:]}")
         return result.stderr
     return None
@@ -674,6 +677,8 @@ def catches(method, library):
     if result.returncode == 0:
         return None
     text = result.stdout + result.stderr
+    if fails_an_assertion(result):
+        return text
     # A tool that couldn't run hasn't caught anything.
     signs = ("cases differ",) if method == "comparison" else ("FAILED (",)
     if result.returncode != 1 or not any(sign in text for sign in signs):
