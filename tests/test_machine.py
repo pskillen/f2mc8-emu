@@ -1,5 +1,6 @@
 """The whole chip: memory areas, registers, stops, the log, pins and calls."""
 
+import copy
 import ctypes
 import dataclasses
 import gc
@@ -87,8 +88,32 @@ class StopTest(unittest.TestCase):
             m.run_for(cycles=1000)
         self.assertEqual(caught.exception.stop, stop)
         message = str(caught.exception)
-        self.assertIn(f"{reason} at PC {stop.pc:04x}: {text}", message)
+        self.assertTrue(message.startswith(f"{reason} at PC {stop.pc:04x}"), message)
+        self.assertIn(f": {text}", message)
         self.assertNotIn("\n", message)
+
+    def test_the_text_shows_the_instruction(self):
+        for code, start in (
+            (load(0x0004), "no-memory at PC 9000 (MOV A,ext(0x0004)): read of 0004"),
+            (store_dir(0x56, 1), "unbuilt at PC 9000 (MOV 0x56,#0x01): write of 01 to SMC10"),
+            (b"\xfc\xfe", "cycle-limit at PC 9000 (BNZ 0x9000): the limit"),
+            (b"\x44", "undefined-opcode at PC 9000: 44 isn't"),
+            (b"\x60\x00", "fetch-unwritten at PC 9000: code at 9002"),  # cut short
+            (jump(0x0200), "fetch-unwritten at PC 0200: code at 0200"),
+            (jump(0x0000), "fetch-forbidden at PC 0000: code at PDR0"),
+        ):
+            with self.subTest(start), self.assertRaises(StopError) as caught:
+                machine(code).run_until(pc=0xFFF0, max_cycles=100)
+            self.assertTrue(str(caught.exception).startswith(start), str(caught.exception))
+        # At the end of memory, and without a start.
+        m = Machine(image={0xFFFF: b"\x11"})
+        with self.assertRaisesRegex(StopError, "^not-started at PC [0-9a-f]{4}: "):
+            m.run_for(cycles=100)
+        m.reg.pc = 0xFFFF
+        with self.assertRaisesRegex(StopError, r"^divide-by-zero at PC ffff \(DIVU A\): "):
+            m.run_for(cycles=100)
+        again = copy.copy(StopError(m.run(max_cycles=1), "x", "y", "NOP"))
+        self.assertEqual(str(again), "divide-by-zero at PC ffff (NOP): y (instead of x)")
 
     def test_undefined_opcode(self):
         self.check(machine(b"\x44"), "undefined-opcode", "44 isn't an instruction",
@@ -817,7 +842,7 @@ class LogTest(unittest.TestCase):
             parts.call(CODE, sp=0x400)
         self.assertRegex(
             str(caught.exception),
-            r"^log-limit at PC \w{4}: m.log has reached its limit of 1 entries; go on after "
+            r"^log-limit at PC \w{4} \(MOV 0x00,#0x01\): m.log has reached its limit of 1 entries; go on after "
             r"m.log.clear\(\) or with a higher m.log_limit \(instead of returning from 9000\)$",
         )
         self.assertEqual(parts.reg.sp, 0x3FE)

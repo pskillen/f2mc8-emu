@@ -6,6 +6,7 @@ import weakref
 from dataclasses import dataclass
 
 from . import _library as lib
+from .asm import decode
 from .images import ImageError, read_image
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
@@ -38,17 +39,20 @@ class Stop:
 class StopError(Exception):
     """A run ended for another reason than the one asked for. `stop` has the details.
 
-    `what` says what happened, if there is more to say than `stop` knows.
+    `what` says what happened, if there is more to say than `stop` knows. `instruction` is the
+    one at PC, as text, or "" if there is none.
     """
 
-    def __init__(self, stop: Stop, instead_of: str = "", what: str = ""):
-        super().__init__(stop, instead_of, what)
+    def __init__(self, stop: Stop, instead_of: str = "", what: str = "", instruction: str = ""):
+        super().__init__(stop, instead_of, what, instruction)
         self.stop = stop
         self.instead_of = instead_of
         self.what = what
+        self.instruction = instruction
 
     def __str__(self):
-        text = f"{self.stop.reason} at PC {self.stop.pc:04x}: {self.what or _explain(self.stop)}"
+        where = f"{self.stop.pc:04x}" + (f" ({self.instruction})" if self.instruction else "")
+        text = f"{self.stop.reason} at PC {where}: {self.what or _explain(self.stop)}"
         return f"{text} (instead of {self.instead_of})" if self.instead_of else text
 
 
@@ -546,8 +550,21 @@ class Machine:
 
     def _expect(self, stop, reasons, wanted, what=""):
         if stop.reason not in reasons:
-            raise StopError(stop, wanted, what)
+            raise StopError(stop, wanted, what, self._instruction_at(stop))
         return stop
+
+    def _instruction_at(self, stop):
+        """The instruction that a run stopped at, as text, or "" if it isn't all there."""
+        if stop.opcode is None or stop.reason == "not-started":
+            return ""
+        data = b""
+        for addr, info in enumerate(self._mem_info(stop.pc, min(3, 0x10000 - stop.pc)), stop.pc):
+            is_memory = info & lib.MEM_KIND in (lib.MEM_RAM, lib.MEM_FLASH)
+            if not is_memory or not info & lib.MEM_WRITTEN:
+                break
+            data += self.ram.peek(addr)
+        found = decode(data, stop.pc) if data else None
+        return found.text if found and not found.is_data else ""
 
     def _stop(self, stop):
         reason = self._library.f2mc8_reason_name(stop.reason).decode("ascii")
