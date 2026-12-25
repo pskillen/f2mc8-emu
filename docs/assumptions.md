@@ -210,8 +210,8 @@ and titles below, and says which of them a test should worry about.
   (MN702-00009 p. 57-59). For the time-base timer p. 92 and 93 say it.
 - **Choice:** both start from 0 at the end of the waits, like the time-base timer.
 - **Why:** nothing says that they run through a reset.
-- **Marked when:** a watchdog on the sub-CR clock starts, by software or by hardware. The
-  prescaler has no user on these chips yet.
+- **Marked when:** a watchdog on the sub-CR clock starts, by software or by hardware, or
+  the UART/SIO's baud rate generator starts on one of the prescaler's outputs.
 - **Chip test:** let a hardware watchdog reset the chip again and again without feeding it,
   and measure from reset to reset: always two whole periods, if this is right.
 
@@ -397,6 +397,66 @@ and titles below, and says which of them a test should worry about.
 - **Marked when:** a program makes that change.
 - **Chip test:** clear bit 0 of SYSC right after a reset, and read PDRF and SYSC then. Do the
   same with the direction bit at 1, which drives the pin low.
+
+## Serial ports
+
+### 40. When the UART/SIO begins to send
+
+- **Open:** how long after a write to TDR0 the start bit begins. MN702-00009 p. 469 gives one
+  machine cycle until the byte is in the shift register. After that its two drawings show a short
+  gap without a number, much shorter than a bit. Nor does a page say whether there is a gap
+  between two bytes if the second one is waiting.
+- **Choice:** the start bit begins with the next pulse of the baud rate clock, of which a bit has
+  four, and is as long as any other bit. A waiting byte follows the last stop bit without a gap.
+- **Why:** the baud rate clock is the only one that this part has. The start bit in the drawings has
+  its full length, so its beginning can't be cut short by a counter that runs freely. For a
+  waiting byte, p. 468 has the register free again at the very end of the last bit.
+- **Marked when:** the UART/SIO begins a start bit.
+- **Chip test:** write bytes at different phases of the baud rate clock while another pin shows the
+  write, and measure up to the falling edge. Then keep the register full, and measure ten bytes.
+
+### 41. Where the UART/SIO samples a bit
+
+- **Open:** the exact places of the three samples whose majority makes a bit. MN702-00009 p. 467
+  has them in a drawing, but no numbers. The third one lies on the pulse of another clock, DSCLK,
+  which the drawing puts between two pulses of the baud rate clock.
+- **Choice:** as in the drawing. The low sample that completes a start bit is the third pulse after
+  the last high one; the first bit is sampled at the sixth pulse, halfway to the seventh, and at the
+  seventh, and each later bit four pulses after the one before. A level that changes at the very
+  moment of a pulse comes too late for it.
+- **Why:** the drawing on p. 466 agrees: it has the error flags a little after the middle of the stop
+  bit.
+- **Marked when:** the three samples of a bit aren't the same, so that a chip which looks somewhat
+  earlier or later could see another bit.
+- **Chip test:** send bytes with one short pulse of the wrong level at different places of a bit, and
+  see which of them change what is received.
+
+### 42. Settings of the UART/SIO that change in the middle of a byte
+
+- **Open:** what becomes of a byte that is being sent or received while the program writes SMC10,
+  PSSR0 or BRSR0. MN702-00009 p. 465, 468 and 478 warn of unpredictable operation after a
+  write to SMC10, and p. 491 wants the UART stopped before one to BRSR0.
+- **Choice:** the byte ends in the format in which it began. A new value in BRSR0 counts from the next
+  pulse of the baud rate clock on. A write to PSSR0 with BRGE at 1 starts the generator anew, and
+  one with BRGE at 0 stops it: the byte then waits, and goes on where it was.
+- **Why:** some rule is needed, and with this one the mark tells more than a stop would: the byte
+  can begin by itself just before the write.
+- **Marked when:** a program makes such a write while a byte is on its way.
+- **Chip test:** none is worth it. A program shouldn't do this.
+
+### 44. The first pulses of the UART/SIO's baud rate generator
+
+- **Open:** what the generator does while BRGE is 1 and BRSR0 still holds 00 or 01, which are not
+  for a UART (MN702-00009 p. 488 and 491). The order of work on p. 462 leads there: it sets the
+  prescaler first. Also when a new value in BRSR0 takes effect while the generator runs.
+- **Choice:** it counts 256 for 00, as in clocked mode (p. 470), and 1 for 01. A new value counts from
+  the next pulse on. With RXE or TXE at 1 as well, 00 and 01 stop the run with `reserved-setting`.
+- **Why:** the register is said to set the length of the counter's cycle, so a cycle that has begun
+  keeps its length.
+- **Marked when:** the generator starts with 00 or 01, or the value changes while it runs and no byte
+  is on its way.
+- **Chip test:** follow the order on p. 462, send a byte at once, and measure from the write
+  of BRSR0 to the start bit: up to 256 counts, if this is right.
 
 ## Slips in the documents
 

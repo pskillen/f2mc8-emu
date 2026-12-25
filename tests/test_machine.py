@@ -95,7 +95,7 @@ class StopTest(unittest.TestCase):
     def test_the_text_shows_the_instruction(self):
         for code, start in (
             (load(0x0004), "no-memory at PC 9000 (MOV A,ext(0x0004)): read of 0004"),
-            (store_dir(0x56, 1), "unbuilt at PC 9000 (MOV 0x56,#0x01): write of 01 to SMC10"),
+            (store_dir(0x60, 1), "unbuilt at PC 9000 (MOV 0x60,#0x01): write of 01 to IBCR00"),
             (b"\xfc\xfe", "cycle-limit at PC 9000 (BNZ 0x9000): the limit"),
             (b"\x44", "undefined-opcode at PC 9000: 44 isn't"),
             (b"\x60\x00", "fetch-unwritten at PC 9000: code at 9002"),  # cut short
@@ -185,14 +185,14 @@ class StopTest(unittest.TestCase):
                    pc=CODE + 3, addr=0x490, access="write", value=0x34)
 
     def test_unbuilt_write(self):
-        self.check(machine(store(0x0056, 0x12)), "unbuilt",
-                   "write of 12 to SMC10 (0056), which isn't modelled; log_register(0x0056)",
-                   pc=CODE + 2, addr=0x56, register="SMC10", access="write", value=0x12)
+        self.check(machine(store(0x0060, 0x12)), "unbuilt",
+                   "write of 12 to IBCR00 (0060), which isn't modelled; log_register(0x0060)",
+                   pc=CODE + 2, addr=0x60, register="IBCR00", access="write", value=0x12)
 
     def test_unbuilt_bit_instruction(self):
         # The read alone would pass, with a note. The write is what stops it.
-        self.check(machine(set_bit(0x56, 3)), "unbuilt", "write of 08 to SMC10",
-                   pc=CODE, addr=0x56, register="SMC10", access="write", value=0x08)
+        self.check(machine(set_bit(0x60, 3)), "unbuilt", "write of 08 to IBCR00",
+                   pc=CODE, addr=0x60, register="IBCR00", access="write", value=0x08)
 
     def test_unbuilt_with_unknown_reset_bits(self):
         self.check(machine(load(0x0072)), "unbuilt", "read of FSR (0072)",
@@ -310,25 +310,25 @@ class NoteTest(unittest.TestCase):
 
 class RegisterTest(unittest.TestCase):
     def test_reset_values_can_be_read_with_a_note(self):
-        m = machine(load(0x0FEF), load(0x0057), load(0x0042))
-        for value in (0x40, 0x20, 0x05):
+        m = machine(load(0x0FEF), load(0x0F9C), load(0x0042))
+        for value in (0x40, 0xFF, 0x05):
             m.run(max_instructions=1)
             self.assertEqual(m.reg.a & 0xFF, value)
         self.assertEqual(m.notes, {"unbuilt-read": 3})
 
     def test_writing_the_reset_value_is_allowed_without_a_note(self):
-        m = machine(store(0x0FEF, 0x40), store(0x0056, 0), load(0x0FEF))
+        m = machine(store(0x0FEF, 0x40), store(0x0060, 0), load(0x0FEF))
         self.assertEqual(m.run(max_instructions=4).reason, "instruction-limit")
         self.assertEqual(m.notes, {})
         m.run(max_instructions=1)
         self.assertEqual((m.reg.a & 0xFF, m.notes), (0x40, {"unbuilt-read": 1}))
 
     def test_a_register_that_was_changed_through_the_log_isnt_known_any_more(self):
-        m = machine(store(0x56, 1), store(0x56, 0), load(0x56), store(0x56, 0))
-        m.log_register(0x56)
+        m = machine(store(0x60, 1), store(0x60, 0), load(0x60), store(0x60, 0))
+        m.log_register(0x60)
         m.run(max_instructions=4)
         self.assertEqual(m.run(max_instructions=1).reason, "unbuilt")
-        m._library.f2mc8_unlog_register(m._handle, 0x56)
+        m._library.f2mc8_unlog_register(m._handle, 0x60)
         self.assertEqual(m.run(max_instructions=1).reason, "unbuilt")
         m.reg.pc += 3
         self.assertEqual(m.run(max_instructions=2).reason, "unbuilt")
@@ -439,7 +439,7 @@ class MemoryTest(unittest.TestCase):
     def test_refusals(self):
         m = Machine()
         for name, work, error, message in (
-            ("register", lambda: m.ram[0x0056], ValueError, r"SMC10 \(0056\) is a register"),
+            ("register", lambda: m.ram[0x0060], ValueError, r"IBCR00 \(0060\) is a register"),
             ("nothing", lambda: m.ram[0x0080], ValueError, "it is nothing on mb95f636k"),
             ("peek", lambda: m.ram.peek(0x048F, 2), ValueError, "0490 can't be read"),
             ("flash", lambda: m.ram.__setitem__(0x9000, 1), ValueError, "it is flash: use load"),
@@ -631,20 +631,20 @@ class CallTest(unittest.TestCase):
 
 class LogTest(unittest.TestCase):
     def test_register_writes(self):
-        m = machine(NOP, store_dir(0x56, 0x21), b"\xe4\x12\x34", b"\xd5\x56", load(0x56))
-        m.log_register(0x56, reads=0x99)
-        m.log_register(0x57)
+        m = machine(NOP, store_dir(0x60, 0x21), b"\xe4\x12\x34", b"\xd5\x60", load(0x60))
+        m.log_register(0x60, reads=0x99)
+        m.log_register(0x61)
         m.run(max_instructions=5)
         self.assertEqual(m.log, [
-            RegisterWrite(12, 15, 624_000_000, CODE + 1, 0x56, "SMC10", 0x21),
-            RegisterWrite(19, 26, 652_000_000, CODE + 7, 0x56, "SMC10", 0x12),
-            RegisterWrite(19, 26, 652_000_000, CODE + 7, 0x57, "SMC20", 0x34),
+            RegisterWrite(12, 15, 624_000_000, CODE + 1, 0x60, "IBCR00", 0x21),
+            RegisterWrite(19, 26, 652_000_000, CODE + 7, 0x60, "IBCR00", 0x12),
+            RegisterWrite(19, 26, 652_000_000, CODE + 7, 0x61, "IBCR10", 0x34),
         ])
         self.assertEqual((m.reg.a & 0xFF, m.notes), (0x99, {}))
 
     def test_a_bit_instruction_starts_from_reads(self):
-        m = machine(set_bit(0x56, 0))
-        m.log_register(0x56, reads=0x80)
+        m = machine(set_bit(0x60, 0))
+        m.log_register(0x60, reads=0x80)
         m.run(max_instructions=1)
         self.assertEqual([entry.value for entry in m.log], [0x81])
 
@@ -663,15 +663,15 @@ class LogTest(unittest.TestCase):
                 m.log_register(addr)
         for reads in (-1, 256, "1"):
             with self.subTest(reads), self.assertRaisesRegex(ValueError, "0 to 255"):
-                m.log_register(0x56, reads=reads)
+                m.log_register(0x60, reads=reads)
 
     def test_a_long_log_and_exact_limits(self):
         # Two writes and a jump, 4 + 4 + 4 cycles.
-        code = store_dir(0x56, 1), store_dir(0x57, 2), jump(CODE)
+        code = store_dir(0x60, 1), store_dir(0x61, 2), jump(CODE)
         whole, parts = machine(*code), machine(*code)
         for m in (whole, parts):
-            m.log_register(0x56)
-            m.log_register(0x57)
+            m.log_register(0x60)
+            m.log_register(0x61)
         stop = whole.run(max_instructions=30_000)
         self.assertEqual((stop.reason, len(whole.log)), ("instruction-limit", 20_000))
         for _ in range(300):
@@ -682,11 +682,11 @@ class LogTest(unittest.TestCase):
 
     def test_a_limit_reached_when_the_log_is_full(self):
         # The 4,097th write fills the log; it is instruction 8,193 and ends at cycle 32,772.
-        code = store_dir(0x56, 1), jump(CODE)
+        code = store_dir(0x60, 1), jump(CODE)
         for limit in ({"max_instructions": 8193}, {"max_cycles": 32772}):
             for more in (0, 1):
                 m = machine(*code)
-                m.log_register(0x56)
+                m.log_register(0x60)
                 limits = {name: value + more for name, value in limit.items()}
                 stop = m.run(**limits)
                 self.assertIn(stop.reason, ("instruction-limit", "cycle-limit"))
@@ -700,8 +700,8 @@ class LogTest(unittest.TestCase):
 
     def full_at_a_breakpoint(self):
         """The log gets full just as the program reaches the jump."""
-        m = machine(store_dir(0x56, 1), jump(CODE))
-        m.log_register(0x56)
+        m = machine(store_dir(0x60, 1), jump(CODE))
+        m.log_register(0x60)
         breakpoint = CODE + 3
         for _ in range(4096):
             self.assertEqual(self.raw_run(m, breakpoint).reason, lib.STOP_PC)
@@ -930,17 +930,17 @@ class LogTest(unittest.TestCase):
         # The address: the log gets full by a write in front of it, once each way.
         for write, wanted in ((4097, "pc"), (4098, "log-limit")):
             with self.subTest(wanted):
-                code = store_dir(0x56, 1) * write
+                code = store_dir(0x60, 1) * write
                 m = machine(code, NOP, log_limit=1)
-                m.log_register(0x56)
+                m.log_register(0x60)
                 stop = m.run(max_cycles=10**6, until_pc=CODE + 3 * write)
                 self.assertEqual((stop.reason, stop.trouble, stop.detail == 0, stop.pc),
                                  (wanted, False, wanted == "pc", CODE + 3 * 4097))
                 self.assertEqual(stop.opcode, m.ram[stop.pc])
         # An address that counts only with some SP, which is how a call ends.
         for sp, wanted in ((0x0400, "pc"), (0x03FE, "log-limit")):
-            m = machine(SP_0400, store_dir(0x56, 1) * 4097, NOP, log_limit=1)
-            m.log_register(0x56)
+            m = machine(SP_0400, store_dir(0x60, 1) * 4097, NOP, log_limit=1)
+            m.log_register(0x60)
             self.assertEqual(m._run(10**6, None, CODE + 3 + 3 * 4097, sp).reason, wanted)
         # Without a start there is nothing for a limit to end.
         m.reset()
@@ -949,8 +949,8 @@ class LogTest(unittest.TestCase):
         self.assertGreater(len(m.log), 1)
         self.assertEqual(m.run(max_cycles=100).reason, "not-started")
         # What the core stops for is reported as well, and the limit by the next run.
-        m = machine(store_dir(0x56, 1), b"\x44", log_limit=1)
-        m.log_register(0x56)
+        m = machine(store_dir(0x60, 1), b"\x44", log_limit=1)
+        m.log_register(0x60)
         self.assertEqual(m.run(max_cycles=100).reason, "undefined-opcode")
         self.assertEqual(m.run(max_cycles=100).reason, "log-limit")
         self.assertEqual(m.run_for(cycles=100, allow="log-limit").reason, "log-limit")
@@ -1040,8 +1040,8 @@ class LogTest(unittest.TestCase):
     def test_run_until_isnt_disturbed_by_a_full_log(self):
         # Fill the log on the very way to the breakpoint: 4,097 writes in a row, then it.
         count = 4097
-        m = machine(store_dir(0x56, 1) * count, NOP)
-        m.log_register(0x56)
+        m = machine(store_dir(0x60, 1) * count, NOP)
+        m.log_register(0x60)
         stop = m.run_until(pc=CODE + 3 * count)
         self.assertEqual((stop.pc, m.instructions, len(m.log)), (CODE + 3 * count, count, count))
 
@@ -1158,7 +1158,7 @@ class RecordTest(unittest.TestCase):
     def test_two_machines_do_not_affect_each_other(self):
         one, two = machine(store_dir(0x90, 1)), machine(store_dir(0x90, 1))
         before = everything(two)
-        one.log_register(0x56)
+        one.log_register(0x60)
         one.run(max_instructions=1)
         self.assertEqual(everything(two), before)
 

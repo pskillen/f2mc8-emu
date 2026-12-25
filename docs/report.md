@@ -49,6 +49,8 @@ Always true of this emulator:
   assumption 20  The time-base counter when its clock changes (not relied on)
   assumption 21  Several oscillators to wait for (not relied on)
   assumption 24  How soon a sleep begins and ends (not relied on)
+  assumption 40  When the UART/SIO begins to send (not relied on)
+  assumption 44  The first pulses of the UART/SIO's baud rate generator (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -126,7 +128,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
+the moment of an event or an interrupt (3, 12, 16 to 21, 24, 40 and 44).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -159,6 +161,10 @@ the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 | 27 Port register bits without a pin | second | the program sees bits that may not be there |
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
 | 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
+| 40 When the UART/SIO begins to send | first | a byte leaves earlier or later by a part of a bit; every program that sends rests on it |
+| 41 Where the UART/SIO samples a bit | second | another byte could be received; only a disturbed line or a wrong rate leads there |
+| 42 Settings of the UART/SIO that change in the middle of a byte | second | the byte could be lost or become another one, and the manual forbids it |
+| 44 The first pulses of the UART/SIO's baud rate generator | first | only what is sent or received right after the setup can move, by less than 256 counts |
 
 Some of these were close:
 

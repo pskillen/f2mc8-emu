@@ -84,7 +84,11 @@ enum assumption {
     ASSUME_BIT_WITHOUT_PIN = 27,
     ASSUME_RESET_PIN_LOW = 28,
     ASSUME_RESET_PIN_NOT_READY = 29,
-    ASSUMPTIONS = 30
+    ASSUME_SEND_START = 40,        /* 40 to 44: src/blocks/uartsio.c */
+    ASSUME_SAMPLES = 41,
+    ASSUME_CHANGE_IN_BYTE = 42,
+    ASSUME_BAUD_COUNTER = 44,
+    ASSUMPTIONS = 45
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
