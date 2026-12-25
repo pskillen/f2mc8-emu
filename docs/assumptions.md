@@ -20,7 +20,8 @@ are never reused.
   subtractions, and the flag lists (p. 237-244) leave it out.
 - **Choice:** it keeps its value.
 - **Why:** nothing describes a change, and a program that adjusts a sum after
-  storing something in between can only work this way.
+  storing something in between can only work this way. The examples of CLRI (p. 90) and
+  SETI (p. 201) support it a little: H is 0 before and after. None starts with H = 1.
 - **Marked when:** such an H is used: by DAA or DAS, or when PS is read or
   stacked whole. Two cases are free of doubt, because worked examples show them:
   DAA with H = 0 (p. 100 and 101) and DAS with H = 1 (p. 103). No example starts
@@ -159,8 +160,9 @@ are never reused.
 - **Why:** it is the simplest rule, and the mark shows where a program depends on
   it.
 - **Marked when:** an instruction other than a call writes to one of the two bytes
-  after itself. For some instructions the second of them is still unread, so the
-  mark errs on the safe side.
+  after itself. For some instructions the second of them is still unread. MOV dir,#d8
+  reads both only after its store (p. 253), so there the new bytes run without a doubt.
+  The mark errs on the safe side.
 - **Chip test:** code in RAM that overwrites the first and the second byte after
   the store.
 
@@ -219,14 +221,26 @@ numbered or marked.
 | Page | It says | Used |
 |---|---|---|
 | 16 | wrong vector addresses for interrupts 6 to 9 | FFEE, FFEC, FFEA and FFE8, as in 002-04627 p. 56 |
+| 16 | interrupt requests 22 and 23 are left to CALLV #6 and #7, in that order | FFCE is the vector of request 22 and of CALLV #7, FFCC that of request 23 and of CALLV #6, p. 15. Peripherals use both requests, 002-04627 p. 56 |
+| 20 | PUSHW A with A = 1234 stores 32 as the low byte | 34, as MOVW does in the drawing on p. 17 |
 | 28 | Z depends on the highest bit | Z is set when the result is 0, as for each instruction |
-| 44, 149 | MOVW A,PC leaves PC where it was | PC moves on, and A gets the next instruction's address, MN702-00009 p. 617 |
+| 33 | IL gets the new level before the interrupted instruction has ended | PS is stacked with the old IL, then IL is set, MN702-00009 p. 76 |
+| 44, 149 | the drawings for MOVW A,PC leave PC where it was, on p. 149 since a correction (p. 222) | PC moves on, and A gets the next instruction's address: the text under the drawing on p. 44 says so, and MN702-00009 p. 617 |
+| 64 | the example of BBS with bit 0 has opcode B0 | B8, p. 234 and 261 |
+| 66 | the example of BC is at F802 | at E802, where its PC points |
 | 77 | BP gives both outcomes for N = 1 | it branches when N is 0, p. 234 |
 | 84 | the high byte of a CALLV vector is at the odd address | at the even one, p. 15 and 42 |
 | 91-97, 190-194 | C is set by a carry in subtractions and comparisons | by a borrow, p. 239 and 241 |
 | 114 | DIVU divides by AL | by the whole of A, p. 45 and MN702-00009 p. 618 |
+| 116 | INC Ri adds to a word | to a byte, p. 117 |
+| 130 | MOV @A,T stores a word | one byte, TL, p. 254 |
+| 178 | PUSHW copies from memory to the register | from the register to memory, in the formula below it and on p. 256 |
+| 194 | SUBCW leaves its result in AL | in the whole of A, p. 231 |
+| 242 | C after DAA and DAS is the carry or borrow of the correction itself | C as in the tables on p. 100 and 103, where a C that was set stays set |
+| 253 | CMP dir,#d8 has three rows for its four cycles | four cycles, p. 95 and 233 |
 | MN702-00009 p. 7, 002-04627 p. 23 | direct bank 0 starts at 0090, so operands 80 to 8F with DP = 0 have no address | 0080 to 008F, p. 14 and 27 and MN702-00009 p. 613. The other pages leave these out because nothing can be there on this series: 002-04627 p. 20 prohibits access |
 | MN702-00009 p. 10 | C comes from bit 7 | from bit 15 for words, p. 28 |
+| MN702-00009 p. 79 | an interrupt entry leaves PS as it was | IL gets the level of the request, p. 76 there and p. 37 |
 | MN702-00009 p. 624 | PUSHW stores, then changes SP | SP is lowered first, p. 178 and 256 |
 
 Two more points need a second look at the pages, but are settled there:
