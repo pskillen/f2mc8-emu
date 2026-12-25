@@ -8,7 +8,7 @@ _LEVELS = {None: lib.RELEASED, 0: lib.LOW, 1: lib.HIGH}
 
 
 class Pin:
-    """One pin, from `Machine.pin`. docs/pins.md says how the two sides of a pin make its level.
+    """One pin, from `Machine.pin`. docs/board.md says how the two sides of a pin make its level.
 
     Levels are 0 and 1. `at` is a time as in `Machine.time_ps`, at which something happens
     exactly then, even inside an instruction; without it, it happens at once.

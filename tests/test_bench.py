@@ -1,5 +1,7 @@
 """The bench: accesses to registers without a program."""
 
+import contextlib
+import io
 import random
 import re
 import unittest
@@ -238,3 +240,56 @@ class BenchTest(unittest.TestCase):
                 call()
         with self.assertRaisesRegex(ValueError, "keeps no time"):
             Bench("cpu")
+
+    def test_two_registers_at_one_address(self):
+        bench = Bench()
+        self.assertEqual(bench.read("RDR"), bench.read("TDR"))
+
+
+class PageTest(unittest.TestCase):
+    """docs/bench.md, from which tests are written by people who have seen nothing else."""
+
+    def test_its_examples(self):
+        text = (Path(__file__).resolve().parent.parent / "docs/bench.md").read_text("utf-8")
+        blocks = re.findall(r"^```(\w+)\n(.*?)^```", text, re.M | re.S)
+        output = io.StringIO()
+        names = {"__name__": "example", "self": self, "register": "DDR0", "value": 1}
+        with contextlib.redirect_stdout(output):
+            for kind, code in blocks:
+                if kind == "python":
+                    names.setdefault("bench", Bench())
+                    exec(code, names)
+        self.assertEqual([("text", output.getvalue())], [b for b in blocks if b[0] == "text"])
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(names["PortTest"])
+        result = unittest.TestResult()
+        suite.run(result)
+        self.assertEqual((result.testsRun, result.failures, result.errors), (3, [], []))
+        for name in re.findall(r"tests\.test_example\.PortTest\.(\w+)", text):
+            self.assertTrue(hasattr(names["PortTest"], name))
+
+    def test_its_numbers(self):
+        bench = Bench("test")
+        self.assertEqual(bench.time_ps, 604_000_000)
+        # "The first edge of the machine clock divided by 8 comes one cycle after": slot 0 with
+        # the clock over 8 and a delay of 1.
+        bench.write("DLYLA", 1)
+        bench.write("SLOT0A", 0x80 | 3 | 1 << 3)
+        for cycles, count in ((1, 1), (7, 0), (1, 1)):
+            bench.idle(cycles)
+            self.assertEqual(bench.read("COUNTA"), count)
+        self.assertEqual(bench.read("SLOT0A", allow="reset"), 0x8B)
+        before = bench.time_ps
+        bench.reset("pin")
+        self.assertEqual(bench.time_ps - before, 256_000_000 + 7 * CYCLE)
+        bench.reset("power-on")
+        self.assertEqual(bench.time_ps - before, (256 + 576) * 10**6 + 14 * CYCLE)
+        self.assertEqual(bench.read("PDR0", allow="unbuilt-mode"), 0)
+
+    def test_a_register_that_isnt_modelled(self):
+        bench = Bench()
+        self.assertEqual(bench.read("TBTC"), 0)
+        self.assertEqual(bench.machine.notes, {"unbuilt-read": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

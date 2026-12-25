@@ -211,7 +211,8 @@ class Bench:
         self.machine = Machine(chip, **settings)
         self.machine._needs_time()
         found = [(self.machine._name(addr), addr) for addr in _REGISTER_AREAS]
-        self._addresses = {name: addr for name, addr in found if name}
+        # Two registers can share an address: RDR/TDR.
+        self._addresses = {name: addr for both, addr in found if both for name in both.split("/")}
 
     def write(self, register, value, *, cycles=0, allow=()) -> None:
         """Write a byte to a register, given by its name or address."""
@@ -273,7 +274,7 @@ class Bench:
     def _address(self, register):
         if type(register) is int and 0 <= register <= 0xFFFF:
             return register
-        if register not in self._addresses:
+        if type(register) is not str or register not in self._addresses:
             raise ValueError(f"{self.machine.chip} has no register {register!r}")
         return self._addresses[register]
 

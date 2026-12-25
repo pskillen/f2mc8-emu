@@ -6,7 +6,8 @@ page says what time is made of, in which order things happen, and what a test ca
 
 **So far no peripheral of the chip uses any of this:** none of them is modelled
 ([`blocks.md`](blocks.md)). The clocks, the timers and the serial ports come next. What works
-today is the time itself, `Machine.at`, and the interrupt level registers. The chip `test`,
+today is the time itself, `Machine.at`, [the board around the chip](board.md), and the
+interrupt level registers. The chip `test`,
 which nobody makes, has a block that books events and raises requests; this project's own
 tests use it, and `tests/test_time.py` describes it.
 
@@ -88,12 +89,15 @@ order of their times, and at the same time in the order in which they were given
 
 Between two instructions, in this order:
 
-1. The run ends if it has to: a full log, a limit of cycles, instructions or time, or a reset
-   that a block of the chip has caused.
+1. The run ends if it has to: a full log, trouble with a pin, a limit of cycles, instructions or
+   time, or a reset that a block of the chip has caused. [Devices](board.md#devices) have been
+   told by then what the chip has done to their pins.
 2. One step: an interrupt entry if a request is due, otherwise the end of the run if PC is at
    its address, otherwise one instruction.
-3. Every event of a block that was due before the end of that step, the earliest first. At
-   one time, events have a fixed order, which doesn't depend on which was booked first.
+3. Every event of a block that was due before the end of that step, and every change that the
+   board makes to a pin [at a given time](board.md#times), the earliest first. At one time the
+   board comes before the blocks, and their events have a fixed order, which doesn't depend on
+   which was booked first.
 4. The writes of that step to registers.
 5. The events that are due exactly at its end.
 

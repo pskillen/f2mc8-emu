@@ -1063,7 +1063,7 @@ class Machine:
         `device.on_pin(machine, change)` gets a PinChange, before the instruction after the one
         in which it came about. It can do anything with the machine but run or reset it, and
         what it does to a pin is there for that next instruction. Several devices are told in
-        the order in which they were attached. The changes are in `log` too. docs/pins.md has
+        the order in which they were attached. The changes are in `log` too. docs/board.md has
         more, also on what a device needs for `snapshot`.
         """
         if not callable(getattr(device, "on_pin", None)):
