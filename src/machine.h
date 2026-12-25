@@ -84,7 +84,8 @@ enum assumption {
     ASSUME_BIT_WITHOUT_PIN = 27,
     ASSUME_RESET_PIN_LOW = 28,
     ASSUME_RESET_PIN_NOT_READY = 29,
-    ASSUMPTIONS = 30
+    ASSUME_CRYSTAL_PINS = 46,      /* 30 to 44 are for other blocks */
+    ASSUMPTIONS = 47
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
@@ -334,6 +335,8 @@ struct f2mc8 {
     uint64_t taps[TAPS];
     uint64_t sub_cr_from;          /* when the sub-CR clock began to run steadily */
     bool sub_cr_on;
+    bool crystal_pins;             /* the main clock's pins are the oscillator's, not a port's */
+    bool crystal_needed;           /* and have to stay so: main clock mode is selected */
     bool instant;                  /* the access being made takes no time: see f2mc8_next_edge */
     bool deep_standby;             /* flash sleeps with the processor */
     uint64_t wake_ps;              /* when it will be awake, or NEVER: nothing has woken it */
@@ -562,7 +565,8 @@ enum clock_change {
     CLOCK_SUB_CR = 4,              /* it was switched on or off */
     CLOCK_MAIN_CR = 8,             /* it was trimmed, whether or not it is the source */
     CLOCK_SLEEP = 16,
-    CLOCK_AWAKE = 32
+    CLOCK_AWAKE = 32,
+    CLOCK_CRYSTAL_PINS = 64        /* the crystal got its pins, or lost them */
 };
 
 /*
@@ -573,6 +577,13 @@ void f2mc8_set_source(f2mc8 *m, enum source source, uint32_t halves, uint32_t di
 void f2mc8_trim_main_cr(f2mc8 *m, int32_t coarse, int32_t fine);       /* so many steps faster */
 void f2mc8_run_sub_cr(f2mc8 *m, bool on);
 void f2mc8_clear_timebase(f2mc8 *m);
+/*
+ * MN702-00009 p. 606: the block that has SYSC gives the crystal its pins, in write, or takes
+ * them back. The clock controller says whether main clock mode is selected or in use, and
+ * while it is they may not be taken. A reset takes them back, and nothing needs them then.
+ */
+void f2mc8_give_crystal_pins(f2mc8 *m, bool on);
+void f2mc8_need_crystal(f2mc8 *m, bool on);
 /* What trimming would make of the main CR clock, in Hz. It can be out of all reason. */
 int64_t f2mc8_trimmed(const f2mc8 *m, int32_t coarse, int32_t fine);
 /* The frequency of a source clock as it is trimmed now, doubled, as some come out halved. */

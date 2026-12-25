@@ -40,6 +40,7 @@ ASSUMPTIONS = {
     27: Assumption("Port register bits without a pin", False),
     28: Assumption("Data 0 for the reset pin while it can't output a reset", False),
     29: Assumption("The reset pin changes its function while its data bit is 0", False),
+    46: Assumption("A crystal without its pins", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it

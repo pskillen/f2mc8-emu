@@ -15,6 +15,7 @@
 #define SYSC_RESET    0xC3u
 #define SYSC_KEPT     0x03u        /* only a power-on resets these, p. 607 */
 #define SYSC_RESERVED 0x30u        /* always to be 0, p. 606 */
+#define SYSC_PFSEL    0x40u        /* 0: PF0 and PF1 are the crystal's */
 #define SYSC_RSTOE    0x02u
 
 struct ports {
@@ -169,6 +170,15 @@ __attribute__((noinline)) static bool admit_sysc(const f2mc8 *m, const struct po
         w->reason = F2MC8_STOP_RESERVED_SETTING;
         return false;
     }
+    /*
+     * No page says what becomes of a chip that loses its clock. It is refused from the time
+     * when main clock mode is selected, as the wait for the crystal can end before the write.
+     */
+    if ((value & SYSC_PFSEL) && m->crystal_pins && m->crystal_needed) {
+        w->detail = SYSC_PFSEL;
+        w->reason = F2MC8_STOP_UNBUILT_MODE;
+        return false;
+    }
     /* By p. 607 the reset pin's data bit is 1 before the pin changes hands. */
     for (n = 0; n < PORTS; n++) {
         const uint8_t moved = m->chip->own_pins(n, value) ^ m->chip->own_pins(n, s->sysc);
@@ -215,6 +225,7 @@ __attribute__((noinline)) static void set_up(f2mc8 *m, struct ports *s, struct w
             pull(m, s, n);
             look_at_reset_pin(w, s, n);
         }
+        f2mc8_give_crystal_pins(m, !(value & SYSC_PFSEL));
     }
 }
 

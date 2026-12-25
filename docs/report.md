@@ -159,6 +159,7 @@ the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 | 27 Port register bits without a pin | second | the program sees bits that may not be there |
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
 | 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
+| 46 A crystal without its pins | second | a program that waits for the main clock hangs, and most likely SYSC was forgotten |
 
 Some of these were close:
 

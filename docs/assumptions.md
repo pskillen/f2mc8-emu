@@ -398,6 +398,19 @@ and titles below, and says which of them a test should worry about.
 - **Chip test:** clear bit 0 of SYSC right after a reset, and read PDRF and SYSC then. Do the
   same with the direction bit at 1, which drives the pin low.
 
+### 46. A crystal without its pins
+
+- **Open:** what the main clock does while PF0 and PF1 are port pins, as after every reset.
+  MN702-00009 p. 606 has bit 6 of SYSC give them to the oscillator, and MOSCE in SYCC2 switch
+  that on. Pages 28 and 35, on SYCC and SYCC2, don't mention SYSC.
+- **Choice:** the crystal doesn't run. MRDY stays 0 and the old clock runs on. The wait begins
+  when the program has done both, in either order.
+- **Why:** the drawing in 002-04627 p. 12 has one signal for both: it lets the port have the
+  pins, or the oscillator. MRDY is 0 while an oscillation has stopped, p. 34.
+- **Marked when:** a program selects main clock mode or sets MOSCE while bit 6 is 1.
+- **Chip test:** set MOSCE with a crystal connected and SYSC untouched, and look at MRDY and at
+  the crystal.
+
 ## Slips in the documents
 
 These differ from other pages in a way that leaves no real doubt. They aren't

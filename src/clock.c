@@ -84,6 +84,7 @@ void f2mc8_start_clocks(f2mc8 *m)
     memset(m->taps, 0, sizeof m->taps);
     m->sub_cr_from = m->time_ps;
     m->sub_cr_on = true;
+    m->crystal_pins = m->crystal_needed = false;
     m->deep_standby = false;
 }
 
@@ -202,6 +203,21 @@ void f2mc8_run_sub_cr(f2mc8 *m, bool on)
     m->sub_cr_on = on;
     m->sub_cr_from = f2mc8_now(m);
     tell(m, CLOCK_SUB_CR, m->event_ps != NEVER);
+}
+
+void f2mc8_give_crystal_pins(f2mc8 *m, bool on)
+{
+    if (m->rehearsal || on == m->crystal_pins)
+        return;
+    assert(m->event_ps == NEVER && (on || !m->crystal_needed));
+    m->crystal_pins = on;
+    tell(m, CLOCK_CRYSTAL_PINS, false);
+}
+
+void f2mc8_need_crystal(f2mc8 *m, bool on)
+{
+    if (!m->rehearsal)
+        m->crystal_needed = on;
 }
 
 void f2mc8_clear_timebase(f2mc8 *m)

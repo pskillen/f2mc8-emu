@@ -114,11 +114,16 @@ static uint64_t cycles_to_wait(const struct state *s, uint32_t oscillator)
     }
 }
 
-/* The PLL runs on the main CR clock, and is waited for after that: p. 25. */
-static uint8_t waiting(const struct state *s)
+/*
+ * The PLL runs on the main CR clock, and is waited for after that: p. 25. The crystal can't
+ * begin before it has its pins, p. 606: assumption 46.
+ */
+static uint8_t waiting(const f2mc8 *m, const struct state *s)
 {
     uint8_t oscillators = s->enabled & (uint8_t)~s->ready;
 
+    if (!m->crystal_pins)
+        oscillators &= (uint8_t)~BIT(MAIN_CLOCK);
     if (!(s->ready & BIT(MAIN_CR_CLOCK)))
         oscillators &= (uint8_t)~BIT(PLL_CLOCK);
     return oscillators;
@@ -144,7 +149,7 @@ static void wait_for_next(f2mc8 *m, const struct use *u, struct state *s)
 {
     uint8_t oscillators;
 
-    while ((oscillators = waiting(s)) != 0) {
+    while ((oscillators = waiting(m, s)) != 0) {
         uint32_t first = 0;
 
         if (oscillators & (oscillators - 1))
@@ -176,6 +181,8 @@ static void stop_disabled(f2mc8 *m, struct state *s)
 {
     if (!(s->enabled & BIT(MAIN_CR_CLOCK)))
         s->ready &= (uint8_t)~BIT(PLL_CLOCK);
+    if (!m->crystal_pins)
+        s->ready &= (uint8_t)~BIT(MAIN_CLOCK);
     s->ready &= s->enabled;
     if (!(s->ready & BIT(SUB_CR_CLOCK)))
         f2mc8_run_sub_cr(m, false);
@@ -207,7 +214,15 @@ static void update(f2mc8 *m, const struct use *u, struct state *s)
         stop_disabled(m, s);
         wait_for_next(m, u, s);
     }
+    f2mc8_need_crystal(m, is_mode(s, MODE_MAIN));
     f2mc8_set_source(m, source_of(oscillator_of(s->mode)), halves_of(s), dividers[s->divider]);
+}
+
+/* A program has just asked for the main clock. Without the pins it never gets ready. */
+static void look_at_crystal_pins(f2mc8 *m, const struct state *s, bool asked)
+{
+    if (asked && !m->crystal_pins && (s->enabled & BIT(MAIN_CLOCK)))
+        f2mc8_assume(m, ASSUME_CRYSTAL_PINS);
 }
 
 /* The oscillator's BIT if it is on once a program has asked for that, or for off. */
@@ -281,7 +296,7 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
         return true;
     switch (reg) {
     case CLOCK_WATR:                   /* p. 31: not during the wait that it sets */
-        if (((value ^ s->watr) & MWT) && (waiting(s) & BIT(MAIN_CLOCK)))
+        if (((value ^ s->watr) & MWT) && (waiting(m, s) & BIT(MAIN_CLOCK)))
             return refuse(w, F2MC8_STOP_RESERVED_SETTING, (value ^ s->watr) & MWT);
         break;
     case CLOCK_PLLC:                   /* p. 29: not while the PLL is on */
@@ -366,10 +381,12 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
     case CLOCK_SYCC:
         s->divider = value & DIV;
         select_mode(m, s, (value & SCS) >> SCS_SHIFT);
+        look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);
         update(m, u, s);
         break;
     case CLOCK_SYCC2:
         enable(s, MAIN_CLOCK, value & MOSCE);
+        look_at_crystal_pins(m, s, value & MOSCE);
         enable(s, SUB_CR_CLOCK, value & SCRE);
         enable(s, MAIN_CR_CLOCK, value & MCRE);
         update(m, u, s);
@@ -402,12 +419,15 @@ static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
     update(m, u, s);
 }
 
-/* The oscillator that is waited for can have been trimmed. */
+/* The crystal can have got its pins or lost them, and the oscillator that is waited for can
+ * have been trimmed. */
 static void clock_changed(f2mc8 *m, const struct use *u, uint32_t what)
 {
     struct state *s = f2mc8_state(m, u);
     const uint64_t now = f2mc8_now(m);
 
+    if (what & CLOCK_CRYSTAL_PINS)
+        update(m, u, s);
     if (!(what & CLOCK_MAIN_CR) || s->waited == NOBODY)
         return;
     s->left -= (now - s->from) * s->twice_hz;
