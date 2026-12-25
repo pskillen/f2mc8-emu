@@ -411,11 +411,26 @@ class ErrorTest(unittest.TestCase):
             with self.subTest(text), self.assertRaisesRegex(AssemblyError, reason):
                 assemble(text)
 
+    def test_what_isnt_the_end_of_a_line(self):
+        """What comes after it would be lost if it followed a comment."""
+        for odd, shown in (("\r", "'\\r'"), ("\f", "'\\x0c'"), ("\v", "'\\x0b'"), ("\0", "'\\x00'"),
+                           ("\x1c", "'\\x1c'"), ("\x85", "'\\x85'"), ("\u2028", "'\\u2028'")):
+            for before in ("NOP ; a", "NOP"):
+                with self.subTest(shown, before=before):
+                    with self.assertRaises(AssemblyError) as caught:
+                        one(f"{before}{odd}RET\nNOP")
+                    error = caught.exception
+                    self.assertEqual(error.line, 2)
+                    self.assertEqual(
+                        error.reason, f"{shown} inside a line; lines end with LF or CR LF")
+                    self.assertTrue(str(error).isprintable())
+        self.assertEqual(assemble(".org 0\r\nNOP ; a\r\nRET\r"), {0: b"\x00\x20"})
+
     def test_line_and_text(self):
         """The same for an error found at once and for one that needs all names."""
         for wrong in ("MOV B,A", "MOV A,#300", "CALL gone"):
             with self.subTest(wrong), self.assertRaises(AssemblyError) as caught:
-                assemble(f"; one\r\n.org 0\r\n\x0c\n  here: {wrong}   ; why\r\n NOP")
+                assemble(f"; one\r\n.org 0\r\n\r\n  here: {wrong}   ; why\r\n NOP")
             error = caught.exception
             self.assertIsInstance(error, ValueError)
             self.assertEqual((error.line, error.text), (4, f"here: {wrong}"))

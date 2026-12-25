@@ -32,6 +32,8 @@ _LABEL = re.compile(r"([A-Za-z_]\w*)\s*:", re.ASCII)
 _CONSTANT = re.compile(r"([A-Za-z_]\w*)\s*=(.*)", re.ASCII)
 _INDEXED = re.compile(r"@\s*IX\s*([+-].*)", re.ASCII | re.IGNORECASE)
 _EXTENDED = re.compile(r"ext\s*\((.*)\)", re.ASCII | re.IGNORECASE)
+# What some programs take for the end of a line, so that code after it could look like a comment.
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 _TOKEN = re.compile(r"\s*(?:([0-9]\w*)|([A-Za-z_]\w*)|(<<|>>|[-+*/%&|^~()$]))", re.ASCII)
 
 
@@ -45,7 +47,8 @@ class AssemblyError(ValueError):
         self.reason = reason
 
     def __str__(self):
-        return f"line {self.line}: {self.text}: {self.reason}"
+        text = _CONTROL.sub(lambda found: ascii(found[0])[1:-1], self.text)
+        return f"line {self.line}: {text}: {self.reason}"
 
 
 class Program(dict):
@@ -311,6 +314,8 @@ def assemble(source: str) -> Program:
     number = 0
     try:
         for number, text in enumerate(lines, 1):
+            if odd := _CONTROL.search(text.removesuffix("\r")):
+                raise _Wrong(f"{ascii(odd[0])} inside a line; lines end with LF or CR LF")
             work.read(number, text.partition(";")[0].strip())
         memory = {}
         for number, addr, make in work.statements:

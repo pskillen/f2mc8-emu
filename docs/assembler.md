@@ -55,7 +55,8 @@ table:  .db 1, 2, 0x30
 ## Lines
 
 Each line has any number of labels, then one instruction, directive or constant, or nothing. A
-comment starts with `;`.
+comment starts with `;`. Lines end with LF or CR LF; any other control character but a tab is
+an error.
 
 | Written | Does |
 |---|---|
