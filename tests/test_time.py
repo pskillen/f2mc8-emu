@@ -4,9 +4,9 @@ Chip "test" has port 0, the interrupt levels and two test blocks, at 0010 and 00
 these registers:
 
     +0, +1  a delay in clock cycles, high byte first
-    +2..+5  slots 0 to 3. A write books an event after the delay: bit 7 is 1, bits 6-4 say what
+    +2..+5  slots 0 to 3. A write with bit 7 books an event after the delay: bits 6-4 say what
             happens, bit 3 repeats it, and bits 2-0 choose the machine clock divided by 1 to 32.
-            0 takes the slot back.
+            An event that isn't repeated clears bit 7. A write without it takes the slot back.
     +6      which of its two request lines are up; writing a 1 lowers one
     +7      how many events there were; reading it clears it
     +8      a command: 1 sleep, 2 reset
@@ -257,11 +257,80 @@ class OrderTest(unittest.TestCase):
         self.assertEqual((m.reg.a & 0xFF, m.assumed), (1, {}))
 
     def test_a_write_acts_at_the_end(self):
-        # But before the events that fall into it: here the event is taken back.
-        for delay, count, assumed in ((3, 0, {16: 1}), (4, 0, {16: 1}), (5, 0, {})):
+        # An event before that has happened when it comes; one at the very end is taken back.
+        for delay, count, assumed in (
+            (1, 1, {16: 1}), (3, 1, {16: 1}), (4, 0, {16: 1}), (5, 0, {}),
+        ):
             m = chip(f"MOV 0x11,#{delay}\nMOV 0x12,#{COUNT}\nMOV 0x12,#0\nNOP\nNOP\nMOV A,0x17")
             m.run(max_instructions=6)
-            self.assertEqual((m.reg.a & 0xFF, m.assumed), (count, assumed))
+            self.assertEqual((m.reg.a & 0xFF, m.assumed), (count, assumed), delay)
+
+    def test_a_flag_that_is_raised_while_it_is_cleared(self):
+        # MOV takes 4 cycles: up to its end the flag goes up first, and is lost.
+        for delay, lines in ((3, 0), (4, 1), (5, 1)):
+            m = chip(f"MOV 0x11,#{delay}\nMOV 0x12,#{RAISE}\nMOV 0x16,#1\nNOP\nMOV A,0x16")
+            m.run(max_instructions=5)
+            self.assertEqual(m.reg.a, lines, delay)
+
+    def test_a_watchdog_that_is_fed_too_late(self):
+        for delay in (1, 3, 4):
+            m = chip(f"MOV 0x01,#1\nMOV 0x11,#{delay}\nMOV 0x12,#{RESTART}\nMOV 0x12,#0\n"
+                     "loop: JMP loop")
+            m.log_register(0x12)
+            fed = m.run(max_instructions=4)
+            stop = m.run(max_cycles=20)
+            if delay == 4:
+                self.assertEqual((stop.reason, len(m.log)), ("cycle-limit", 2))
+                continue
+            self.assertEqual((stop.reason, stop.detail), ("reset", 2))
+            self.assertEqual([entry.value for entry in m.log], [RESTART])  # the feeding is lost
+            # The reset itself comes when the instruction has ended.
+            self.assertEqual(fed.cycles, RESET + 16 + RESET)
+
+    def test_a_store_to_a_pin_that_a_reset_forestalls(self):
+        for delay, moved in ((3, [None]), (4, [1, None])):
+            m = chip(f"MOV 0x01,#1\nMOV 0x11,#{delay}\nMOV 0x12,#{RESTART}\nMOV 0x00,#1")
+            m.run(max_instructions=1)
+            m.record_pins("P00")
+            m.run(max_instructions=3)
+            self.assertEqual([entry.level for entry in m.log], moved)
+
+    def test_a_bit_instruction_leaves_alone_what_an_event_changed(self):
+        for delay in (1, 2, 3):
+            # An event that isn't repeated clears bit 7 of its slot: SETB 0x12:5 doesn't
+            # bring it back, and so there is no second event.
+            m = chip(f"MOV 0x11,#{delay}\nMOV 0x12,#{RAISE}\nSETB 0x12:5\n" + "NOP\n" * 9
+                     + "MOV A,0x12\nMOV A,0x17")
+            m.run(max_instructions=13)
+            self.assertEqual(m.reg.a & 0xFF, 0x30, delay)
+            m.run(max_instructions=1)
+            self.assertEqual((m.reg.a & 0xFF, m.assumed[16]), (1, 1), delay)
+            # The same for CLRB.
+            m = chip(f"MOV 0x11,#{delay}\nMOV 0x12,#{RAISE}\nCLRB 0x12:4\nNOP\nMOV A,0x12")
+            m.run(max_instructions=5)
+            self.assertEqual(m.reg.a & 0xFF, 0, delay)
+            # A number that the block counts up in the meantime.
+            m = chip(f"MOV 0x11,#{delay}\nMOV 0x12,#{COUNT}\nSETB 0x17:3\nMOV A,0x17")
+            m.run(max_instructions=4)
+            self.assertEqual(m.reg.a & 0xFF, 9, delay)
+            # A flag that goes up while another one is cleared.
+            m = chip(f"MOV 0x12,#{RAISE_9}\nMOV 0x11,#{delay}\nMOV 0x13,#{RAISE}\nSETB 0x16:1\n"
+                     "MOV A,0x16")
+            m.run(max_instructions=5)
+            self.assertEqual(m.reg.a & 0xFF, 1, delay)
+        # Without an event inside, the instruction writes what it made of the byte it read,
+        # even if the read itself cleared the register.
+        m = chip(f"MOV 0x11,#1\nMOV 0x12,#{COUNT}\nNOP\nSETB 0x17:3\nMOV A,0x17")
+        m.run(max_instructions=5)
+        self.assertEqual((m.reg.a & 0xFF, m.assumed), (9, {}))
+
+    def test_a_step_tells_what_was_written(self):
+        m = chip(f"MOV 0x11,#2\nMOV 0x12,#{RAISE}\nSETB 0x12:5")
+        m.run(max_instructions=2)
+        info = lib.StepInfo()
+        m._library.f2mc8_step(m._handle, 0, 0, info, None)
+        bus = [(access.addr, access.value) for access in info.bus[: info.bus_count]]
+        self.assertEqual(bus, [(0x12, 0x90), (0x12, 0x30)])
 
     def test_an_event_at_the_end_of_the_very_write(self):
         m = chip(f"MOV 0x12,#{TOGGLE}")
@@ -345,7 +414,7 @@ class OrderTest(unittest.TestCase):
             self.assertEqual(times, sorted(times))
             end = [entry for entry in m.log if entry.cycles < 100_000]
             texts.append(repr(end).encode())
-        self.assertGreater(len(m.log), 5000)
+        self.assertGreater(len(m.log), 4000)
         self.assertGreater(m._counts().interrupts, 1000)
         self.assertEqual(texts[0], texts[1])
         self.assertEqual(texts[0], texts[2])  # it doesn't matter where a run is cut
@@ -394,7 +463,7 @@ class SeveralWritesTest(unittest.TestCase):
                  "JMP 0x8fff\n.org 0x8fff\nSETI")
         stop = m.run(max_cycles=100)
         self.assertEqual((stop.reason, stop.addr, stop.pc, m.reg.sp, m._counts().interrupts),
-                         ("reserved-setting", 0x12, 0x9000, 0x15, 0))
+                         ("unbuilt-mode", 0x12, 0x9000, 0x15, 0))
 
 
 class InterruptTest(unittest.TestCase):

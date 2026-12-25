@@ -300,7 +300,6 @@ void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
             m->changed[SLOT(addr)] = true;
         m->mem[addr] = value;
     }
-    w->touched |= 1u << reg->use;
     if (use->block->write != NULL)
         use->block->write(m, use, w, reg->reg, value);
 }

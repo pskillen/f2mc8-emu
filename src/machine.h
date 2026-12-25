@@ -89,6 +89,10 @@ enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
  *   It judges the state that the access will meet: where one instruction makes several
  *   accesses, that is the state after those before it, which src/access.c sees to by
  *   making them on trial. So admit may look at any other register of its use.
+ * - admit judges by the value, and by state that only a program changes. Events come
+ *   between its yes and the write, and a bit instruction puts its bit into what they have
+ *   left: an event must never make refused what was allowed. So a bit that the block
+ *   itself clears, such as the end of a single run, has to be allowed both ways.
  *   It refuses what isn't built with unbuilt-mode and the bits at fault in
  *   w->detail, and what a manual forbids with reserved-setting. Nothing is stored
  *   and ignored.
@@ -122,8 +126,9 @@ struct block {
     /* What a read does besides giving a value. */
     void (*read)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg);
     /*
-     * Called when the instruction has ended, for each of its writes in order. Also
-     * for a register that isn't built, if the program was allowed to write it.
+     * Called when the instruction has ended, for each of its writes in order, after the
+     * events that were due before that. Also for a register that isn't built, if the
+     * program was allowed to write it.
      */
     void (*write)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value);
     /* What it booked in this slot is due. due_ps can be before the present time. */
@@ -266,7 +271,6 @@ struct work {
     f2mc8_step_info info;
     uint64_t noted;                /* bit n: trouble n was met and passed over */
     uint32_t touched;              /* bit n: use n of the chip had a register read or written */
-    uint32_t log_start;            /* the length of the log before the step */
     uint32_t late;                 /* writes in info.bus that are still to be made */
     /* Accesses to registers that may happen, and that later ones of the step come after: */
     uint32_t earlier_count;
@@ -315,8 +319,8 @@ static inline void f2mc8_pass(f2mc8 *m, uint64_t cycles)
 
 /* The clocks as a reset leaves them, once their oscillators run steadily. */
 void f2mc8_start_clocks(f2mc8 *m, uint32_t cause);
-/* Hands out everything that is due, and puts the step's log entries in order. */
-void f2mc8_deliver(f2mc8 *m, struct work *w);
+/* Hands out everything that is due by then, the earliest first. */
+void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps);
 /* Forgets all events and requests. */
 void f2mc8_drop_events(f2mc8 *m);
 /*

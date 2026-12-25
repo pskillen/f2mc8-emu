@@ -192,6 +192,55 @@ static void try_pairs(const char *chip, f2mc8 *m)
     }
 }
 
+/*
+ * Events come between admit's yes and the write. They must leave everything allowed that
+ * was, also what a bit instruction then makes of the register's new content.
+ */
+static void try_events(const char *chip, f2mc8 *m)
+{
+    static f2mc8 before, after;
+    uint32_t random = 43, happened = 0, n;
+
+    for (n = 0; n < 200; n++) {
+        struct work w;
+        uint32_t slot, i;
+
+        copy(&before, m);
+        stir(&before, &random);
+        if (before.next_due == NEVER)
+            continue;
+        copy(&after, &before);
+        memset(&w, 0, sizeof w);
+        while (after.time_ps < before.next_due)
+            f2mc8_doze(&after, &w, NEVER, UINT64_MAX);
+        happened++;
+        for (slot = 0; slot < REGISTERS; slot++) {
+            const uint16_t addr = (uint16_t)SLOT_ADDRESS(slot);
+            const char *name = f2mc8_register_name(m, addr);
+
+            if (!is_built(m, slot))
+                continue;
+            for (i = 0; i < 0x100 + 16; i++) {
+                const uint8_t bit = (uint8_t)(1u << (i & 7));
+                uint8_t old = (uint8_t)i, new = (uint8_t)i;
+                struct work one, two;
+
+                if (i >= 0x100) {
+                    old = f2mc8_peek_special(&before, addr, true);
+                    new = f2mc8_peek_special(&after, addr, true);
+                    old = i & 8 ? old | bit : (uint8_t)(old & ~bit);
+                    new = i & 8 ? new | bit : (uint8_t)(new & ~bit);
+                }
+                memset(&one, 0, sizeof one);
+                memset(&two, 0, sizeof two);
+                CHECK(!f2mc8_admit_write(&before, &one, addr, old) ||
+                      f2mc8_admit_write(&after, &two, addr, new), name, old);
+            }
+        }
+    }
+    CHECK(strcmp(chip, "test") != 0 || happened > 100, "events", happened);
+}
+
 /* ---- A chip ---- */
 
 /* A power-on sets every byte of the state, whatever was there. */
@@ -245,6 +294,7 @@ static void try_chip(const char *chip)
         }
     }
     try_pairs(chip, m);
+    try_events(chip, m);
     f2mc8_destroy(m);
 }
 

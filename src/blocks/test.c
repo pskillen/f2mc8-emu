@@ -14,7 +14,7 @@ struct state {
     uint8_t driven, level;         /* pins, one for each slot */
 };
 
-/* A setting. 0 is a slot that waits for nothing. */
+/* A setting. The block clears BOOKED when an event was the last one. */
 #define CLOCK    0x07u
 #define REPEATS  0x08u
 #define ACTION   0x70u
@@ -63,14 +63,14 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
 
     if (access->kind != F2MC8_WRITE)
         return true;
-    if (reg >= TEST_SLOT_0 && reg < TEST_LINES && value != 0) {
+    if (reg >= TEST_SLOT_0 && reg < TEST_LINES) {
         w->reason = F2MC8_STOP_RESERVED_SETTING;
-        if (!(value & BOOKED) || (value & CLOCK) > MCLK_32) {
-            w->detail = value;
+        if ((value & CLOCK) > MCLK_32) {
+            w->detail = value & CLOCK;
             return false;
         }
         /* Without a delay only the end of this very instruction is left. */
-        if (word(s->delay) == 0 && (value & (CLOCK | REPEATS))) {
+        if ((value & BOOKED) && word(s->delay) == 0 && (value & (CLOCK | REPEATS))) {
             w->detail = value & (CLOCK | REPEATS);
             return false;
         }
@@ -143,10 +143,10 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
         s->setting[reg] = value;
         s->reload[reg][0] = s->delay[0];
         s->reload[reg][1] = s->delay[1];
-        if (value == 0)
-            f2mc8_cancel(m, u, reg);
-        else
+        if (value & BOOKED)
             book(m, u, s, reg);
+        else
+            f2mc8_cancel(m, u, reg);
         break;
     }
 }
@@ -161,7 +161,7 @@ static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
     if (s->setting[slot] & REPEATS)
         book(m, u, s, slot);
     else
-        s->setting[slot] = 0;
+        s->setting[slot] &= (uint8_t)~BOOKED;
     switch (action) {
     case RAISE_0:
     case RAISE_1:

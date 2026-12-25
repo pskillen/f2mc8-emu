@@ -93,19 +93,34 @@ Between two instructions, in this order:
    that a block of the chip has caused.
 2. One step: an interrupt entry if a request is due, otherwise the end of the run if PC is at
    its address, otherwise one instruction.
-3. Every event of a block that was due by the end of that step, the earliest first. At
+3. Every event of a block that was due before the end of that step, the earliest first. At
    one time, events have a fixed order, which doesn't depend on which was booked first.
-4. The new log entries are sorted by time. At one time the instruction's own come first.
+4. The writes of that step to registers.
+5. The events that are due exactly at its end.
 
-An instruction reads registers as they were when it began, and its writes to registers act
-at its end. An event inside it is handed out after that, but acts at its own time: a
-pin moves then and is logged with that time, and the next event is counted from it. The entry's
-`cycles` are those at the end of the instruction all the same, and its `pc` is the next
-instruction.
+So an instruction reads registers as they were when it began. If the read does something
+besides, such as clearing a flag, that is done at once, and an event inside the instruction
+can set the flag again. Its writes to registers act at its end, after such an event.
 
-So an instruction that reads a register of a block can miss something that the block did
-while it ran. On a chip that depends on the cycle in which it reads. The step is then marked as
-[assumption 16](assumptions.md).
+An event acts at its own time: a pin moves then and is logged with that time, and the next
+event is counted from it. The entry's `cycles` are those at the end of the instruction all the
+same, and its `pc` is the next instruction.
+
+What that means for a program:
+
+- **A flag that goes up while an instruction clears it is lost**, unless it goes up at the
+  very end.
+- **A watchdog that is fed too late resets the chip**, even if it is late by one cycle and the
+  feeding instruction had begun in time. The instruction's writes to registers are then lost;
+  those to RAM are not.
+- **A bit instruction can't bring back what an event has changed.** SETB and CLRB read a
+  register and write it back. If its block has done something in between, they change their bit
+  in what the register holds by then. On a chip the write comes one cycle after the read
+  (002-07004 p. 250), so it could go wrong there, but rarely.
+- **A read can miss** what the block did while the instruction ran.
+
+On a chip all this depends on the cycle in which the instruction reads or writes. The step is
+then marked as [assumption 16](assumptions.md).
 
 The same program with the same settings always gives the same log.
 

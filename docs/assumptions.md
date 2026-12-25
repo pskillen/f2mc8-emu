@@ -166,10 +166,14 @@ and titles below, and says which of them a test should worry about.
   (p. 245-259) gives an order, but no page says at which point of a cycle a block
   changes its registers.
 - **Choice:** the instruction reads the block as it was before the instruction began, and
-  writes at its end. The event is handed out after that, with its own time. If the
-  write takes the event back, it doesn't happen.
+  writes at its end. An event before that end comes before the write, one at the very end
+  after it: if the write takes that one back, it doesn't happen. SETB and CLRB change their
+  bit in what the event has left.
 - **Why:** an instruction either happens as a whole or not at all, which keeps a stopped
-  machine whole. The difference is one instruction.
+  machine whole, so all reads come first. In the bus list most of the cycles of a storing
+  instruction come up to its write: that is the second of three for MOV dir,A (p. 247), and
+  the last for MOV @EP,A (p. 248). So an event inside the instruction mostly comes before
+  the write there too. The difference is one instruction.
 - **Marked when:** an event falls into an instruction, up to its last cycle, that read or
   wrote a register of the same block.
 - **Chip test:** read a timer's flag in a loop of known length while the timer runs, and

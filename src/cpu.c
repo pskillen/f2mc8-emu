@@ -7,13 +7,14 @@
  * certain to happen it writes only to a struct work, so a step that stops has
  * left the machine as it was.
  */
+#include <assert.h>
 #include <string.h>
 
 #include "machine.h"
 
 #include "decoder.h"
 
-static void begin(const f2mc8 *m, struct work *w)
+static void begin(struct work *w)
 {
     w->info.kind = F2MC8_STEP_STOPPED;
     w->info.request = F2MC8_NO_REQUEST;
@@ -25,7 +26,6 @@ static void begin(const f2mc8 *m, struct work *w)
     w->info.assumed[0] = w->info.assumed[1] = 0;
     w->noted = 0;
     w->touched = 0;
-    w->log_start = m->log_count;
     w->late = 0;
     w->earlier_count = 0;
     w->reason = F2MC8_STOP_NONE;
@@ -133,6 +133,8 @@ static void write_slowly(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
     } else {
         if (addr == PSH_ADDRESS)
             m->psh = value;
+        else
+            w->touched |= 1u << m->chip->registers[SLOT(addr)].use;
         w->late++;
     }
 }
@@ -145,20 +147,6 @@ static void write_byte(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
         m->info[addr] |= RAM_WRITTEN;
     } else {
         write_slowly(m, w, addr, value);
-    }
-}
-
-static void make_late_writes(f2mc8 *m, struct work *w)
-{
-    int i;
-
-    for (i = 0; w->late != 0; i++) {
-        const f2mc8_access *access = &w->info.bus[i];
-
-        if (access->kind == F2MC8_WRITE && !is_ram(m, access->addr)) {
-            f2mc8_write_special(m, w, access->addr, access->value);
-            w->late--;
-        }
     }
 }
 
@@ -327,6 +315,21 @@ static void use_h(const f2mc8 *m, struct work *w)
         assume(w, m->h_doubt);
 }
 
+/* What a read-modify-write instruction makes of the byte that it read. */
+static uint8_t modified(uint8_t op, uint8_t opcode, uint8_t value)
+{
+    switch (op) {
+    case OP_SET_BIT:
+        return (uint8_t)(value | 1u << (opcode & 7));
+    case OP_CLEAR_BIT:
+        return (uint8_t)(value & ~(1u << (opcode & 7)));
+    case OP_INCREMENT:
+        return (uint8_t)(value + 1);
+    default:
+        return (uint8_t)(value - 1);
+    }
+}
+
 /* ---- Counting ---- */
 
 /*
@@ -365,11 +368,58 @@ static void count(f2mc8 *m, struct work *w, uint32_t kind, uint32_t cycles)
 static void settle(f2mc8 *m, struct work *w)
 {
     if (m->next_due <= m->time_ps)
-        f2mc8_deliver(m, w);
+        f2mc8_deliver(m, w, m->time_ps);
     if (w->info.assumed[0] != 0)
         add_marks(m->assumed, w->info.assumed[0], 0);
     if (w->noted != 0)
         add_marks(m->notes, w->noted, 0);
+}
+
+/*
+ * An event has changed the block while the instruction ran. A bit instruction then sets
+ * or clears its bit in what the register holds now: it must not bring back what the
+ * event has changed. Whatever is written was allowed before, so it has to be now.
+ */
+static void meet_event(f2mc8 *m, const struct work *w, f2mc8_access *access)
+{
+    const struct row *row = &rows[w->info.opcode];
+    struct work again;
+    bool allowed;
+
+    if (row->data == DATA_MODIFY)
+        access->value = modified(row->op, w->info.opcode,
+                                 f2mc8_peek_special(m, access->addr, true));
+    memset(&again, 0, sizeof again);
+    allowed = f2mc8_admit_write(m, &again, access->addr, access->value);
+    assert(allowed);
+    (void)allowed;
+}
+
+/*
+ * The writes to registers, at the end of the step. Events that come before that act
+ * first, and if one of them resets the chip, the writes are lost.
+ */
+static void make_late_writes(f2mc8 *m, struct work *w)
+{
+    int i;
+
+    if (m->next_due < m->time_ps)
+        f2mc8_deliver(m, w, m->time_ps - 1);
+    if (m->reset_asked != NO_RESET)
+        w->late = 0;
+    for (i = 0; w->late != 0; i++) {
+        f2mc8_access *access = &w->info.bus[i];
+
+        if (access->kind == F2MC8_WRITE && !is_ram(m, access->addr)) {
+            if (w->info.assumed[0] >> ASSUME_EVENT_INSIDE & 1)
+                meet_event(m, w, access);
+            f2mc8_write_special(m, w, access->addr, access->value);
+            w->late--;
+        }
+    }
+    if (m->overtaken)
+        assume(w, ASSUME_EVENT_INSIDE);
+    m->overtaken = false;
 }
 
 /* What is left to do once the processor has done its part. */
@@ -377,12 +427,8 @@ static void finish(f2mc8 *m, struct work *w, uint32_t kind, uint32_t cycles)
 {
     count(m, w, kind, cycles);
     f2mc8_pass(m, cycles + (m->time_with_extras ? w->info.extras : 0));
-    if (w->late != 0) {
+    if (w->late != 0)
         make_late_writes(m, w);
-        if (m->overtaken)
-            assume(w, ASSUME_EVENT_INSIDE);
-        m->overtaken = false;
-    }
     settle(m, w);
 }
 
@@ -410,21 +456,6 @@ static bool fetch(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
         return false;
     *byte = m->mem[addr];
     return true;
-}
-
-/* What a read-modify-write instruction makes of the byte that it read. */
-static uint8_t modified(uint8_t op, uint8_t opcode, uint8_t value)
-{
-    switch (op) {
-    case OP_SET_BIT:
-        return (uint8_t)(value | 1u << (opcode & 7));
-    case OP_CLEAR_BIT:
-        return (uint8_t)(value & ~(1u << (opcode & 7)));
-    case OP_INCREMENT:
-        return (uint8_t)(value + 1);
-    default:
-        return (uint8_t)(value - 1);
-    }
 }
 
 /*
@@ -1138,7 +1169,7 @@ static bool can_tell(const f2mc8_step_info *info, const f2mc8_stop *stop)
 /* Registers: p. 38. Sequence: p. 258. Mode byte: MN702-00009 p. 2. */
 static void reset(f2mc8 *m, struct work *w, uint32_t cause)
 {
-    begin(m, w);
+    begin(w);
     if (m->chip != NULL)
         f2mc8_drop_events(m);
     m->mode = read_byte(m, w, MODE_ADDRESS, false);
@@ -1208,7 +1239,7 @@ static uint32_t tell_reset(f2mc8 *m, struct work *w)
 /* Events that had to wait because the log was full. */
 static void catch_up(f2mc8 *m, struct work *w)
 {
-    begin(m, w);
+    begin(w);
     if (m->next_due <= m->time_ps && !f2mc8_log_is_full(m)) {
         settle(m, w);
         reset_if_asked(m);
@@ -1242,7 +1273,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
     m->log_was_full = false;
     memset(&w, 0, sizeof w);
     catch_up(m, &w);
-    begin(m, &w);
+    begin(&w);
     if (what != F2MC8_DO_NEXT || f2mc8_wakers(m) != 0)
         m->asleep = false;
     if (m->state != STARTED) {
@@ -1307,7 +1338,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
     for (;;) {
         uint32_t request;
 
-        begin(m, &w);
+        begin(&w);
         if (m->state != STARTED) {
             m->reset_untold = NO_RESET;
             reason = F2MC8_STOP_NOT_STARTED;

@@ -202,9 +202,11 @@ typedef struct f2mc8_run_args {
  * 1. A run ends if it has to: not started, log full, max_cycles, max_instructions, until_ps, a reset by a block.
  * 2. One step: an interrupt entry if one is due, otherwise the end of the run at stop_pc, otherwise one instruction.
  *    While the processor sleeps, time goes on to the next event instead. Reads see the chip as it was when the step
- *    began; writes to registers act when it ends.
- * 3. All events of the blocks that are due by then, the earliest first. Each acts at its own time.
- * 4. The log entries of 2 and 3 are put in the order of their times. At one time the step comes first.
+ *    began, and what a read does besides, such as clearing a flag, is done with it.
+ * 3. All events of the blocks that are due before the step ends, the earliest first. Each acts at its own time.
+ * 4. The step's writes to registers. A bit instruction sets or clears its bit in what the register holds by now. If an
+ *    event of 3 has reset the chip, these writes are lost.
+ * 5. The events that are due when the step ends.
  */
 
 /* One of max_cycles, max_instructions and until_ps must be given; until_ps is refused with F2MC8_E_UNSUPPORTED on chip
@@ -214,7 +216,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop);
 
 typedef struct f2mc8_access {
     uint16_t addr;
-    uint8_t value;
+    uint8_t value;                         /* of a write that a reset forestalls: what would have been written */
     uint8_t kind;                          /* F2MC8_READ or F2MC8_WRITE */
     uint8_t rmw;                           /* 0 or 1, from the bus list's row */
     uint8_t reserved[3];

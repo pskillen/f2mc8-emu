@@ -25,8 +25,8 @@ static void find_next(f2mc8 *m)
 }
 
 /*
- * A write acts before the events that fell into its instruction are handed out. If it
- * takes one of these back, nothing else would show that the order was a choice.
+ * A write acts before an event that is due at the very end of its instruction. If it
+ * takes that back, nothing else would show that the order was a choice.
  */
 static void take_back(f2mc8 *m, uint32_t n)
 {
@@ -115,35 +115,16 @@ void f2mc8_sleep(f2mc8 *m)
 
 /* ---- Handing out ---- */
 
-/* Stable, and short: what one step and the events inside it left in the log. */
-static void sort_log(f2mc8 *m, uint32_t from)
-{
-    uint32_t i, k;
-
-    for (i = from + 1; i < m->log_count; i++) {
-        const f2mc8_log_entry entry = m->log[(m->log_first + i) % LOG_SIZE];
-
-        for (k = i; k > from; k--) {
-            const f2mc8_log_entry *before = &m->log[(m->log_first + k - 1) % LOG_SIZE];
-
-            if (before->time_ps <= entry.time_ps)
-                break;
-            m->log[(m->log_first + k) % LOG_SIZE] = *before;
-        }
-        m->log[(m->log_first + k) % LOG_SIZE] = entry;
-    }
-}
-
 /*
  * A block that booked an event may have been read or written by an instruction that
  * the event falls into: then what the instruction saw is an assumption.
  */
-void f2mc8_deliver(f2mc8 *m, struct work *w)
+void f2mc8_deliver(f2mc8 *m, struct work *w, uint64_t until_ps)
 {
-    const uint32_t own = m->log_count;
+    const uint16_t step_pc = m->step_pc;
 
     m->step_pc = m->pc;
-    while (m->next_due <= m->time_ps && m->reset_asked == NO_RESET &&
+    while (m->next_due <= until_ps && m->reset_asked == NO_RESET &&
            m->log_count <= LOG_SIZE - LOG_EVENT) {
         const uint32_t n = m->next_slot;
         const struct use *u = &m->chip->uses[n / SLOTS];
@@ -156,8 +137,7 @@ void f2mc8_deliver(f2mc8 *m, struct work *w)
         u->block->event(m, u, n % SLOTS, m->event_ps);
     }
     m->event_ps = NEVER;
-    if (m->log_count > own && own > w->log_start)
-        sort_log(m, w->log_start);
+    m->step_pc = step_pc;
 }
 
 void f2mc8_doze(f2mc8 *m, struct work *w, uint64_t until_ps, uint64_t most_cycles)
@@ -176,7 +156,6 @@ void f2mc8_doze(f2mc8 *m, struct work *w, uint64_t until_ps, uint64_t most_cycle
         cycles = most_cycles;
     f2mc8_pass(m, cycles);
     m->slept += cycles;
-    w->log_start = m->log_count;
     if (m->next_due <= m->time_ps)
-        f2mc8_deliver(m, w);
+        f2mc8_deliver(m, w, m->time_ps);
 }
