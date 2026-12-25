@@ -3,6 +3,7 @@
 | Page | Status | Covers |
 |---|---|---|
 | [`assumptions.md`](assumptions.md) | written, for the processor | points the documents leave open, and the choice made for each |
+| [`test-cases.md`](test-cases.md) | written | the format of the instruction test cases, and how to run them |
 | `accuracy.md` | planned | how the emulator is checked, and what is simplified |
 | `blocks.md` | planned | which on-chip peripherals and registers are modelled, and how far |
 | `board.md` | planned | how to describe the circuit around the chip |
