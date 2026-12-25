@@ -94,7 +94,7 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-149 faults are in the parts that those two can't see: the run loop, stops, registers,
+178 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45. The other tests must catch these.
 Another 9 are about a full log in C, a rule for blocks or a table of the chip, which only the C
@@ -164,6 +164,11 @@ a chip at 16 MHz would.
 
 ## The chip around the processor
 
-Its registers, ports and memory areas have one source, the manuals, and no second
+`tests/test_ports.py` puts each of the 29 pins through all combinations of its direction, data
+and pull-up bits, AIDRL, settings of SYSC and seven things that the board can do, and
+compares output, level and both kinds of reads with a small model written from the pages. It
+also writes all 256 values to every port register.
+
+The registers, ports and memory areas have one source, the manuals, and no other second
 model. Tests in `tests/test_machine.py` follow the pages, so a page that was misread
 once can be wrong in both the emulator and its test.

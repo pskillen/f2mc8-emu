@@ -15,6 +15,12 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
 - `Machine.attach(device, *pins)`: a device in Python is told of each change that the chip makes
   to these pins, and its answer is there for the next instruction.
   [`docs/board.md`](docs/board.md) is about both.
+- Programs can read pins, and the registers of the ports are complete: pull-ups, AIDRL, and SYSC
+  for the pins of ports F and G. Assumptions 25 to 28 are about what the manuals leave open
+  there, all in the second half of the report.
+- `attach(..., recorded=pins)` hands changes to the device's `on_pins` in lists, without
+  interrupting the run. `f2mc8emu.Device` is a base class whose attributes are in snapshots.
+- [`examples/keypad.py`](examples/keypad.py): a matrix keypad and a program that scans it.
 - `Machine.snapshot()` and `Machine.restore(snapshot)`, devices included.
 - `f2mc8emu.testing.Bench`: a chip whose registers a test reads and writes without a program, for
   tests of single peripherals. [`docs/bench.md`](docs/bench.md) has all of it.
@@ -50,8 +56,12 @@ What changes for users of 0.1.0:
   gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
   1.31 s with the usual sub-CR clock. An image without these bytes gets none.
 - The same `seed` gives other contents of RAM than before.
-- `pin-conflict` and `pin-floating` are new kinds of trouble, which only a test that uses the
-  board's side of a pin can meet. `reserved-setting` can also be about a pin.
+- `pin-conflict` and `pin-floating` are new kinds of trouble. A plain read of a port, which
+  stopped with `unbuilt-mode`, now shows the pins, and stops with `pin-floating` if an input
+  is open; give it a level with `Machine.pin`. `reserved-setting` can also be about a pin.
+- Writing PUL0, PUL1, PUL6, PULG, AIDRL or SYSC no longer stops a run, and `log_register` takes
+  no `reads` for them. SYSC now has to be written as the manual says: PF2 can only be made a port
+  pin while bit 2 of PDRF is 1.
 - `Stop` has a new last field, `pin`, which is `None` for all that 0.1.0 knew.
 - In C, a run can end with `F2MC8_STOP_PIN` if a pin is watched. After a log that was full at the
   very start of a run, the next run passes its stop address if it begins there, as any other

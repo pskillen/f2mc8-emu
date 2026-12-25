@@ -216,6 +216,11 @@ made, `bench.reset` with either cause, and one that a peripheral or a program's 
   A driver beats a resistor. Without `at` this happens at once; `at` is a time like
   `bench.time_ps`, not before the present, and may be in the middle of a cycle. Up to 1,024 such
   changes can wait.
+  - `level` is that of the pin itself. A program or a peripheral can see another one: the inputs of
+    P00 to P07 are switched off until their bits in AIDRL are 1, and are low until then for both.
+    Set them before a test uses an input there, such as the LIN-UART's on P04.
+  - A plain read of a port asks all its inputs, and one that floats is trouble. Give the others a
+    level with `pull` or make them outputs. [`board.md`](board.md#what-a-program-reads) has more.
   - An open-drain pin is never driven high: with data 1 its `output` is `None`. These are P12,
     P60, P61 and PF2 (002-04627 p. 9 and 11).
   - A pull-up in the chip shows only in `level`: 1 while `output` is `None` and the board does
