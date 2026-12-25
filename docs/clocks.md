@@ -65,11 +65,11 @@ safe (p. 104):
 | 010 | 2^19 cycles of the source clock | half of that |
 | xx1 | 2^16 cycles of the sub-CR clock | 655 ms to 1.31 s at 100 kHz; 437 ms to 2.62 s over all chips |
 
-The times in the table are for exactly these frequencies. A chip's clock can be faster: the PLL at 4
-times goes up to 16.32 MHz from 0 to 70 °C, and up to 16.8 MHz from -40 to 85 °C (002-04627 p. 67).
-The shortest time is then 64.3 or 62.4 ms. **Plan by the fastest clock:** at times 4, a program should
-feed the watchdog within 62 ms with 000 and within 31 ms with 010, and within 437 ms on the
-sub-CR clock. Give the bench `main_cr_hz=4_200_000` or `sub_cr_hz=150_000` to try that.
+The times in the table are for exactly these frequencies. A chip's clock can be faster: the PLL
+at 4 times goes up to 16.32 MHz from 0 to 70 °C, and up to 16.8 MHz from -40 to 85 °C (002-04627
+p. 67). The shortest time is then 64.3 or 62.4 ms. **Plan by the fastest clock:** at times 4, a
+program should feed the watchdog within 62 ms with 000 and within 31 ms with 010, and within 436 ms
+on the sub-CR clock. Give the bench `main_cr_hz=4_200_000` or `sub_cr_hz=150_000` to try that.
 
 - The first write of 5 to the low four bits starts it, each later one clears it. With any other
   value there, a write selects the clock as long as no watchdog runs, and does nothing once one

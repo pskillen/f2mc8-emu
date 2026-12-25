@@ -611,6 +611,19 @@ IN_THE_CLOCKS = [
     Fault("reading RSRR leaves its flags", RESETS,
           "    (void)reg;\n    s->causes = 0;\n",
           "    (void)reg;\n    (void)s;\n"),
+    Fault("one of the watchdog's two bytes isn't enough", WDT,
+          "(!has_high && !has_low)", "(!has_high || !has_low)"),
+    Fault("the PLL stays ready without its main CR clock", CLOCKS,
+          "    if (!(s->enabled & BIT(MAIN_CR_CLOCK)))\n", "    if (false)\n"),
+    Fault("a new clock doesn't count as an event for a block that it reaches", CLOCK,
+          "        if (by_event)\n            m->reached |= 1u << n;", "        (void)by_event;"),
+    Fault("a new clock books the time-base timer while its flag is up", TBT,
+          "    if (!s->flag)\n", "    if (!s->flag || s->enabled)\n"),
+    Fault("waking clears a watchdog that ran through the sleep", WDT,
+          "(what & CLOCK_AWAKE) && s->stopped", "what & CLOCK_AWAKE"),
+    Fault("sub-CR mode doesn't clear a watchdog on the time-base timer", WDT,
+          "    } else if (what & CLOCK_TIMEBASE_CLEARED) {",
+          "    } else if (what == CLOCK_TIMEBASE_CLEARED) {"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

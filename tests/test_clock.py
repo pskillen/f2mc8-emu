@@ -267,6 +267,17 @@ class ModeTest(ClockCase):
         bench.idle(1)
         self.assertEqual((bench.read("PLLC"), bench.read("SYCC2")), (0x90, 0x77))
 
+    def test_the_pll_stops_with_the_main_cr_clock(self):
+        bench = Bench(crystal_hz=4_000_000)
+        bench.write("SYCC", MAIN | BY_1)
+        bench.idle(ms=5)
+        bench.write("SYCC2", 0x07)
+        bench.write("PLLC", 0x80)
+        bench.idle(ms=1)
+        self.assertEqual(bench.read("PLLC"), 0x90)
+        bench.write("SYCC2", 0x06)
+        self.assertEqual((bench.read("PLLC"), bench.read("SYCC2")), (0x80, 0x66))
+
     def test_another_mode_during_a_wait(self):
         bench = Bench()
         bench.write("SYCC", PLL | BY_1)
@@ -448,6 +459,29 @@ class TimeBaseTest(ClockCase):
             bench.idle(508)
             bench.write("TBTC", value, cycles=4)
             self.assertEqual(bench.read("TBTC"), 0x08 | flag)
+
+    def test_another_clock_while_the_flag_is_up(self):
+        # The edge that has raised it is over. The next one is 512 source cycles after that.
+        bench = Bench()
+        bench.write("SYCC", MAIN_CR | BY_1)
+        bench.write("TBTC", 0x49)
+        bench.idle(612)
+        bench.write("SYCC", MAIN_CR | BY_4)
+        self.assertEqual((bench.read("TBTC"), bench.requests), (0xC8, {19}))
+        bench.write("TBTC", 0x48)
+        self.goes_up(bench, 412 // 4)
+
+    def test_a_read_in_which_the_clock_changes(self):
+        # Assumption 16: the timer gets its new clock while an instruction reads its register.
+        for ahead, marked in ((5, 1), (4, 1), (6, 0)):
+            bench = Bench()
+            bench.write("SYCC", MAIN_CR | BY_1)
+            bench.write("PLLC", 0x60)
+            bench.write("SYCC", PLL | BY_1)
+            bench.idle(1024 - ahead)
+            before = bench.machine.assumed.get(16, 0)
+            bench.read("TBTC", cycles=5)
+            self.assertEqual(bench.machine.assumed.get(16, 0) - before, marked, ahead)
 
     def test_another_interval_while_it_counts(self):
         # The edges of the new one, counted from the last clear: 300 + 212, then 512 + 512.
@@ -796,6 +830,7 @@ class WatchdogTest(ClockCase):
         for select in (0, CSP):
             bench = Bench()
             bench.write("WDTC", select | FEED)
+            bench.idle(ms=300)  # the first edge of the time-base timer is behind it
             bench.write("SYCC", SUB_CR | BY_1)
             if select:
                 self.assertEqual(self.reset_of(bench, 2 * SECOND), AWAKE + 2 * 655_360 * US)
@@ -845,6 +880,14 @@ class WatchdogTest(ClockCase):
                                  again + 3 * 655_360 * US)
             else:
                 bench.idle(ms=3000)
+
+    def test_an_image_with_one_of_the_two_bytes(self):
+        # The other is FF, as in erased flash, so the two aren't A5 96.
+        for image, found in (({0xFFBE: b"\xa5"}, (0xA5, 0xFF)), ({0xFFBF: b"\x96"}, (0xFF, 0x96))):
+            bench = Bench(image=image)
+            self.assertEqual((bench.read("WDTH"), bench.read("WDTL")), found)
+            self.assertEqual(bench.read("WDTC"), 0x30)
+            self.assertEqual(self.reset_of(bench, 2 * SECOND), AWAKE + 2 * 655_360 * US)
 
     def test_an_image_without_the_two_bytes(self):
         bench = Bench()
@@ -951,6 +994,24 @@ awake:  JMP awake
             else:
                 edges = (woke - ready) // period
                 self.assertEqual(m.reset_ps, ready + (edges + 2) * period)
+
+    def test_a_watchdog_that_runs_through_a_sleep(self):
+        # Its first edge comes in the sleep of 2^22 cycles, 1.05 s, and the second after it, p. 103.
+        m = Machine(image=program("""
+        MOV 0x07,#0x18
+        MOV 0x7d,#0x3f
+        MOV 0x0e,#1
+        MOV 0x0a,#0x5b
+        MOV 0x08,#0x40
+awake:  JMP awake
+"""))
+        m.load({0xFFBE: b"\xff\xff"})
+        m.reset()
+        ready = m.time_ps - 28 * US
+        m.run(max_instructions=6)
+        self.assertLess(2**22 * 250_000, m.time_ps - ready)
+        self.assertEqual(m.run(max_ms=5000).reason, "reset")
+        self.assertEqual(m.reset_ps, ready + 2 * 655_360 * US)
 
     def test_stbc(self):
         # p. 32-33: SRST goes before STP, TMD and SLP. Only SPL can be read.
