@@ -33,6 +33,17 @@ class HexTest(unittest.TestCase):
         self.assertEqual(parse_hex(text), {0x1000: b"\x05", 0x9000: b"\x01\x02\x03"})
         self.assertEqual(parse_hex(text.lower()), parse_hex(text))
 
+    def test_records_that_change_nothing(self):
+        text = hex_file(
+            record(0, bytes(2), 4),
+            record(0x9000, b"\x01"),
+            record(0, bytes(2), 2),
+            record(0x9001, b"\x02"),
+            record(0, b"\x12\x34\x56\x78", 3),
+            record(0, b"\xff\xff\xff\xff", 5),
+        )
+        self.assertEqual(parse_hex(text), {0x9000: b"\x01\x02"})
+
     def test_the_last_address(self):
         self.assertEqual(parse_hex(hex_file(record(0xFFFF, b"\x07"))), {0xFFFF: b"\x07"})
 
@@ -40,8 +51,17 @@ class HexTest(unittest.TestCase):
         good = record(0x9000, b"\x01\x02")
         for name, text, message in (
             ("checksum", hex_file(good[:-1] + b"0"), "line 1: checksum is"),
-            ("extended address", hex_file(good, record(0, b"\0\0", 4)), "line 2: record type 04"),
-            ("start address", hex_file(record(0, b"\0\0\x90\0", 3)), "record type 03"),
+            ("upper, 04", hex_file(good, record(0, b"\0\1", 4), good), "line 2: .* by 0x10000;"),
+            ("upper, 02", hex_file(record(0, b"\x09\0", 2), good), "line 1: .* by 0x9000;"),
+            ("upper, at the end", hex_file(good, record(0, b"\x80\0", 4)), "by 0x80000000;"),
+            ("02 too long", hex_file(record(0, bytes(4), 2)), "02 has 2 data bytes, not 4"),
+            ("04 too short", hex_file(record(0, b"\0", 4)), "04 has 2 data bytes, not 1"),
+            ("03 empty", hex_file(record(0, b"", 3)), "03 has 4 data bytes, not 0"),
+            ("05 too short", hex_file(record(0, bytes(2), 5)), "05 has 4 data bytes, not 2"),
+            ("04 at an address", hex_file(record(16, bytes(2), 4)), "address 0000, not 0010"),
+            ("04 checksum", hex_file(b":020000040000FB"), "checksum is fb, should be fa"),
+            ("type 06", hex_file(record(0, b"\0\0", 6)), "no record type 06"),
+            ("only extras", hex_file(record(0, bytes(4), 5), end=()), "no end record"),
             ("twice", hex_file(good, record(0x9001, b"\2")), "line 2: address 0x9001 is given"),
             ("past the end", hex_file(record(0xFFFF, b"\1\2")), "runs past address 0xffff"),
             ("no end", hex_file(good, end=()), "no end record"),

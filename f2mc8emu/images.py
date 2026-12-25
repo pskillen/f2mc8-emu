@@ -4,6 +4,7 @@ import os
 import re
 from pathlib import Path
 
+_UPPER_SHIFTS = {2: 4, 4: 16}  # record type: how far its value is shifted
 _RECORD = re.compile(rb":(?:[0-9A-Fa-f]{2}){5,}")
 
 
@@ -60,7 +61,12 @@ def _checked(pieces, where=""):
 
 
 def parse_hex(text: bytes, name: str = "Intel HEX") -> dict[int, bytes]:
-    """Parse Intel HEX with record types 00 (data) and 01 (end) only."""
+    """Parse Intel HEX.
+
+    Data (type 00) and the end record (01) count. An upper address (02, 04) of 0 and a start
+    address (03, 05) are accepted and change nothing: the memory has 64 KB, and the chip starts
+    at its reset vector. An upper address other than 0 is refused.
+    """
     memory = {}
     ended = False
     for number, line in enumerate(text.rstrip().splitlines(), 1):
@@ -77,8 +83,11 @@ def parse_hex(text: bytes, name: str = "Intel HEX") -> dict[int, bytes]:
         if sum(record) & 0xFF:
             wanted = -sum(record[:-1]) & 0xFF
             raise ImageError(f"{where}: checksum is {record[-1]:02x}, should be {wanted:02x}")
-        if kind not in (0, 1):
-            raise ImageError(f"{where}: record type {kind:02x} isn't supported, only 00 and 01")
+        if kind > 5:
+            raise ImageError(f"{where}: there is no record type {kind:02x}")
+        if kind > 1:
+            _check_extra_record(where, address, kind, data)
+            continue
         if kind == 1:
             if data:
                 raise ImageError(f"{where}: an end record with data")
@@ -92,6 +101,21 @@ def parse_hex(text: bytes, name: str = "Intel HEX") -> dict[int, bytes]:
     if not ended:
         raise ImageError(f"{name}: no end record, so the file may be cut short")
     return _joined(memory)
+
+
+def _check_extra_record(where, address, kind, data):
+    """Raise unless a record of type 02 to 05 is well formed and changes nothing."""
+    wanted = 2 if kind in _UPPER_SHIFTS else 4
+    if len(data) != wanted:
+        raise ImageError(f"{where}: type {kind:02x} has {wanted} data bytes, not {len(data)}")
+    if address:
+        raise ImageError(f"{where}: type {kind:02x} has address 0000, not {address:04x}")
+    if kind in _UPPER_SHIFTS and any(data):
+        upper = int.from_bytes(data, "big") << _UPPER_SHIFTS[kind]
+        raise ImageError(
+            f"{where}: moves what follows up by {upper:#x}; only addresses below 0x10000 "
+            "without an upper part are supported"
+        )
 
 
 def _joined(memory):
