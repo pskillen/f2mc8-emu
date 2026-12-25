@@ -166,6 +166,25 @@ class EndingTest(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt, m.run, max_cycles=10)
         self.assertEqual(whats(m), [])
 
+    def test_a_call_that_is_refused(self):
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,A\nRET{START}"), log_limit=1)
+        m.log_register(0x56)
+        m.call(CODE, sp=0x0480)
+        self.assertEqual(whats(m), [])
+        with self.assertRaisesRegex(StopError, "^log-limit"):
+            m.call(CODE, sp=0x0480)
+        self.assertIn("ended with log-limit", m.report().unusual[0].text)
+        m.log.clear()
+        m.call(CODE, sp=0x0480)
+        self.assertEqual(whats(m), [])
+
+    def test_a_limit_that_was_asked_for_is_no_bad_ending(self):
+        m = Machine(image=assemble(f".org {CODE}\nx: JMP x{START}"))
+        self.assertEqual(m.run(max_cycles=100, until_pc=0x9100).reason, "cycle-limit")
+        self.assertRaises(StopError, m.run_until, pc=0x9100, max_cycles=100)
+        self.assertRaises(StopError, m.call, CODE, sp=0x0480, max_cycles=100)
+        self.assertEqual(whats(m), [])
+
     def test_no_start_and_a_full_log(self):
         m = Machine()
         self.assertEqual(whats(m), [])

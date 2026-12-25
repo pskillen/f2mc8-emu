@@ -468,7 +468,8 @@ class Machine:
             raise ValueError(f"SP {caller_sp:04x} leaves no room above the stack floor")
         self._take_log()
         if self._log_is_at_its_limit():
-            self._expect(self._stop_here(_LOG_LIMIT, self.log_limit), (), f"calling {addr:04x}")
+            stop = self._end(self._stop_here(_LOG_LIMIT, self.log_limit))
+            self._expect(stop, (), f"calling {addr:04x}")
 
         self._library.f2mc8_poke(self._handle, stack, bytes(2), 2)
         regs.sp, regs.pc = stack, addr

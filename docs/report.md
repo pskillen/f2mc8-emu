@@ -67,7 +67,13 @@ self.assertEqual([item.what for item in m.report().unusual], [5])
   log. `Machine.run` returns that without raising an error, so it is easily missed, and the
   report keeps it for good. The same ending at the same place is one line with a count. An
   ending that `allow` lets through is kept as well. One that was raised as a `StopError` is
-  here only until the next run or call.
+  here only until the next run or call, and so is a `call` that is refused because the log
+  is at its limit.
+
+A run that reaches its limit of cycles or instructions is not here, even if it was meant to
+get somewhere else. `run_until` and `call` raise an error then, but `run` with `until_pc`
+only returns the reason `cycle-limit` or `instruction-limit`: use `run_until`, or check that
+the reason is `pc`.
 
 ## Which assumption goes where
 
