@@ -138,14 +138,24 @@ class RunTest(MachineTest):
         self.assertEqual((stop.reason, m.regs.sp), (lib.STOP_PC, 0x3F8))
 
     def test_an_interrupt_is_entered_before_a_breakpoint_stops(self):
-        m = self.machine([NOP, NOP], i=0)
+        m = self.machine([SETI, NOP])
         m.poke(0xFFFA, b"\xa0\x00")
-        m.run(instructions=1)
+        m.irq(r0=2)
+        stop = m.run(instructions=2, pc=0x9001)
+        self.assertEqual((stop.reason, m.counts.interrupts), (lib.STOP_INSTRUCTIONS, 1))
+        self.assertEqual(m.peek(0x3FE, 2), b"\x90\x01")
+
+    def test_a_breakpoint_is_passed_only_where_the_run_starts(self):
+        m = self.machine([NOP, NOP])
+        self.assertEqual(m.run(instructions=1, pc=0x9000).reason, lib.STOP_INSTRUCTIONS)
+        # An interrupt entry is a step like any other: its routine starts at a breakpoint.
+        m.poke(0xFFFA, b"\xa0\x00")
         m.set(i=1)
         m.irq(r0=2)
-        stop = m.run(cycles=100, pc=0x9001)
-        self.assertEqual(m.counts.interrupts, 1)
-        self.assertNotEqual((stop.reason, stop.pc), (lib.STOP_PC, 0x9001))
+        stop = m.run(cycles=100, pc=0xA000)
+        self.assertEqual((stop.reason, stop.pc), (lib.STOP_PC, 0xA000))
+        counts = m.counts
+        self.assertEqual((counts.instructions, counts.interrupts), (1, 1))
 
     def test_interrupt_entries_count_as_cycles_but_not_as_instructions(self):
         m = self.machine([NOP], i=1)
@@ -155,7 +165,7 @@ class RunTest(MachineTest):
         self.assertEqual((stop.reason, stop.pc), (lib.STOP_CYCLES, 0xA000))
         counts = m.counts
         self.assertEqual((counts.cycles, counts.instructions, counts.interrupts), (9, 0, 1))
-        self.assertEqual(counts.cycles_with_extras, 9)
+        self.assertEqual((counts.cycles_with_extras, counts.lowest_sp), (9, 0x3FC))
 
     def test_extras(self):
         m = self.machine([NOP, 0x05, 0x7F, 0x05, 0x80, 0x60, 0x0F, 0x80, 0xA0, 0x10])
@@ -163,6 +173,14 @@ class RunTest(MachineTest):
         self.assertEqual(extras, [1, 2, 1, 2, 3])
         counts = m.counts
         self.assertEqual(counts.cycles_with_extras - counts.cycles, sum(extras))
+
+    def test_extras_at_the_edges_of_the_io_areas(self):
+        for addr, wanted in (
+            (0x0000, 2), (0x007F, 2), (0x0080, 1), (0x0F7F, 1), (0x0F80, 2), (0x0FFF, 2), (0x1000, 1)
+        ):
+            with self.subTest(f"{addr:04x}"):
+                m = self.machine([0x60, addr >> 8, addr & 0xFF])
+                self.assertEqual(m.step()[0].extras, wanted)
 
     def test_no_time_is_kept(self):
         self.assertEqual(self.machine().counts.time_ps, 2**64 - 1)
@@ -245,6 +263,7 @@ class ResetTest(MachineTest):
         self.assertEqual((info.kind, info.cycles, stop.reason), (lib.STEP_RESET, 7, 0))
         counts = m.counts
         self.assertEqual((counts.cycles, counts.resets, counts.lowest_sp), (11, 1, 0x10000))
+        self.assertEqual((info.extras, counts.cycles_with_extras), (0, 12))
         self.assertEqual(m.regs.pc, 0xB000)
 
     def test_a_wrong_mode_byte_starts_nothing(self):
