@@ -130,8 +130,8 @@ Four of these were close:
   register. From then on `run` runs the program as if it had started. So a wrong byte in an
   image must be seen: the report shows it as soon as the image is loaded, and goes on when
   another is loaded on top. Its count is that of the resets that read such a byte; while
-  there are none, the line says "no reset has read one yet". A `.bin` file that is filled up with FF has a wrong one too, even
-  if it holds a single routine: leave the filling out.
+  there are none, the line says "no reset has read one yet". A `.bin` file that is filled up
+  with FF has a wrong one too, even if it holds a single routine: leave the filling out.
 - **15 can change a result**, unlike the others in the first half: on a chip with a delay,
   the instruction would use the old bank. But a warning in most real programs would teach
   people to ignore the second half. So the report always shows how often it was relied on,
