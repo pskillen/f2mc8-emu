@@ -107,7 +107,7 @@ struct chip {
     const struct io_register *registers;       /* REGISTERS of them, by SLOT */
     const struct port *ports;                  /* PORTS of them */
     uint16_t pin_select;           /* the register that shares pins out */
-    /* The pins of a port that it has for itself while that register holds `select`. */
+    /* The pins that are port pins while that register holds `select`. */
     uint8_t (*own_pins)(uint32_t port, uint8_t select);
 };
 
@@ -149,7 +149,7 @@ struct f2mc8 {
 
     bool changed[REGISTERS];       /* an unbuilt register no longer holds its reset value */
     bool logged[REGISTERS];
-    int16_t reads[REGISTERS];      /* what a logged, unbuilt register reads as, or F2MC8_READS_STOP */
+    int16_t reads[REGISTERS];      /* of a logged, unbuilt register, or F2MC8_READS_STOP */
     uint8_t recorded[PORTS];       /* pins, by port */
 
     uint32_t log_first, log_count;
@@ -190,7 +190,7 @@ void f2mc8_reset_chip(f2mc8 *m, struct work *w, bool power_on);
 void f2mc8_stamp_log(f2mc8 *m, uint32_t entries);
 bool f2mc8_log_is_full(const f2mc8 *m);
 
-/* Fills memory of one kind with seeded values, as if nothing had written it. */
+/* RAM as after a power-on: seeded values that count as unwritten. */
 void f2mc8_scramble_ram(f2mc8 *m);
 
 /* Copy a caller's struct, which starts with its size, in or out. */

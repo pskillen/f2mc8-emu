@@ -267,7 +267,8 @@ int f2mc8_load(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
         return F2MC8_E_ARG;
     if (m->chip == NULL)
         return F2MC8_E_UNSUPPORTED;    /* the bare processor has no flash */
-    if ((addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n) || !is_all(m, addr, n, 1u << F2MC8_MEM_FLASH))
+    if ((addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n) ||
+        !is_all(m, addr, n, 1u << F2MC8_MEM_FLASH))
         return F2MC8_E_MEMORY;
     m->log_was_full = false;
     memcpy(m->mem + addr, data, n);

@@ -234,7 +234,9 @@ static void log_pins(f2mc8 *m, struct work *w, const struct drive *before)
 
     for (i = 0; i < PORTS; i++) {
         struct drive now = drive_of(m, i);
-        uint8_t moved = ((now.low ^ before[i].low) | (now.high ^ before[i].high)) & m->recorded[i];
+        uint8_t moved = (uint8_t)((now.low ^ before[i].low) | (now.high ^ before[i].high));
+
+        moved &= m->recorded[i];
 
         for (bit = 0; moved != 0; bit++, moved >>= 1)
             if (moved & 1)
@@ -301,7 +303,8 @@ uint8_t f2mc8_read_special(const f2mc8 *m, uint16_t addr)
 {
     if (addr == PSH_ADDRESS)
         return m->psh;
-    if ((m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_IO && m->reads[SLOT(addr)] != F2MC8_READS_STOP)
+    if ((m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_IO &&
+        m->reads[SLOT(addr)] != F2MC8_READS_STOP)
         return (uint8_t)m->reads[SLOT(addr)];
     return m->mem[addr];
 }
