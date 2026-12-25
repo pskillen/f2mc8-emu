@@ -94,9 +94,10 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-184 faults are in the parts that those two can't see: the run loop, stops, registers,
+206 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
-the clocks and the watchdog, which have 45. The other tests must catch these.
+the clocks and the watchdog, which have 45, and SYSC, which has 22. The other tests must
+catch these.
 Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -152,7 +153,8 @@ times on the [bench](bench.md), and compares registers, pins, requests and logs.
 resets, with times that are worked out by hand from the manual's pages, to the picosecond. It
 moves an event through an instruction that changes the clock, one cycle at a time, and compares
 60 random programs that change clock, divider and trim with a small model of its own that uses
-Python's fractions.
+Python's fractions. `tests/test_sysc.py` has what SYSC decides for the clocks and for resets: all
+256 values in each clock mode, and the pulse on PF2 for each cause and setting.
 
 `tests/test_clock_from_the_manual.py` has 53 more tests of the same. A model of another maker than
 the emulator's wrote them from the manuals alone, without sight of the code. They found one mistake

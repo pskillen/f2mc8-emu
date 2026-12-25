@@ -113,7 +113,8 @@ none.
 Without `at`, a change happens at once. With it, it happens at exactly that picosecond, also in
 the middle of an instruction. Changes for the same time are made in the order in which they
 were given. If a peripheral does something at that time too, the board comes first. Up to 1,024
-changes can wait. A reset of the chip leaves the board's side and what waits alone.
+changes can wait. A reset of the chip leaves the board's side and what waits alone. It can hold
+PF2 low itself for that time ([reset output](blocks.md#pins)).
 
 ## Devices
 

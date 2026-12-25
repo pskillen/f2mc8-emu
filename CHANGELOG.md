@@ -40,6 +40,9 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
   [`docs/clocks.md`](docs/clocks.md) has all of it. `Machine(crystal_hz=..., coarse_step_hz=...,
   fine_step_hz=...)` belong to it, with three more options in C, and the report names them and the
   watchdog that flash selects. There are seven new [assumptions](docs/assumptions.md), 18 to 24.
+- A reset holds PF2 low until its waits are over, if SYSC has the reset output on, as after a
+  power-on. A crystal runs only once SYSC has given it PF0 and PF1. Assumptions 45 to 47 belong to
+  these two. In C, a block can have the new function `begin_reset`.
 
 What changes for users of 0.1.0:
 
@@ -52,6 +55,10 @@ What changes for users of 0.1.0:
   Writing them no longer stops a run with `unbuilt`, reading them is no longer counted as
   `unbuilt-read`, and `log_register` takes no `reads` for them. A program that waits for a bit in
   SYCC needs no help any more: take `log_register(0x07, reads=...)` out, it raises `ValueError`.
+- **A program that uses the main clock needs `Machine(crystal_hz=...)`, and has to clear bit 6 of
+  SYSC**, for example with `MOV A,#0x83` and `MOV 0x0FE8,A`, as on a chip (MN702-00009 p. 606).
+  Otherwise MRDY stays 0, and a loop that waits for it never ends. A write to SYSC no longer stops
+  a run with `unbuilt`, so take out what got round that.
 - An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
   gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
   1.31 s with the usual sub-CR clock. An image without these bytes gets none.

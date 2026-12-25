@@ -24,7 +24,7 @@ is where MN702-00009 starts to describe the registers.
 | Ports, direction | **built** | DDR0, DDR1, DDR6, DDRF, DDRG | 84 |
 | Ports, pull-ups and analogue inputs | **built**: AIDRL switches the digital inputs; the A/D converter isn't modelled | PUL0, PUL1, PUL6, PULG, AIDRL | 82 |
 | Bank pointers at 0078 | **built** | no name | 6 |
-| System configuration | **built** for the pins of ports F and G; the reset output is missing (see [Pins](#pins)), and bits 3 and 2 choose pins for timers that aren't either | SYSC | 606 |
+| System configuration | **built** for the pins of ports F and G and the reset output (see [Pins](#pins)); bits 3 and 2 choose pins for timers that aren't modelled | SYSC | 606 |
 | Clocks and standby | **built**, but for the subclock and for stop, time-base timer and watch mode, which stop with `unbuilt-mode`; [clocks.md](clocks.md) | WATR, PLLC, SYCC, STBC, SYCC2, STBC2 | 28 |
 | Reset source | **built** | RSRR | 67 |
 | Interrupt levels | **built** | ILR0, ILR1, ILR2, ILR3, ILR4, ILR5 | 73 |
@@ -53,7 +53,6 @@ is where MN702-00009 starts to describe the registers.
 Also missing:
 
 - **interrupts from peripherals**: only the time-base timer raises a request yet;
-- **the reset output**: no reset pulls PF2 low, as most do on a chip ([Pins](#pins));
 - **the reset pin**: the board can drive PF2, but that doesn't reset the chip. Use
   `Machine.reset("pin")`;
 - **stop and watch mode**, and with them what pins do in these;
@@ -67,9 +66,9 @@ read or written: 002-04627 p. 30 forbids writing it and leaves the value read op
 
 A port pin is driven to its data bit while its direction bit is 1, and released otherwise. P12,
 P60, P61 and PF2 are open drain (002-04627 p. 9-11): with data 1 they are released as well. A
-reset releases all pins and switches their pull-ups off (MN702-00009 p. 62 and 85), PF2 included,
-where a real chip can do otherwise: see below. [`board.md`](board.md) has the rest: what the board
-does, the level that comes of both, and what a program reads.
+reset releases all pins and switches their pull-ups off (MN702-00009 p. 62 and 85), except that it
+can hold PF2 low for a while: see below. [`board.md`](board.md) has the rest: what the board does,
+the level that comes of both, and what a program reads.
 
 SYSC decides about five pins (p. 606 and 607). PF0 and PF1 are port pins while its bit 6 is 1,
 as after a reset, and PG1 and PG2 while bit 7 is. PF2 is the reset pin until a program clears
@@ -77,13 +76,27 @@ bit 0, and on the members with `h` always. The manual wants bit 2 of PDRF at 1 b
 Without it the change is made too, and counts as [assumption 29](assumptions.md). A write of SYSC
 with a 1 in bit 5 or 4 stops with `reserved-setting`.
 
-**The reset output is missing.** While bits 1 and 0 of SYSC are both 1, as after each power-on, a
-real chip holds PF2 low during every reset but one that comes from this pin (p. 63 and 607). Here
-PF2 is released then: `output` is `None`, and `level` is what the board makes of the pin, so 1 with
-the usual resistor to the supply. No change of PF2 is logged, no device is told of one, and neither
-the notes nor the report say so. So don't test with it whether the chip resets other parts of a
-board. How long the pin is held isn't clear either: p. 33 has 3 machine cycles, p. 63 and 104 the
-whole reset.
+**PF0 and PF1 are where a crystal is connected.** So a program that uses `crystal_hz` has to clear
+bit 6 as well as set MOSCE or select main clock mode; [clocks.md](clocks.md#clocks) has what happens
+if it doesn't. While bit 6 is 0, PDRF and DDRF take what is written and keep it, and it reaches the
+pins once they belong to the port again. A plain read of their two bits in PDRF gives the pin while
+the direction is 0, and as the oscillator has switched that input off (002-04627 p. 12) it gives 0
+([assumption 26](assumptions.md)). It is the same with PG1, PG2 and bit 7. A crystal there isn't
+modelled, as the subclock isn't: whatever bit 7 is, asking for it stops with `unbuilt-mode`.
+
+**The reset output.** While bit 1 of SYSC is 1 and PF2 is the reset pin, the chip holds PF2 low
+during each reset but one that comes from this pin (p. 63 and 607). A power-on sets the bits for
+that and pulls the pin low as well. The other resets leave these bits as the program had them.
+
+- It begins when the reset releases the other pins, at the end of the instruction. It ends with the
+  waits for the clocks, 256 µs later, or 576 µs after a power-on, and then the chip lets go of the
+  pin. How long it lasts isn't clear in the manual: that is [assumption 45](assumptions.md).
+- It is a change like others: `output` and `level` have it, recorded pins, watched ones and devices
+  get both edges. After a run that ended with `reset` it is over.
+- A board that drives PF2 high meanwhile is a short, and the next run or access ends with
+  `pin-conflict`. A resistor to the supply is what belongs there.
+- The new machine that `Machine(...)` gives has its power-on behind it, before anything could be
+  connected.
 
 Port register bits that have no pin keep what is written to them
 ([assumption 27](assumptions.md)).

@@ -86,8 +86,10 @@ coarse_step_hz=None, fine_step_hz=None)` gives a chip right after a power-on res
 - `main_cr_hz` and `sub_cr_hz` set the frequencies of the two oscillators in the chip, for
   tests at the ends of their tolerance. Without them they are 4,000,000 and 100,000 Hz. They
   can't be changed later. `crystal_hz` puts a crystal on the main clock's pins; there is none
-  without it. `coarse_step_hz` and `fine_step_hz` are what one step of CRTH and CRTL takes off the
-  main CR clock: 260,000 and 17,000 Hz by default. [`clocks.md`](clocks.md) has more on all of them.
+  without it, and it runs only while bit 6 of SYSC is 0 (MN702-00009 p. 606), so write 83
+  there first. `coarse_step_hz` and `fine_step_hz` are what one step of CRTH and CRTL takes off
+  the main CR clock: 260,000 and 17,000 Hz by default. [`clocks.md`](clocks.md) has more on all
+  of them.
 - If a cycle isn't a whole number of picoseconds, its end is rounded down, and the remainder isn't
   lost: cycle n ends `n * 16 * 10**12 // main_cr_hz` after the waits, as long as nothing has changed
   the clock. A change drops the remainder, and counting starts anew from there. The edges of the
@@ -321,10 +323,9 @@ are over:
 - `bench.time_ps` and `stop.time_ps` are later: the end of the cycle in which the reset happened,
   and then 256 µs and 7 cycles. That is so for every reset but a power-on, whether a peripheral, a
   write or the reset pin made it.
-- The chip lets go of its pins at the end of that cycle, before the waits. That includes PF2: the
-  [reset output](blocks.md#pins), which can hold it low on a chip, is missing. `output` stays
-  `None`, `level` is what the board makes of it, and neither the log nor a device gets a change.
-  Don't wait for that pulse in a test.
+- The chip lets go of its pins at the end of that cycle, before the waits. PF2 it can hold low from
+  then to the end of the waits: that is the [reset output](blocks.md#pins). Both edges are in the
+  log if PF2 is recorded, and a device gets them. When the call ends, the pin is free again.
 - The cause is in `stop.detail`. With `allow="reset"` there is no error and no `stop`, but
   `reset_ps` is there all the same.
 
