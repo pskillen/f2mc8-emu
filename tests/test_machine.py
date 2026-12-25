@@ -3,6 +3,7 @@
 import ctypes
 import dataclasses
 import unittest
+import unittest.mock
 
 from f2mc8emu import Machine, PinChange, RegisterWrite, StopError, UnwrittenError
 from f2mc8emu import _library as lib
@@ -675,13 +676,20 @@ class LogTest(unittest.TestCase):
         self.assertEqual(self.raw_run(m, CODE).reason, lib.STOP_PC)
         self.assertEqual(m.instructions, before + 1 + 2)
 
-    def at_the_boundary(self, ending, recorded):
-        """A machine that reached a limit just where the log gets full, if there is one."""
+    PORT_0 = [f"P0{bit}" for bit in range(8)]
+
+    def pin_loop(self):
+        """A machine at the start of a loop that raises and lowers all pins of port 0."""
         m = machine(store_dir(0x01, 0xFF), store_dir(0x00, 0xFF), store_dir(0x00, 0x00),
                     jump(CODE + 3))
         m.run(max_instructions=1)
+        return m
+
+    def at_the_boundary(self, ending, recorded):
+        """A machine that reached a limit just where the log gets full, if there is one."""
+        m = self.pin_loop()
         if recorded:
-            m.record_pins(*(f"P0{bit}" for bit in range(8)))
+            m.record_pins(*self.PORT_0)
         ending(m)
         self.assertEqual(len(m.log), self.FULL if recorded else 0)
         return m
@@ -706,25 +714,37 @@ class LogTest(unittest.TestCase):
             with self.assertRaisesRegex(StopError, "cycle-limit"):
                 m.call(CODE + 3, sp=0x400, max_cycles=self.STEPS * 4)
 
-        def by_an_interruption(m):
-            def interrupted():
-                take_log()
-                raise KeyboardInterrupt
-
-            if not m._pins:  # there is no log to be interrupted at
-                return by_instructions(m)
-            take_log, m._take_log = m._take_log, interrupted
-            with self.assertRaises(KeyboardInterrupt):
-                m.run(max_cycles=10**6)
-            m._take_log = take_log
-
-        for ending in (by_instructions, by_cycles, by_run_until, by_call, by_an_interruption):
+        for ending in (by_instructions, by_cycles, by_run_until, by_call):
             for recorded in (False, True):
                 with self.subTest(ending.__name__, recorded=recorded):
                     m = self.at_the_boundary(ending, recorded)
                     before, pc = m.instructions, m.reg.pc
                     self.assertEqual(m.run_until(pc=pc).pc, pc)
                     self.assertEqual(m.instructions, before + 3)
+
+    def test_a_run_interrupted_at_a_full_log(self):
+        def interrupted_before(_):
+            raise KeyboardInterrupt
+
+        def interrupted_after(m):
+            take_log(m)
+            raise KeyboardInterrupt
+
+        take_log = Machine._take_log
+        for interrupted in (interrupted_before, interrupted_after):
+            with self.subTest(interrupted.__name__):
+                m = self.pin_loop()
+                m.record_pins(*self.PORT_0)
+                with unittest.mock.patch.object(Machine, "_take_log", interrupted):
+                    # Straight to the core: a run would take the log before it starts.
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.assertEqual(self.raw_run(m, 0xA000).reason, lib.STOP_LOG_FULL)
+                        m._take_log()
+                self.assertEqual(m.instructions, 1 + self.STEPS)
+                before, pc = m.instructions, m.reg.pc
+                self.assertEqual(m.run_until(pc=pc).pc, pc)
+                self.assertEqual(m.instructions, before + 3)
+                self.assertEqual(len(m.log), self.FULL + 16)
 
     def test_run_until_isnt_disturbed_by_a_full_log(self):
         # Fill the log on the very way to the breakpoint: 4,097 writes in a row, then it.
