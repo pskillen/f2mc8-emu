@@ -20,17 +20,16 @@ After a reset the machine clock is the main CR oscillator divided by 16 (MN702-0
 so a cycle takes 4 µs. That can't be changed by a program yet. The remainder of a division is
 kept, so the time after any number of cycles is exact, rounded down to a picosecond.
 
-A reset first waits for the oscillators (MN702-00009 p. 24, 25 and 63): 1,024 cycles of the
-main CR clock, and after a power-on 32 cycles of the sub-CR clock if that is longer. With the
-usual frequencies that is 0.32 ms after a power-on and 0.256 ms after any other reset. The
+A reset first waits for the oscillators (MN702-00009 p. 24, 25 and 64): after a power-on 32
+cycles of the sub-CR clock, and then, as after any other reset, 1,024 cycles of the main CR
+clock. With the usual frequencies that is 0.576 ms after a power-on and 0.256 ms otherwise. The
 7 cycles of the reset itself follow.
 
 `Machine(main_cr_hz=..., sub_cr_hz=...)` sets other frequencies than 4 MHz and 100 kHz, as
 real oscillators are never exact. They are fixed when the machine is made, and in the report.
 
-Two points here rest on no page. The prescaler, which divides the machine clock by 2 to 32 for
-the blocks, starts from 0 at the end of the wait. And after a power-on, both oscillators
-start together.
+One point here rests on no page: the prescaler, which divides the machine clock by 2 to 32 for
+the blocks, starts from 0 at the end of the wait.
 
 ## Which count drives it
 

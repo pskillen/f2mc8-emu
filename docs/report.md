@@ -30,7 +30,7 @@ Always true of this emulator:
   setting        main CR clock 4,000,000 Hz
   setting        sub-CR clock 100,000 Hz
   cycles         19 by the manual's tables, 24 with extras
-  time           0.396 ms
+  time           0.652 ms
   instructions   5
   lowest SP      047e
   assumption 3   A request right after I, IL or its level changed (not relied on)

@@ -6,15 +6,16 @@
 #define SECOND 1000000000000u      /* in picoseconds */
 
 /*
- * How long each oscillator is waited for: MN702-00009 p. 24 and 25. After another reset
- * than a power-on the sub-CR clock is running already, since nothing here can stop it.
+ * How long each oscillator is waited for: MN702-00009 p. 24 and 25. Figure 4.1-1 on p. 64
+ * has a power-on wait for the sub-CR clock first, and then for the main one. After
+ * another reset the sub-CR clock is running already, since nothing here can stop it.
  */
 void f2mc8_wait_for_clocks(f2mc8 *m, uint32_t cause)
 {
     const uint64_t main_cr = ((uint64_t)SECOND << 10) / m->main_cr_hz;
     const uint64_t sub_cr = ((uint64_t)SECOND << 5) / m->sub_cr_hz;
 
-    m->time_ps += cause == F2MC8_RESET_POWER_ON && sub_cr > main_cr ? sub_cr : main_cr;
+    m->time_ps += (cause == F2MC8_RESET_POWER_ON ? sub_cr : 0) + main_cr;
 }
 
 /*

@@ -255,8 +255,8 @@ AROUND_IT = [
           "(n * m->part - m->rest + m->parts - 1) / m->parts",
           "(n * m->part - m->rest) / m->parts"),
     Fault("extras never drive time", CPU, "m->time_with_extras ? w->info.extras : 0", "0"),
-    Fault("a power-on waits for the faster oscillator", CLOCK,
-          "sub_cr > main_cr ? sub_cr : main_cr", "sub_cr < main_cr ? sub_cr : main_cr"),
+    Fault("a power-on waits for the main oscillator only", CLOCK,
+          "F2MC8_RESET_POWER_ON ? sub_cr : 0)", "F2MC8_RESET_PIN ? sub_cr : 0)"),
     Fault("the prescaler is a cycle early", CLOCK, "return tick >> clock;",
           "return (tick + 1) >> clock;"),
     # Events

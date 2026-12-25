@@ -24,7 +24,8 @@ from f2mc8emu import _library as lib
 from f2mc8emu.asm import assemble
 
 CYCLE = 4_000_000  # of the machine clock after a reset, in ps: 16 at 4 MHz
-AWAKE = 320_000_000  # a power-on waits so long: 32 cycles of the sub-CR clock
+AWAKE = 576_000_000  # a power-on waits so long: 32 cycles at 100 kHz, then 1,024 at 4 MHz
+AWAKE_AT_3_MHZ = 320_000_000 + 1024 * 10**12 // 3_000_001  # with a main clock of 3,000,001 Hz
 RESET = 7  # cycles
 
 COUNT, RAISE, RAISE_9, TOGGLE, RESTART = 0x80, 0x90, 0xA0, 0xB0, 0xC0  # what a slot does
@@ -67,15 +68,14 @@ def pins(m):
 
 class TimeTest(unittest.TestCase):
     def test_a_reset_waits_for_the_oscillators(self):
-        # MN702-00009 p. 24-25 and 63: 1,024 cycles of one, 32 of the other.
+        # MN702-00009 p. 24-25 and 64: 32 cycles of one, then 1,024 of the other.
         m = chip("NOP\nNOP")
-        self.assertEqual(m.time_ps, 320_000_000 + 7 * CYCLE)
+        self.assertEqual(m.time_ps, 320_000_000 + 256_000_000 + 7 * CYCLE)
         m.reset("pin")
-        self.assertEqual(m.time_ps, 320_000_000 + 256_000_000 + 14 * CYCLE)
+        self.assertEqual(m.time_ps, 320_000_000 + 2 * 256_000_000 + 14 * CYCLE)
         self.assertEqual(m.run(max_instructions=1).time_ps, m.time_ps)
-        # The slower one decides.
-        m = chip("NOP", sub_cr_hz=200_000)
-        self.assertEqual(m.time_ps, 256_000_000 + 7 * CYCLE)
+        m = chip("NOP", main_cr_hz=8_000_000, sub_cr_hz=200_000)
+        self.assertEqual(m.time_ps, 160_000_000 + 128_000_000 + 7 * CYCLE // 2)
 
     def test_it_is_a_sum_of_exact_cycles(self):
         # Fractions are a second way to do it, which shares nothing with the core.
@@ -84,7 +84,7 @@ class TimeTest(unittest.TestCase):
             main, sub = rand.randint(10**6, 10**8), rand.randint(10**4, 10**6)
             m = chip("MOVW A,0x9000\nDIVU A\nNOP\nJMP 0x9000", main_cr_hz=main, sub_cr_hz=sub,
                      time_from=rand.choice(("table", "extras")))
-            wait = max(Fraction(1024 * 10**12, main), Fraction(32 * 10**12, sub)) // 1
+            wait = 1024 * 10**12 // main + 32 * 10**12 // sub
             tick = Fraction(16 * 10**12, main)
             extras = "extras" in "".join(m.report().settings)
             for _ in range(3):
@@ -97,7 +97,7 @@ class TimeTest(unittest.TestCase):
         m = chip("loop: JMP loop", main_cr_hz=3_000_001)
         m.run(max_cycles=16_000_000)
         self.assertEqual(
-            m.time_ps, 1024 * 10**12 // 3_000_001 + 16 * 10**12 * m.cycles // 3_000_001)
+            m.time_ps, AWAKE_AT_3_MHZ + 16 * 10**12 * m.cycles // 3_000_001)
 
     def test_the_two_counts(self):
         ends = {}
@@ -237,7 +237,7 @@ class OrderTest(unittest.TestCase):
             m.run(max_cycles=5000)
             period = 2 << select
             first = (RESET + 11 >> select << select) + period
-            wait = 1024 * 10**12 // hertz
+            wait = AWAKE_AT_3_MHZ
             self.assertGreater(len(m.log), 500)
             self.assertEqual(
                 [entry.time_ps for entry in m.log],
@@ -735,7 +735,7 @@ class SleepTest(unittest.TestCase):
         start = m.run(max_instructions=1).time_ps
         m.run_for(ms=100_000)
         ticks = m.cycles + m.cycles_asleep
-        wait = 1024 * 10**12 // 3_000_001
+        wait = AWAKE_AT_3_MHZ
         self.assertEqual(m.time_ps, wait + 16 * 10**12 * ticks // 3_000_001)
         self.assertGreaterEqual(m.time_ps, start + 10**14)
         self.assertLess(wait + 16 * 10**12 * (ticks - 1) // 3_000_001, start + 10**14)
@@ -881,11 +881,11 @@ class AtTest(unittest.TestCase):
         with self.assertRaises(KeyError) as caught:
             m.run_for(ms=2)
         self.assertEqual(caught.exception.__notes__,
-                         ["raised in the function for 1.348 ms, given to Machine.at"])
+                         ["raised in the function for 1.604 ms, given to Machine.at"])
         self.assertEqual(calls, [])
         unusual = m.report().unusual
         self.assertEqual([item.what for item in unusual], ["ending"])
-        self.assertIn("an error in the function for 1.348 ms: KeyError: 'oops'", str(unusual[0]))
+        self.assertIn("an error in the function for 1.604 ms: KeyError: 'oops'", str(unusual[0]))
         # The machine is whole, and the rest is still to come.
         m.run_for(ms=2)
         self.assertEqual(calls, [m])
@@ -917,8 +917,8 @@ class AtTest(unittest.TestCase):
 class ReportTest(unittest.TestCase):
     def test_time_and_clocks(self):
         report = Machine(seed=2).report()
-        self.assertIn("\n  time           0.348 ms\n", str(report))
-        self.assertEqual((report.time_ps, report.cycles_asleep), (348_000_000, 0))
+        self.assertIn("\n  time           0.604 ms\n", str(report))
+        self.assertEqual((report.time_ps, report.cycles_asleep), (604_000_000, 0))
 
     def test_a_pin_change_knows_its_time(self):
         m = chip("MOV 0x01,#1")
