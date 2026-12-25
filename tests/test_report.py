@@ -59,7 +59,10 @@ class HalvesTest(unittest.TestCase):
         save = "MOVW A,PS\nPUSHW A\nCLRI\nPOPW A\nMOVW PS,A"
         for before, wanted in (("MOV A,#1", [1]), ("CMP A,#1", [2]), ("ADDCW A", [2]),
                                ("CLRC\nADDC A,#1", []), ("CLRC\nSUBC A,#1", []),
-                               ("MOVW PS,A", [])):
+                               ("MOVW PS,A", []),
+                               ("CLRC\nMOV A,#0x11\nADDC A,#0x11\nDAA", []),  # H = 0
+                               ("CLRC\nMOV A,#0x20\nSUBC A,#1\nDAS", []),  # H = 1
+                               ("MOVW A,#back\nPUSHW A\nMOVW A,#0x30\nPUSHW A\nRETI\nback:", [])):
             with self.subTest(before):
                 self.assertEqual(whats(called(f"{before}\n{save}")), wanted)
 

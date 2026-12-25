@@ -73,11 +73,11 @@ self.assertNotIn(15, m.assumed)
 
 It also says nothing about an image without a mode byte (13), which wouldn't start on a chip.
 
-**Code that reads PS**, to save it or to change a bank, relies on 1 or 2 each time, unless H
-comes straight from ADDC, SUBC (not ADDCW or SUBCW) or MOVW PS,A, or the read is the first
-instruction of a call. A test of such code expects that, with `[1]` or `[2]` in the place of
-`[5]` above. It then no longer notices a DAA or DAS that relies on the same assumption, so
-test decimal sums on a machine of their own.
+**Code that reads PS**, to save it or to change a bank, relies on 1 or 2 nearly each time. It
+doesn't when H comes straight from ADDC, SUBC (not ADDCW or SUBCW) or MOVW PS,A, or when the
+read is the first instruction of a call. A test of such code expects the assumption, with
+`[1]` or `[2]` in the place of `[5]` above. It then no longer notices a DAA or DAS that relies
+on the same one, so test decimal sums on a machine of their own.
 
 `what` is one of these:
 
