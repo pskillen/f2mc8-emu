@@ -294,6 +294,8 @@ bool f2mc8_stops(const f2mc8 *m, struct work *w, uint32_t reason);
  */
 bool f2mc8_admit_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw);
 bool f2mc8_admit_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
+/* That a write is still allowed now that an event has come between. */
+void f2mc8_check_admitted(f2mc8 *m, uint16_t addr, uint8_t value);
 
 /* What a read gives. */
 uint8_t f2mc8_peek_special(const f2mc8 *m, uint16_t addr, bool rmw);

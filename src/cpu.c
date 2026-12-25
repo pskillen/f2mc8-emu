@@ -7,7 +7,6 @@
  * certain to happen it writes only to a struct work, so a step that stops has
  * left the machine as it was.
  */
-#include <assert.h>
 #include <string.h>
 
 #include "machine.h"
@@ -378,21 +377,16 @@ static void settle(f2mc8 *m, struct work *w)
 /*
  * An event has changed the block while the instruction ran. A bit instruction then sets
  * or clears its bit in what the register holds now: it must not bring back what the
- * event has changed. Whatever is written was allowed before, so it has to be now.
+ * event has changed.
  */
 static void meet_event(f2mc8 *m, const struct work *w, f2mc8_access *access)
 {
     const struct row *row = &rows[w->info.opcode];
-    struct work again;
-    bool allowed;
 
     if (row->data == DATA_MODIFY)
         access->value = modified(row->op, w->info.opcode,
                                  f2mc8_peek_special(m, access->addr, true));
-    memset(&again, 0, sizeof again);
-    allowed = f2mc8_admit_write(m, &again, access->addr, access->value);
-    assert(allowed);
-    (void)allowed;
+    f2mc8_check_admitted(m, access->addr, access->value);
 }
 
 /*

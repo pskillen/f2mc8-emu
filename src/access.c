@@ -5,6 +5,7 @@
  * Accesses to written RAM and reads of flash don't come here; src/cpu.c makes
  * them itself.
  */
+#include <assert.h>
 #include <string.h>
 
 #include "machine.h"
@@ -162,6 +163,17 @@ bool f2mc8_admit_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
         return remember(m, w, addr, F2MC8_WRITE, value);
     w->reason = F2MC8_STOP_UNBUILT;
     return false;
+}
+
+void f2mc8_check_admitted(f2mc8 *m, uint16_t addr, uint8_t value)
+{
+    struct work w;
+    bool allowed;
+
+    memset(&w, 0, sizeof w);
+    allowed = f2mc8_admit_write(m, &w, addr, value);
+    assert(allowed);
+    (void)allowed;
 }
 
 /* ---- The log ---- */
