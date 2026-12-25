@@ -36,7 +36,7 @@ TBT, WDT = "src/blocks/tbt.c", "src/blocks/wdt.c"
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
     "comparison": ["-m", "tests.compare", "--steps", "200000"],
-    "other tests": ["-m", "unittest", "tests.test_machine", "tests.test_running",
+    "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_clock"],
 }

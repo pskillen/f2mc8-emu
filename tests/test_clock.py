@@ -252,6 +252,21 @@ class ModeTest(ClockCase):
         ])
         self.assertIn(21, bench.machine.assumed)
 
+    def test_the_pll_needs_the_main_cr_clock(self):
+        # Off in main clock mode, p. 35. The PLL gets ready only once it has run: 256 + 512 µs.
+        bench = Bench(crystal_hz=4_000_000)
+        bench.write("SYCC", MAIN | BY_1)
+        bench.idle(ms=5)
+        self.assertEqual(bench.read("SYCC2"), 0x66)
+        bench.write("PLLC", 0x80)
+        bench.idle(ms=5)
+        self.assertEqual(bench.read("PLLC"), 0x80)
+        bench.write("SYCC2", 0x07)
+        bench.idle(768 * 2 - 1)
+        self.assertEqual(bench.read("PLLC"), 0x80)
+        bench.idle(1)
+        self.assertEqual((bench.read("PLLC"), bench.read("SYCC2")), (0x90, 0x77))
+
     def test_another_mode_during_a_wait(self):
         bench = Bench()
         bench.write("SYCC", PLL | BY_1)
