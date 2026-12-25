@@ -44,7 +44,7 @@ class Unusual:
     """Something that a run did and that a tester should know.
 
     `what` is the number of an assumption, the reason of a note as in `Machine.notes`, or
-    "last-run" if that run ended in trouble.
+    "ending" for a run that ended badly.
     """
 
     what: int | str
@@ -52,7 +52,7 @@ class Unusual:
     text: str
 
     def __str__(self):
-        return f"{self.text} ({_times(self.count)})" if self.what != "last-run" else self.text
+        return f"{self.text} ({_times(self.count)})"
 
 
 @dataclass(frozen=True)
@@ -103,8 +103,8 @@ def is_bad(stop):
     return stop.trouble or stop.reason in _ENDINGS
 
 
-def find_unusual(assumed, notes, ending):
-    """What belongs in the second half. `ending` is a bad Stop and its text, or None."""
+def find_unusual(assumed, notes, endings):
+    """What belongs in the second half. `endings` has the text and count of bad ones."""
     found = [
         Unusual(number, count, f"assumption {number}: {ASSUMPTIONS[number].title}")
         for number, count in assumed.items()
@@ -114,8 +114,7 @@ def find_unusual(assumed, notes, ending):
         Unusual(reason, count, f"{reason}: {NOTES.get(reason, 'passed over')}")
         for reason, count in notes.items()
     ]
-    if ending:
-        found.append(Unusual("last-run", 1, f"the last run ended with {ending[1]}"))
+    found += [Unusual("ending", count, f"a run ended with {text}") for text, count in endings]
     return tuple(found)
 
 

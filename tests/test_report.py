@@ -99,25 +99,56 @@ class HalvesTest(unittest.TestCase):
 
 
 class EndingTest(unittest.TestCase):
-    def test_trouble_stays_until_the_next_run(self):
-        m = Machine(image=assemble(f".org {CODE}\nNOP\nMOV 0x56,#1\nRET{START}"))
+    def test_a_run_that_ended_quietly_is_remembered(self):
+        m = Machine(image=assemble(
+            f".org {CODE}\nNOP\nMOV 0x56,#1\nRET\n.org 0x9100\nRET{START}"))
         m.run(max_instructions=1)
         self.assertEqual(whats(m), [])
-        m.run(max_cycles=100)
+        self.assertEqual(m.run(max_cycles=100).reason, "unbuilt")
+        m.call(0x9100, sp=0x0480)
         item, = m.report().unusual
-        self.assertEqual((item.what, item.count), ("last-run", 1))
+        self.assertEqual((item.what, item.count), ("ending", 1))
         self.assertTrue(str(item).startswith(
-            "the last run ended with unbuilt at PC 9001 (MOV 0x56,#0x01): write of 01 to SMC10"))
+            "a run ended with unbuilt at PC 9001 (MOV 0x56,#0x01): write of 01 to SMC10"))
+        # The same again is the same line, also while it is an error that was raised.
+        m.run(max_cycles=100)
+        self.assertEqual([item.count for item in m.report().unusual], [2])
+        self.assertRaises(StopError, m.run_for, cycles=100)
+        self.assertEqual([item.count for item in m.report().unusual], [3])
+        # Neither a reset nor going on afterwards takes it back.
         m.log_register(0x56)
-        self.assertEqual(whats(m), ["last-run"])
-        m.run(max_instructions=1)
+        m.reset()
+        m.run_for(cycles=3)
+        self.assertEqual([item.count for item in m.report().unusual], [2])
+
+    def test_other_places_are_other_lines(self):
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,#1\nMOV 0x57,#1\nRET{START}"))
+        m.run(max_cycles=100)
+        m.log_register(0x56)
+        m.run(max_cycles=100)
+        self.assertEqual([(item.what, item.count) for item in m.report().unusual],
+                         [("ending", 1)] * 2)
+
+    def test_an_ending_that_was_raised_goes_with_the_next_run(self):
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,#1\nRET{START}"))
+        self.assertRaises(StopError, m.run_for, cycles=100)
+        self.assertRaises(StopError, m.run_until, pc=0x9003)
+        self.assertEqual(whats(m), ["ending"])
+        m.log_register(0x56)
+        m.run_for(cycles=4)
         self.assertEqual(whats(m), [])
+
+    def test_an_ending_that_was_allowed_is_remembered(self):
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,#1\nRET{START}"))
+        m.run_for(cycles=100, allow="unbuilt")
+        m.run_until(pc=0x9003, allow="unbuilt")
+        self.assertEqual([item.count for item in m.report().unusual], [2])
 
     def test_a_call_that_fails(self):
         m = Machine(image=assemble(f".org {CODE}\n.db 0x44{START}"))
         with self.assertRaises(StopError):
             m.call(CODE, sp=0x0480)
-        self.assertEqual(whats(m), ["last-run"])
+        self.assertEqual(whats(m), ["ending"])
 
     def test_the_text_is_that_of_the_moment(self):
         m = Machine()
@@ -130,7 +161,7 @@ class EndingTest(unittest.TestCase):
     def test_an_interrupted_run_has_no_ending(self):
         m = Machine(image=assemble(f".org {CODE}\n.db 0x44{START}"))
         self.assertRaises(StopError, m.run_for, cycles=10)
-        self.assertEqual(whats(m), ["last-run"])
+        self.assertEqual(whats(m), ["ending"])
         with unittest.mock.patch.object(m, "_run_on", side_effect=KeyboardInterrupt):
             self.assertRaises(KeyboardInterrupt, m.run, max_cycles=10)
         self.assertEqual(whats(m), [])

@@ -336,7 +336,8 @@ class Machine:
         self._seed = seed
         self._policies = {}  # reason: "counted" or "stops", where the caller chose
         self._logged = {}  # address: what reads give, or None
-        self._ending = None  # the last run's Stop and its text, if that is worth a report
+        self._ending = None  # the last run's Stop and its text, if it ended badly
+        self._endings = {}  # place: [text, count], of the bad ones that no error was raised for
         self.log: list[RegisterWrite | PinChange] = []
         self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
         self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
@@ -405,7 +406,13 @@ class Machine:
     # ---- Running ----
 
     def run(self, *, max_cycles=None, max_instructions=None, until_pc=None) -> Stop:
-        """Run until a limit, until PC gets to until_pc, or until something else ends it."""
+        """Run until a limit, until PC gets to until_pc, or until something else ends it.
+
+        That is returned, whatever it is. If it was trouble, `report` goes on saying so.
+        """
+        return self._keep(self._run_checked(max_cycles, max_instructions, until_pc))
+
+    def _run_checked(self, max_cycles=None, max_instructions=None, until_pc=None):
         for name, limit in (("max_cycles", max_cycles), ("max_instructions", max_instructions)):
             if limit is not None and not _is_count(limit):
                 raise ValueError(f"{name} must be at least 1, not {limit!r}")
@@ -418,7 +425,7 @@ class Machine:
     def run_for(self, *, cycles, allow=()) -> Stop:
         """Run for that many cycles. Raise StopError if it ends for another reason."""
         allow = self._allowed(allow)
-        stop = self.run(max_cycles=cycles)
+        stop = self._run_checked(cycles)
         return self._expect(stop, ("cycle-limit", *allow), f"running {cycles} cycles")
 
     def run_until(self, *, pc, max_cycles=10_000_000, allow=()) -> Stop:
@@ -427,7 +434,7 @@ class Machine:
         If PC is there already, run on until it comes back.
         """
         allow = self._allowed(allow)
-        stop = self.run(max_cycles=max_cycles, until_pc=pc)
+        stop = self._run_checked(max_cycles, None, pc)
         return self._expect(stop, ("pc", *allow), f"reaching {pc:04x}")
 
     def call(
@@ -505,6 +512,14 @@ class Machine:
             self._ending = stop, str(StopError(stop, instruction=self._instruction_at(stop)))
         return stop
 
+    def _keep(self, stop):
+        """A run's ending is given back without an error, so only a report can remind of it."""
+        if self._ending:
+            text = self._ending[1]
+            self._endings.setdefault((stop.reason, stop.pc, stop.addr), [text, 0])[1] += 1
+            self._ending = None
+        return stop
+
     def _run_on(self, cycles, instructions, pc=None, sp=None):
         """Run on through a full log. If several things end the run, a limit comes first, then
         the address, then the limit of the log.
@@ -579,7 +594,7 @@ class Machine:
     def _expect(self, stop, reasons, wanted, what=""):
         if stop.reason not in reasons:
             raise StopError(stop, wanted, what, self._instruction_at(stop))
-        return stop
+        return self._keep(stop)
 
     def _instruction_at(self, stop):
         """The instruction that a run stopped at, as text, or "" if it isn't all there."""
@@ -700,6 +715,12 @@ class Machine:
     def report(self) -> Report:
         """What everything so far rests on, and whether something unusual happened."""
         assumed, counts = self.assumed, self._counts()
+        endings = {place: tuple(ending) for place, ending in self._endings.items()}
+        if self._ending:
+            stop, text = self._ending
+            place = stop.reason, stop.pc, stop.addr
+            text, count = endings.get(place, (text, 0))
+            endings[place] = text, count + 1
         return Report(
             chip=self.chip,
             settings=self._settings(),
@@ -708,7 +729,7 @@ class Machine:
             instructions=counts.instructions,
             lowest_sp=self.lowest_sp,
             assumed=assumed,
-            unusual=find_unusual(assumed, self.notes, self._ending),
+            unusual=find_unusual(assumed, self.notes, endings.values()),
         )
 
     def _settings(self):

@@ -63,9 +63,11 @@ self.assertEqual([item.what for item in m.report().unusual], [5])
 - the reason of a note, such as `"unbuilt-read"`: trouble that was counted instead of
   stopping the run, as in `Machine.notes`. A division by zero or an opcode 44 that is
   passed over comes twice, as a note and as assumption 6 or 7;
-- `"last-run"`: the last run or call ended in trouble, for want of a valid start, or at the
-  limit of the log. `Machine.run` returns that without raising an error, so it is easily
-  missed. The next run takes its place.
+- `"ending"`: a run ended in trouble, for want of a valid start, or at the limit of the
+  log. `Machine.run` returns that without raising an error, so it is easily missed, and the
+  report keeps it for good. The same ending at the same place is one line with a count. An
+  ending that `allow` lets through is kept as well. One that was raised as a `StopError` is
+  here only until the next run or call.
 
 ## Which assumption goes where
 
