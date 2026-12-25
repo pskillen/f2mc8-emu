@@ -56,8 +56,9 @@ are never reused.
 
 - **Open:** what A and T hold afterwards (p. 45 and 114), and whether it takes the
   usual 17 cycles.
-- **Choice:** both keep their values, Z is set, and it takes 17 cycles. A caller
-  can have the run stop instead.
+- **Choice:** on a chip the run stops. If the caller asks for that, it is passed
+  over: both keep their values, Z is set, and it takes 17 cycles. The bare processor
+  passes it over from the start.
 - **Why:** any value would do. Keeping the old ones is the easiest to recognise.
 - **Marked when:** it happens and the run doesn't stop.
 - **Chip test:** divide several values by zero, read A and T, and time it.

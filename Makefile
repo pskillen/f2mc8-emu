@@ -69,4 +69,4 @@ sanitize: $(SANITIZED) $(SANITIZED_C_TEST)
 
 clean:
 	rm -rf build
-	find f2mc8emu tests tools -name __pycache__ -type d -prune -exec rm -rf {} +
+	find examples f2mc8emu tests tools -name __pycache__ -type d -prune -exec rm -rf {} +

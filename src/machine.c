@@ -53,44 +53,72 @@ static uint64_t next_random(uint64_t *state)
     return x ^ (x >> 31);
 }
 
-static bool is_series_member(const char *chip)
+void f2mc8_scramble_ram(f2mc8 *m)
 {
-    static const char *const names[] = {
-        "mb95f632h", "mb95f633h", "mb95f634h", "mb95f636h",
-        "mb95f632k", "mb95f633k", "mb95f634k", "mb95f636k",
-    };
+    uint32_t addr;
+
+    for (addr = m->chip->ram.first; addr <= m->chip->ram.last; addr++) {
+        m->mem[addr] = (uint8_t)(next_random(&m->random) >> 56);
+        m->info[addr] = (m->info[addr] & F2MC8_MEM_RUN) | F2MC8_MEM_RAM | MAY_WRITE;
+    }
+}
+
+static void build_processor(f2mc8 *m)
+{
     size_t i;
 
-    for (i = 0; i < sizeof names / sizeof names[0]; i++)
-        if (strcmp(chip, names[i]) == 0)
-            return true;
-    return false;
+    for (i = 0; i < sizeof m->mem; i++)
+        m->mem[i] = (uint8_t)(next_random(&m->random) >> 56);
+    memset(m->info, RAM_WRITTEN, sizeof m->info);
+    m->policy[F2MC8_STOP_DIVIDE_BY_ZERO] = F2MC8_POLICY_NOTE;
+}
+
+static void build_chip(f2mc8 *m)
+{
+    const struct chip *chip = m->chip;
+    uint32_t slot, i;
+
+    for (i = 0; i < 2; i++) {
+        size_t size = chip->flash[i].last - chip->flash[i].first + 1;
+
+        memset(m->mem + chip->flash[i].first, 0xFF, size);
+        memset(m->info + chip->flash[i].first, F2MC8_MEM_FLASH | MAY_READ, size);
+    }
+    f2mc8_scramble_ram(m);
+    for (slot = 0; slot < REGISTERS; slot++) {
+        m->reads[slot] = F2MC8_READS_STOP;
+        if (chip->registers[slot].name != NULL) {
+            m->mem[SLOT_ADDRESS(slot)] = chip->registers[slot].reset;
+            m->info[SLOT_ADDRESS(slot)] = F2MC8_MEM_IO;
+        }
+    }
 }
 
 int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
 {
+    const struct chip *found;
     f2mc8 *m;
-    size_t i;
 
     if (chip == NULL || out == NULL)
         return F2MC8_E_ARG;
-    if (is_series_member(chip))
-        return F2MC8_E_UNSUPPORTED;
-    if (strcmp(chip, "cpu") != 0)
+    found = f2mc8_find_chip(chip);
+    if (found == NULL && strcmp(chip, "cpu") != 0)
         return F2MC8_E_ARG;
     m = calloc(1, sizeof *m);
     if (m == NULL)
         return F2MC8_E_NOMEM;
 
-    for (i = 0; i < sizeof m->mem; i++)
-        m->mem[i] = (uint8_t)(next_random(&seed) >> 56);
-    memset(m->info, F2MC8_MEM_RAM | F2MC8_MEM_WRITTEN, sizeof m->info);
-    m->info[PSH_ADDRESS] = F2MC8_MEM_IO | F2MC8_MEM_WRITTEN;
+    m->chip = found;
+    m->random = seed;
     m->ccr = m->ccr_before = CCR_RESET;
     m->lowest_sp = NO_PUSH;
     memset(m->levels, 3, sizeof m->levels);
-    m->policy[F2MC8_STOP_DIVIDE_BY_ZERO] = F2MC8_POLICY_NOTE;
     m->policy[F2MC8_STOP_UNBUILT_READ] = F2MC8_POLICY_NOTE;
+    if (found != NULL)
+        build_chip(m);
+    else
+        build_processor(m);
+    m->info[PSH_ADDRESS] = F2MC8_MEM_IO | F2MC8_MEM_WRITTEN;
     *out = m;
     return F2MC8_OK;
 }
@@ -222,17 +250,39 @@ static bool is_range(uint32_t addr, const void *data, size_t n)
     return data != NULL && addr <= 0xFFFF && n <= 0x10000 - addr;
 }
 
+/* The bank pointers are the only register that peek and poke reach. */
+static bool is_all(const f2mc8 *m, uint32_t addr, size_t n, uint32_t kinds)
+{
+    for (; n > 0; addr++, n--)
+        if (addr != PSH_ADDRESS && !(kinds >> (m->info[addr] & F2MC8_MEM_KIND) & 1))
+            return false;
+    return true;
+}
+
 int f2mc8_load(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
 {
+    size_t i;
+
     if (m == NULL || !is_range(addr, data, n))
         return F2MC8_E_ARG;
-    return F2MC8_E_UNSUPPORTED;        /* the bare processor has no flash */
+    if (m->chip == NULL)
+        return F2MC8_E_UNSUPPORTED;    /* the bare processor has no flash */
+    if ((addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n) ||
+        !is_all(m, addr, n, 1u << F2MC8_MEM_FLASH))
+        return F2MC8_E_MEMORY;
+    m->log_was_full = false;
+    memcpy(m->mem + addr, data, n);
+    for (i = 0; i < n; i++)
+        m->info[addr + i] |= F2MC8_MEM_WRITTEN | MAY_FETCH;
+    return F2MC8_OK;
 }
 
 int f2mc8_peek(const f2mc8 *m, uint32_t addr, uint8_t *data, size_t n)
 {
     if (m == NULL || !is_range(addr, data, n))
         return F2MC8_E_ARG;
+    if (!is_all(m, addr, n, 1u << F2MC8_MEM_RAM | 1u << F2MC8_MEM_FLASH))
+        return F2MC8_E_MEMORY;
     memcpy(data, m->mem + addr, n);
     if (addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n)
         data[PSH_ADDRESS - addr] = m->psh;
@@ -241,26 +291,38 @@ int f2mc8_peek(const f2mc8 *m, uint32_t addr, uint8_t *data, size_t n)
 
 int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
 {
+    size_t i;
+
     if (m == NULL || !is_range(addr, data, n))
         return F2MC8_E_ARG;
+    if (!is_all(m, addr, n, 1u << F2MC8_MEM_RAM))
+        return F2MC8_E_MEMORY;
     m->log_was_full = false;
-    memcpy(m->mem + addr, data, n);
-    if (addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n)
-        m->psh = m->psh_before = data[PSH_ADDRESS - addr];
+    for (i = 0; i < n; i++) {
+        if (addr + i == PSH_ADDRESS) {
+            m->psh = m->psh_before = data[i];
+        } else {
+            m->mem[addr + i] = data[i];
+            m->info[addr + i] |= RAM_WRITTEN;
+        }
+    }
     return F2MC8_OK;
 }
 
 int f2mc8_mem_info(const f2mc8 *m, uint32_t addr, uint8_t *info, size_t n)
 {
+    size_t i;
+
     if (m == NULL || !is_range(addr, info, n))
         return F2MC8_E_ARG;
-    memcpy(info, m->info + addr, n);
+    for (i = 0; i < n; i++)
+        info[i] = m->info[addr + i] & INFO_PUBLIC;
     return F2MC8_OK;
 }
 
 uint8_t *f2mc8_memory(f2mc8 *m)
 {
-    return m == NULL ? NULL : m->mem;
+    return m == NULL || m->chip != NULL ? NULL : m->mem;
 }
 
 /* ---- Reasons, policies, assumptions ---- */
@@ -292,9 +354,11 @@ const char *f2mc8_reason_name(uint32_t reason)
 
 const char *f2mc8_register_name(const f2mc8 *m, uint32_t addr)
 {
-    (void)m;
-    (void)addr;
-    return "";                         /* the bare processor has no named registers */
+    const char *name = NULL;
+
+    if (m != NULL && m->chip != NULL && (addr < 0x0080 || (addr >= 0x0F80 && addr < 0x1000)))
+        name = m->chip->registers[SLOT(addr)].name;
+    return name == NULL ? "" : name;
 }
 
 static bool is_trouble(uint32_t reason)
@@ -336,50 +400,4 @@ int f2mc8_assumed_count(const f2mc8 *m, uint32_t number, uint64_t *count)
         return F2MC8_E_ARG;
     *count = m->assumed[number];
     return F2MC8_OK;
-}
-
-/* ---- Not offered by the bare processor ---- */
-
-int f2mc8_log_register(f2mc8 *m, uint32_t addr, int32_t reads)
-{
-    if (m == NULL || addr > 0xFFFF || reads < F2MC8_READS_STOP || reads > 0xFF)
-        return F2MC8_E_ARG;
-    return F2MC8_E_UNSUPPORTED;
-}
-
-int f2mc8_unlog_register(f2mc8 *m, uint32_t addr)
-{
-    if (m == NULL || addr > 0xFFFF)
-        return F2MC8_E_ARG;
-    return F2MC8_E_UNSUPPORTED;
-}
-
-int f2mc8_log_take(f2mc8 *m, f2mc8_log_entry *out, size_t entry_size, size_t room, size_t *taken)
-{
-    if (m == NULL || out == NULL || taken == NULL || entry_size == 0 || room == 0)
-        return F2MC8_E_ARG;
-    return F2MC8_E_UNSUPPORTED;
-}
-
-int f2mc8_pin_find(const f2mc8 *m, const char *name, uint32_t *pin)
-{
-    if (m == NULL || name == NULL || pin == NULL)
-        return F2MC8_E_ARG;
-    return F2MC8_E_UNSUPPORTED;
-}
-
-int f2mc8_pin_output(const f2mc8 *m, uint32_t pin, uint32_t *level)
-{
-    (void)pin;
-    if (m == NULL || level == NULL)
-        return F2MC8_E_ARG;
-    return F2MC8_E_UNSUPPORTED;
-}
-
-int f2mc8_pin_record(f2mc8 *m, uint32_t pin, uint32_t on)
-{
-    (void)pin;
-    if (m == NULL || on > 1)
-        return F2MC8_E_ARG;
-    return F2MC8_E_UNSUPPORTED;
 }

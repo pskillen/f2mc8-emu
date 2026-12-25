@@ -4,7 +4,13 @@
 
 - The processor: every F2MC-8FX instruction, interrupt entry and reset, with
   listed cycles, known extra cycles and data accesses, on 64 KB of plain memory.
-- The C interface in `include/f2mc8.h`. What needs a whole chip isn't there yet.
+- The chip `mb95f636k`, also as `xt95f636k`, and its untested siblings: memory map, all
+  registers by name with their reset values, port outputs. Peripherals aren't modelled:
+  using one stops the run and names the register.
+- `Machine` in Python: load a `.hex` or `.bin` image, run, call one routine, log register
+  writes and pin changes. A run ends when the log reaches `log_limit` entries.
+- An example, `examples/call_routine.py`.
+- The C interface in `include/f2mc8.h`.
 - `f2mc8emu.testing`: the processor one step at a time, and written test cases.
 - 1,026 instruction test cases in `tests/cases`, written from the documents alone by
   someone who hadn't seen the emulator.
