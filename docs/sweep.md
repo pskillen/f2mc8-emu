@@ -26,8 +26,8 @@ assert not found.failures, found
 ```
 
 - **`subject`** is a `Machine` or a [`Pair`](pair.md), at a point from which the update runs by itself.
-- **`done(subject)`** says whether the update is over. It is asked each millisecond, and after
-  `limit_ms` without a yes the sweep raises `ValueError`.
+- **`done(subject)`** says whether the update is over. It is asked at the start and then each millisecond.
+  A yes at the start raises `ValueError`, and so does none within `limit_ms`.
 - **`check(subject)`** runs the chip on after a cut, and raises an error if something is wrong: an
   `AssertionError`, or the `StopError` that `run_for` raises by itself. A good check starts the chip, looks
   whether it runs the old program or the new one, and then does the whole update once more.
@@ -36,6 +36,8 @@ assert not found.failures, found
 - **`points`** is how many points to try, 100 if you don't say, or a list of times.
 - **`unknown`** is one kind of unknown byte or more, all five by default.
 - **`allow`** has reasons to stop that belong to the update, such as `"reset"`.
+- **`flash=False`** is for an update that may do without writing flash. Otherwise one that writes none raises
+  `ValueError`: nothing was put to the test, most likely because it never began.
 
 The result has `failures`, all `cuts`, and `lasted_ps`, the length of the update. As text it is short:
 

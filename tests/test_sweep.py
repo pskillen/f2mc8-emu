@@ -138,6 +138,19 @@ class SweepTest(unittest.TestCase):
             sweep(m, done=lambda m: False, check=lambda m: None, limit_ms=2.5)
         self.assertEqual((m.time_ps, m.log), (begin, []))
 
+    def test_a_sweep_with_nothing_to_cut_is_no_success(self):
+        m = writer()
+        with self.assertRaisesRegex(ValueError, "done says at the start"):
+            sweep(m, done=lambda m: True, check=lambda m: None)
+        idle = Machine(image={0x9000: b"\x21\x90\x00", 0xFFFD: b"\0\x90\0"})
+        begin = idle.time_ps
+        settings = dict(done=lambda m: m.time_ps > begin + 3 * MS, check=lambda m: None,
+                        points=[MS])
+        with self.assertRaisesRegex(ValueError, "doesn't write flash"):
+            sweep(idle, **settings)
+        self.assertEqual(idle.time_ps, begin)
+        self.assertEqual(len(sweep(idle, **settings, flash=False).cuts), 1)
+
     def test_the_writes_of_two_chips_and_the_time_between_them(self):
         def writes(begin):
             return [event(what, begin + 1000 * n + after) for n in range(20)

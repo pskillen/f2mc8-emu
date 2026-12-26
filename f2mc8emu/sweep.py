@@ -55,7 +55,7 @@ class Sweep:
 
 
 def sweep(subject, *, done, check, cut=None, unknown=UNKNOWN, points=100, limit_ms=60_000,
-          allow=()) -> Sweep:
+          allow=(), flash=True) -> Sweep:
     """Run an update to its end, then once more, and cut the power at many points on the way.
 
     subject: a Machine or a Pair, set up so that the update begins if it runs on.
@@ -67,7 +67,9 @@ def sweep(subject, *, done, check, cut=None, unknown=UNKNOWN, points=100, limit_
     unknown: the kinds of unknown bytes to try at a point at which flash is being written.
     points: how many, or a list of times in picoseconds, as in `Trial.time_ps`.
     allow: reasons to stop, such as "reset", that are part of the update.
+    flash: False if the update may do without writing flash, for example if it is about RAM.
 
+    ValueError if there was nothing to cut: `done` holds at the start, or flash isn't written.
     After each cut `subject` goes back to the moment before it, and in the end to where it was in
     the beginning. Only what is in its snapshots goes back: not a list that `done` or `check` fills.
     """
@@ -79,6 +81,8 @@ def sweep(subject, *, done, check, cut=None, unknown=UNKNOWN, points=100, limit_
     if cut is None:
         def cut(subject, unknown):
             subject.power_cut(unknown=unknown)
+    if done(subject):
+        raise ValueError("nothing to cut: done says at the start that the update is over")
     machines = getattr(subject, "machines", (subject,))
     beginning, begin_ps = subject.snapshot(), subject.time_ps
     try:
@@ -93,6 +97,9 @@ def sweep(subject, *, done, check, cut=None, unknown=UNKNOWN, points=100, limit_
         end_ps = subject.time_ps
         logs = [[entry for entry in machine.log[first:] if type(entry) is FlashEvent]
                 for machine, first in zip(machines, logged, strict=True)]
+        if flash and not any(logs):
+            raise ValueError("nothing to cut: the update doesn't write flash. If that is right, "
+                             "say flash=False")
         if type(points) is int:
             points = _choose(logs, begin_ps, end_ps, points)
         subject.restore(beginning)

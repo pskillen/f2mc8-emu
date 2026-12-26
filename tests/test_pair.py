@@ -318,7 +318,8 @@ class PairTest(unittest.TestCase):
                 m.ram[0x0100:0x0110] = bytes(16)
 
         begin = pair.time_ps
-        found = sweep(pair, done=lambda pair: heard(chips[1]), check=check, cut=cut, points=5)
+        found = sweep(pair, done=lambda pair: heard(chips[1]), check=check, cut=cut, points=5,
+                      flash=False)
         self.assertEqual(len(found.cuts), 5)
         self.assertFalse(found.failures, found)
         self.assertEqual(pair.time_ps, begin)
