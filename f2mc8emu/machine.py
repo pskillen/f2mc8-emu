@@ -819,7 +819,8 @@ class Machine:
             args.until_ps = min((t for t in (nearest, until_ps) if t is not None), default=0)
             go(self._handle, args, stop)
             self._take_in(stop)
-            if stop.reason == lib.STOP_PIN and self._is_in_trouble(stop):
+            # A full log can hide the trouble of the same step.
+            if stop.reason in (lib.STOP_LOG_FULL, lib.STOP_PIN) and self._is_in_trouble(stop):
                 return self._stop(stop)
             now = self._counts()
             if stop.reason == lib.STOP_TIME:

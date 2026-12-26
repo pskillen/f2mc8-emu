@@ -679,6 +679,40 @@ class ChanceTest(unittest.TestCase):
         self.for_all_seeds(story, [(CLASH, "P06")])
         self.for_all_seeds(lambda bench: story(bench, 0x80), [])  # slot 1 only counts
 
+    def test_a_sample_in_the_step_that_fills_the_log_and_reaches_a_limit(self):
+        # The core stops for its full log then, and the trouble still comes before the limit.
+        # PA0 fills the log, an entry each cycle, and a sample falls on each cycle around the end.
+        def run(when, fought, **limit):
+            lines = ["MOV 0x10, #0x10"]
+            if fought:  # PA1 goes high against the board, and slot 2 samples that
+                lines += [f"MOV 0x11, #{when + 8}", f"MOV 0x13, #{TOGGLE}"]
+            lines += [f"MOV 0x11, #{when}", f"MOV 0x14, #{SAMPLE}"]
+            lines += ["MOV 0x10, #0", "MOV 0x11, #1", f"MOV 0x12, #{TOGGLE | 0x08}"]
+            m = chip("\n".join([*lines, "loop: NOP", "NOP", "NOP", "NOP", "JMP loop"]))
+            m.record_pins("PA0")
+            if fought:
+                m.wire("PA1", "P06")
+                m.pin("P06").drive(0)
+            m.run(max_instructions=len(lines))
+            stop = m.run(**limit)
+            return m, stop
+
+        for fought in (False, True):
+            for limit in ({"max_cycles": 4097}, {"max_ms": 4097 * CYCLE / 10**9}):
+                ends = set()
+                for when in range(40):
+                    with self.subTest(fought=fought, limit=limit, when=when):
+                        m, stop = run(when, fought, **limit)
+                        ends.add(stop.reason)
+                        if stop.reason in ("pin-floating", CLASH):
+                            continue
+                        now = m.time_ps
+                        late = m.run(max_cycles=1)
+                        self.assertFalse(
+                            late.reason in ("pin-floating", CLASH) and late.time_ps == now,
+                            f"{stop.reason} hid {late.reason}")
+                self.assertEqual(len(ends), 2, ends)  # some samples before the end, some after
+
     def test_two_samples_in_one_instruction(self):
         # P06 for the first block and PA0 for the second.
         def story(bench):
