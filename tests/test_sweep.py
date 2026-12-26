@@ -1,11 +1,12 @@
 """Cutting the power at many points: what `sweep` tries, and what it does with what it finds."""
 
 import unittest
+from types import SimpleNamespace
 
 from f2mc8emu import Expect, FlashEvent, Machine, Peer, Send, SerialError, StopError
 from f2mc8emu.asm import assemble
 from f2mc8emu.machine import UNKNOWN
-from f2mc8emu.sweep import sweep
+from f2mc8emu.sweep import _choose, sweep
 
 MS = 10**9
 
@@ -136,6 +137,28 @@ class SweepTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "isn't done after 2.5 ms"):
             sweep(m, done=lambda m: False, check=lambda m: None, limit_ms=2.5)
         self.assertEqual((m.time_ps, m.log), (begin, []))
+
+    def test_the_writes_of_two_chips_and_the_time_between_them(self):
+        def writes(begin):
+            return [event(what, begin + 1000 * n + after) for n in range(20)
+                    for what, after in (("programs", 0), ("programmed", 300))]
+
+        def event(what, time_ps):
+            return SimpleNamespace(what=what, time_ps=time_ps)
+
+        for begins in ((1000,), (1000, 1500), (1500, 1000)):  # one chip, or two that take turns
+            times = _choose([writes(begin) for begin in begins], 0, 30_000, 200)
+            busy = sorted((begin + 1000 * n, begin + 1000 * n + 300)
+                          for begin in begins for n in range(20))
+            idle = [(one[1], other[0]) for one, other in zip(busy, busy[1:])]
+            for first, last in busy + idle:
+                self.assertTrue(any(first < time_ps < last for time_ps in times), (first, last))
+        # One chip writes while the other erases. A write that fails ends too.
+        erases = [event("erases", 500), event("erases", 510), event("erased", 40_000)]
+        times = _choose([erases, writes(1000)], 0, 50_000, 200)
+        self.assertTrue({20_255, 1150, 1650, 2150} <= times)
+        failed = [event("programs", 1000), event("gave up", 2000), event("programs", 9000)]
+        self.assertTrue({1500, 5500} <= _choose([failed], 0, 10_000, 9))
 
     def test_wrong_arguments(self):
         for wrong in (dict(unknown="none"), dict(unknown=()), dict(points=0)):

@@ -3,6 +3,7 @@
 docs/sweep.md has an example. `sweep` is all there is to call.
 """
 
+import bisect
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -90,10 +91,10 @@ def sweep(subject, *, done, check, cut=None, unknown=UNKNOWN, points=100, limit_
                 raise ValueError(f"the update isn't done after {limit_ms} ms")
             subject.run_to(min(subject.time_ps + _MS, end_ps), allow=allow)
         end_ps = subject.time_ps
+        logs = [[entry for entry in machine.log[first:] if type(entry) is FlashEvent]
+                for machine, first in zip(machines, logged, strict=True)]
         if type(points) is int:
-            events = [entry for machine, first in zip(machines, logged, strict=True)
-                      for entry in machine.log[first:] if type(entry) is FlashEvent]
-            points = _choose(events, begin_ps, end_ps, points)
+            points = _choose(logs, begin_ps, end_ps, points)
         subject.restore(beginning)
         for machine in machines:
             machine.record_flash()
@@ -135,26 +136,37 @@ def _describe(event):
     return f"erasing {', '.join(event.sectors)}"
 
 
-def _choose(events, begin_ps, end_ps, count):
-    """Times at which a cut may matter: in each write and between it and the next.
+def _jobs(events, end_ps):
+    """(begin, end, whether it erases) of all that one chip does to its flash."""
+    jobs, running = [], []
+    for event in events:
+        if event.what in ("programs", "erases"):
+            running.append((event.time_ps, event.what == "erases"))
+        else:
+            jobs += [(first, event.time_ps, erases) for first, erases in running]
+            running = []
+    return jobs + [(first, end_ps, erases) for first, erases in running]
 
-    If there are too many, all of the first and last write and of each erase stay, and of the
-    others as many as there is room for, at even distances. If there are too few, the rest is
-    spread over the whole time.
+
+def _choose(logs, begin_ps, end_ps, count):
+    """Times at which a cut may matter: in each write, and between it and the next of any chip.
+
+    `logs` has the events of each chip. If there are too many times, all of the first and last write
+    and of each erase stay, and of the others as many as there is room for, at even distances. If
+    there are too few, the rest is spread over the whole time.
     """
-    begins = [event for event in events if event.what in ("programs", "erases")]
-    ends = [event.time_ps for event in events if event.what in ("programmed", "erased")]
+    jobs = sorted(job for events in logs for job in _jobs(events, end_ps))
+    begins = [first for first, _, _ in jobs]
     vital, others = {begin_ps, end_ps}, set()
-    for number, event in enumerate(begins):
-        first = event.time_ps
-        last = min((end for end in ends if end > first), default=end_ps)
-        after = begins[number + 1].time_ps if number + 1 < len(begins) else end_ps
+    for number, (first, last, erases) in enumerate(jobs):
         times = {first + 1, (first + last) // 2}
+        following = bisect.bisect_right(begins, last)
+        after = begins[following] if following < len(begins) else end_ps
         if after > last:
             times.add((last + after) // 2)
-        if event.what == "erases":
+        if erases:
             times |= {first + (last - first) * n // 4 for n in (1, 3)}
-        if event.what == "erases" or number in (0, len(begins) - 1):
+        if erases or number in (0, len(jobs) - 1):
             vital |= times
         else:
             others |= times
