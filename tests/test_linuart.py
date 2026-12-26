@@ -5,6 +5,7 @@ takes v + 1 cycles of the machine clock, v being the reload value (p. 215). Wher
 something open, a test names the entry of docs/assumptions.md that settles it.
 """
 
+import itertools
 import random
 import re
 import unittest
@@ -731,6 +732,62 @@ class ReceivingTest(unittest.TestCase):
             with self.subTest(early=early, there=there):
                 self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, bit))
                 self.assertEqual(bench.machine.assumed[SAMPLES], 1)
+
+    def test_a_line_that_floats_until_the_moment_of_a_sample(self):
+        """No level was there before, so that sample has the new one, whatever the seed. The five
+        samples of bit 0 are at 149 to 153, those of the stop bit at 949 to 953."""
+        for cycle, level, seed in itertools.product((149, 151, 153, 949, 951, 953), (0, 1),
+                                                    range(1, 7)):
+            bench = fast(99, seed=seed)
+            start = bench.time_ps
+            pin = bench.pin("P04")
+            pin.pull(None)
+            pin.drive(0, at=start)
+            pin.drive(1, at=start + 100 * CYCLE)
+            pin.release(at=start + cycle * CYCLE - CYCLE // 2)
+            pin.drive(level, at=start + cycle * CYCLE)
+            pin.drive(1, at=start + (cycle // 100 + 1) * 100 * CYCLE)
+            bench.idle(1200)
+            low = 54 - cycle % 100 if level == 0 else 0  # so many of the five
+            place = cycle // 100
+            flags = TDRE | RDRF | (FRE if low > 2 and place == 9 else 0)
+            with self.subTest(cycle=cycle, level=level, seed=seed):
+                self.assertEqual(bench.read("SSR"), flags)
+                self.assertEqual(bench.read("RDR"), 0xFE if low > 2 and place == 1 else 0xFF)
+                self.assertEqual(SAMPLES in bench.machine.assumed, 0 < low < 5)
+                self.assertEqual(bench.machine.notes, {})
+
+    def test_a_receiver_that_begins_on_a_floating_line(self):
+        """After RXE, after RXE again and after UPCL it waits for an edge and samples nothing. So
+        it takes the first level that comes, at whatever moment, and no seed has a part in it."""
+        def again(bench):
+            bench.pin("P04").drive(1)
+            bench.write("SCR", EIGHT | RXE)
+            bench.write("SCR", EIGHT)
+            bench.pin("P04").release()
+            bench.write("SCR", EIGHT | RXE)
+
+        def cleared(bench):
+            bench.write("SCR", EIGHT | RXE)
+            bench.write("SMR", UPCL | SOE)
+
+        ways = {"RXE": lambda bench: bench.write("SCR", EIGHT | RXE), "again": again,
+                "UPCL": cleared}
+        for (name, begin), later, level, seed in itertools.product(
+                ways.items(), (0, 1, 2, 50), (0, 1), range(1, 5)):
+            bench = fast(99, EIGHT, seed=seed)
+            bench.pin("P04").pull(None)
+            begin(bench)
+            # A low level begins the start bit, and after a high one it comes a cycle later.
+            at = bench.time_ps + later * CYCLE
+            bench.pin("P04").drive(level, at=at)
+            at += level * CYCLE
+            put(bench, levels_of(0x5A), at, 100 * CYCLE)
+            bench.run_to(at + 954 * CYCLE)
+            with self.subTest(name, later=later, level=level, seed=seed):
+                self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x5A))
+                self.assertNotIn(SAMPLES, bench.machine.assumed)
+                self.assertEqual(bench.machine.notes, {})
 
     def test_a_start_bit_at_the_moment_of_the_last_sample(self):
         """The next byte may begin when the stop bit is sampled for the last time, at 953: that

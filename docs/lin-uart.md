@@ -98,7 +98,8 @@ it begins the bit. So it makes no difference whether a test queues a change for 
 it when the time has come, or has it come over a wire.
 
 **A floating SIN** is trouble, `pin-floating`, when a sample is taken or RBI or SIOP is read, but
-not while the receiver waits for a start bit. Give the pin a level or a pull-up.
+not while the receiver waits for a start bit. Give the pin a level or a pull-up. If the line
+floats until the very moment of a sample, that sample has the new level, as there was none before.
 
 **Reading ESCR** gives the level of SIN in SIOP, whatever was written there (p. 234 and 253). A bit
 instruction gets what was written (p. 253). RBI in ECCR is that level too while no byte comes in.
