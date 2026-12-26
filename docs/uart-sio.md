@@ -46,8 +46,8 @@ waits in TDR0, with TDRE at 0, until the end of the last stop bit. It then follo
 
 - TCPL goes up at the end of the last stop bit if no byte waits (p. 468). Only a 0 written to it
   clears it.
-- A write to TDR0 while TDRE is 0 is ignored (p. 484). The register keeps its
-  byte after that has moved on, so a read shows it until the next one is written.
+- A write to TDR0 while TDRE is 0 is ignored (p. 484). TDR0 still shows a byte that has moved on,
+  until the next one is written.
 - **TXE at 0 ends the byte at once**, and the line goes high. TDRE and TCPL go up (p. 480). Without
   a byte on its way only TDRE does (p. 484).
 - **A byte may wait in TDR0 for TXE**, but any write to SMC20 that leaves TXE at 0 drops it (p. 484).
