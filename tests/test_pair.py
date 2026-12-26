@@ -73,8 +73,8 @@ stop:   JMP stop
 """
 
 
-def chip(body, *, rate=104, prescaler=4):
-    m = Machine(image=assemble(SET_UP.format(rate=rate, prescaler=prescaler) + body))
+def chip(body, *, rate=104, prescaler=4, **settings):
+    m = Machine(image=assemble(SET_UP.format(rate=rate, prescaler=prescaler) + body), **settings)
     m.ram[0x0100:0x0110] = bytes(16)
     m.record_pins("P00", "P15")
     return m
@@ -124,6 +124,20 @@ class CableTest(unittest.TestCase):
             # 9.5 bits, a pulse until the receiver sees the start bit, and the program's loop
             self.assertGreater(took, 9.5 * BIT - 0.1 * US)
             self.assertLess(took, 9.75 * BIT + 3 * US)
+
+    def test_clocks_that_differ(self):
+        for sends_at, listens_at in ((3_920_000, 4_080_000), (4_080_000, 3_920_000)):
+            for order in (1, -1):
+                with self.subTest(sends_at=sends_at, order=order):
+                    chips = (sender(0x5A, main_cr_hz=sends_at),
+                             chip(LISTEN, main_cr_hz=listens_at))
+                    pair = Pair(*chips[::order], **SERIAL)
+                    begin = start_of_byte(pair, chips[0])
+                    pair.run_for(1)
+                    self.assertEqual(heard(chips[1]), [(0x04, 0x5A)])
+                    # The first rise is the start bit and D0, by the sender's clock.
+                    end = next(t for t in rises(chips[0], "P15") if t > begin)
+                    self.assertLess(abs(end - begin - 2 * BIT * 4_000_000 / sends_at), 10)
 
     def test_a_reset_in_the_middle_of_a_byte_cuts_it(self):
         for pair, sends, listens, _ in self.pairs(0x00):
