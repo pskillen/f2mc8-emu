@@ -24,7 +24,7 @@ is where MN702-00009 starts to describe the registers.
 | Ports, direction | **built** | DDR0, DDR1, DDR6, DDRF, DDRG | 84 |
 | Ports, pull-ups and analogue inputs | **built**: AIDRL switches the digital inputs; the A/D converter isn't modelled | PUL0, PUL1, PUL6, PULG, AIDRL | 82 |
 | Bank pointers at 0078 | **built** | no name | 6 |
-| System configuration | **built** for the pins of ports F and G; the reset output is missing (see [Pins](#pins)), and bits 3 and 2 choose pins for timers that aren't either | SYSC | 606 |
+| System configuration | **built** for the pins of ports F and G; the reset output is missing (see [Pins](#pins)), and bits 3 and 2 choose pins for functions that aren't modelled | SYSC | 606 |
 | Clocks and standby | **built**, but for the subclock and for stop, time-base timer and watch mode, which stop with `unbuilt-mode`; [clocks.md](clocks.md) | WATR, PLLC, SYCC, STBC, SYCC2, STBC2 | 28 |
 | Reset source | **built** | RSRR | 67 |
 | Interrupt levels | **built** | ILR0, ILR1, ILR2, ILR3, ILR4, ILR5 | 73 |
@@ -32,7 +32,7 @@ is where MN702-00009 starts to describe the registers.
 | Watchdog | **built**, by software and by hardware; the watch prescaler as its clock stops with `unbuilt-mode` | WDTC | 107 |
 | Watch prescaler | stops | WPCR | 120 |
 | Wild registers | stops | WREN, WROR, WRARH0, WRARL0, WRDR0, WRARH1, WRARL1, WRDR1, WRARH2, WRARL2, WRDR2 | 129 |
-| 8/16-bit composite timers | stops | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
+| 8/16-bit composite timers | **built** as interval timers; PWM, PWC, input capture, the external clock and the LIN-UART's signal stop with `unbuilt-mode`; [composite-timer.md](composite-timer.md) | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
 | External interrupts | stops | EIC00, EIC10, EIC20, EIC30, EIC01 | 184 |
 | Interrupt pin selection | stops | WICR | 193 |
 | LIN-UART | stops | SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1, BGR0 | 244 |
@@ -52,7 +52,8 @@ is where MN702-00009 starts to describe the registers.
 
 Also missing:
 
-- **interrupts from peripherals**: only the time-base timer raises a request yet;
+- **interrupts from peripherals**: only the time-base timer and the composite timers raise
+  requests yet;
 - **the reset output**: no reset pulls PF2 low, as most do on a chip ([Pins](#pins));
 - **the reset pin**: the board can drive PF2, but that doesn't reset the chip. Use
   `Machine.reset("pin")`;

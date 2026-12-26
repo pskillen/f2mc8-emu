@@ -4,9 +4,10 @@ A pin has two sides. The chip drives it or lets it go, and so does whatever is o
 This page says how the two make a level, how a test plays the board, and how a device in Python
 answers what the chip does.
 
-Programs read pins through their ports. No peripheral with pins is modelled yet
-([`blocks.md`](blocks.md)); the chip `test`, which nobody makes, has blocks that stand in for
-one, and `tests/test_pins.py` describes them.
+Programs read pins through their ports. Of the peripherals with pins only the
+[composite timers](composite-timer.md) are modelled yet, and only their outputs
+([`blocks.md`](blocks.md)). The chip `test`, which nobody makes, has blocks that stand in for the
+others, and `tests/test_pins.py` describes them.
 
 ## The level of a pin
 
@@ -55,8 +56,9 @@ left open (002-04627 p. 15), and no page gives a level for them. So they are tro
 
 - **`pin-conflict`** ends a run before the next instruction, as long as it lasts. A conflict that
   began and ended inside an instruction is told once. One that begins and ends at the same
-  moment is none. So a device that lets go of a line when it is told that the program now drives
-  it causes no conflict.
+  moment is none. So a device that lets go of a line when it is told that the chip now drives
+  it causes no conflict. If a peripheral drives it from the middle of an instruction on, that
+  device can answer only at the instruction's end, and causes none either.
 - **`pin-floating`** ends a run if a register would have shown the level, and that instruction
   hasn't happened then. If a peripheral has read the pin by itself, the run ends after that,
   once. A floating pin that nobody reads is no trouble. `m.note("pin-floating")` has such reads

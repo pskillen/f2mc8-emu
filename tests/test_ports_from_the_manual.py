@@ -434,8 +434,8 @@ class PortTest(unittest.TestCase):
 
     def test_ec0_and_ppg_routing_with_peripheral_outputs_disabled(self):
         """MN702-00009 p. 84, 604, 606-608. 002-04627 p. 8-11, 25, 37, 45, 49-50. Selecting a route
-        alone leaves GPIO active. Neither the timer nor the PPG is modelled yet, so nothing else
-        could drive these pins here.
+        alone leaves GPIO active. The timer's outputs are off, and neither its inputs nor the PPG
+        are modelled, so nothing else could drive these pins here.
         """
         bench = Bench()
         for port in ("0", "1", "6"):

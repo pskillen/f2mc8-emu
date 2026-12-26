@@ -119,6 +119,7 @@ static void restart_count(f2mc8 *m)
 
     for (n = 0; n < TAPS; n++)
         m->taps[n] += count >> n;
+    m->cleared = count;
     m->counted = 0;
     m->counted_at = m->ticks;
 }
@@ -353,6 +354,12 @@ uint64_t f2mc8_edge_time(const f2mc8 *m, enum clock clock, uint64_t edge)
                            (int64_t)(((edge - m->taps[tap]) << tap) - source_count(m)));
     }
     return tick_time(m, edge << clock);
+}
+
+/* The counter counts down from all ones, so a bit is 1 at first, and 0 for the second half. */
+bool f2mc8_was_low(const f2mc8 *m, enum clock clock)
+{
+    return m->cleared >> (clock - FIRST_TIMEBASE - 1) & 1;
 }
 
 uint64_t f2mc8_next_edge(const f2mc8 *m, enum clock clock)

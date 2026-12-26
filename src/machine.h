@@ -84,7 +84,12 @@ enum assumption {
     ASSUME_BIT_WITHOUT_PIN = 27,
     ASSUME_RESET_PIN_LOW = 28,
     ASSUME_RESET_PIN_NOT_READY = 29,
-    ASSUMPTIONS = 30
+    ASSUME_COUNTS_PER_PERIOD = 30, /* 30 to 34: src/blocks/ctimer.c */
+    ASSUME_FIRST_PERIOD = 31,
+    ASSUME_WRITE_WHILE_RUNNING = 32,
+    ASSUME_UPPER_TIMER = 33,
+    ASSUME_DATA_REGISTERS = 34,
+    ASSUMPTIONS = 35
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
@@ -332,6 +337,7 @@ struct f2mc8 {
     /* The time-base counter: how far it had come at that tick, and earlier edges by tap. */
     uint64_t counted, counted_at;
     uint64_t taps[TAPS];
+    uint64_t cleared;              /* what the time-base counter had counted at its last clear */
     uint64_t sub_cr_from;          /* when the sub-CR clock began to run steadily */
     bool sub_cr_on;
     bool instant;                  /* the access being made takes no time: see f2mc8_next_edge */
@@ -554,6 +560,12 @@ uint64_t f2mc8_edge_time(const f2mc8 *m, enum clock clock, uint64_t edge);
  * write: it acts before what is due at the very end of its instruction, so that comes next.
  */
 uint64_t f2mc8_next_edge(const f2mc8 *m, enum clock clock);
+/*
+ * In clock, after CLOCK_TIMEBASE_CLEARED: whether the output of TIMEBASE(n), n > 0, was low. A
+ * clear sets all bits of the counter to 1, MN702-00009 p. 97, so that may have been an edge.
+ * It has no number here.
+ */
+bool f2mc8_was_low(const f2mc8 *m, enum clock clock);
 
 /* What has happened when a block's clock is called. */
 enum clock_change {
@@ -631,9 +643,11 @@ void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins);
  * A block names a pin by its role in struct use. One that it has claimed is released until
  * it drives it, to F2MC8_LOW, _HIGH or _RELEASED. A second claim of the same pin ends the
  * run after the step: no block has to look out for that. Until one of the two gives it up,
- * the pin has the level of whoever drove it last.
+ * the pin has the level of whoever drove it last. f2mc8_claim_at claims it with a level, so that
+ * it isn't released in between.
  */
 void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on);
+void f2mc8_claim_at(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
 /* Whether pin is called for each change. A reset ends that, and all claims. */
 void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
@@ -671,6 +685,12 @@ void f2mc8_forget_pin_trouble(f2mc8 *m);
 /* When the first change that waits is due, or NEVER, and that change made. */
 uint64_t f2mc8_board_due(const f2mc8 *m);
 void f2mc8_change_board(f2mc8 *m);
+/*
+ * At the end of a step. Whoever answers what the chip has done to its pins can do so only now. So a conflict
+ * that an event has begun inside the step, and that is still there, counts from now on. One that was there
+ * at `begun`, when the step began, has lasted.
+ */
+void f2mc8_let_answer(f2mc8 *m, uint64_t begun);
 /* What pins.trouble or pins.moved_first is about, for the end of a run. */
 uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w);
 /* The pin that it would name. */

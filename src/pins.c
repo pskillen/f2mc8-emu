@@ -86,13 +86,15 @@ static uint32_t output_of(const f2mc8 *m, uint32_t pin)
 
 /* ---- Trouble ---- */
 
+#define LASTED 0u                      /* in clashed_since: nobody can undo it any more */
+
 static void review(struct pins *p)
 {
     p->trouble = p->clashed != 0 || p->doubled != 0 || p->floated != NO_PIN;
 }
 
-/* A conflict counts if it lasts, not if one instruction or the caller begins and ends it. */
-static void follow_conflict(f2mc8 *m, uint32_t pin, uint32_t before, uint32_t level)
+/* It has begun or is over. It counts if it lasts, not if it begins and ends at one moment. */
+static void follow_conflict(f2mc8 *m, uint32_t pin, uint32_t level)
 {
     struct pins *p = &m->pins;
 
@@ -100,8 +102,10 @@ static void follow_conflict(f2mc8 *m, uint32_t pin, uint32_t before, uint32_t le
         if (!(p->clashed & MARK(pin)))
             p->clashed_since[pin] = f2mc8_now(m);
         p->clashed |= MARK(pin);
-    } else if (before == F2MC8_CONFLICT && p->clashed_since[pin] == f2mc8_now(m)) {
+    } else if (p->clashed_since[pin] == f2mc8_now(m)) {
         p->clashed &= ~MARK(pin);
+    } else {
+        p->clashed_since[pin] = LASTED; /* also if it comes back at once */
     }
     review(p);
 }
@@ -127,6 +131,20 @@ void f2mc8_forget_pin_trouble(f2mc8 *m)
 {
     m->pins.floated = NO_PIN;
     renew_conflicts(m);
+}
+
+void f2mc8_let_answer(f2mc8 *m, uint64_t begun)
+{
+    struct pins *p = &m->pins;
+    uint64_t left;
+
+    for (left = p->clashed; left != 0; left &= left - 1) {
+        const uint32_t pin = (uint32_t)__builtin_ctzll(left);
+
+        if (p->level[pin] != F2MC8_CONFLICT || p->clashed_since[pin] == m->time_ps)
+            continue;
+        p->clashed_since[pin] = p->clashed_since[pin] > begun ? m->time_ps : LASTED;
+    }
 }
 
 static uint32_t lowest(uint64_t pins)
@@ -226,7 +244,8 @@ static void look(f2mc8 *m, uint32_t pin)
             p->level[at] = (uint8_t)level;
             if (m->event_ps != NEVER)
                 p->moved |= MARK(at);
-            follow_conflict(m, at, before, level);
+            if (level == F2MC8_CONFLICT || before == F2MC8_CONFLICT)
+                follow_conflict(m, at, level);
             if (p->listeners[at] != 0) {
                 const bool closed = is_set(p->closed, at);
 
@@ -336,7 +355,7 @@ void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins)
     }
 }
 
-void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
+static void claim(f2mc8 *m, const struct use *u, uint32_t role, bool on, uint32_t level)
 {
     struct pins *p = &m->pins;
     const uint32_t pin = u->pins[role];
@@ -347,8 +366,8 @@ void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
         return;
     assert(role < u->block->roles && !p->telling && m->event_ps == NEVER);
     p->claimants[pin] = (uint16_t)(on ? others | bit : others);
-    p->lows[pin] &= (uint16_t)others;
-    p->highs[pin] &= (uint16_t)others;
+    p->lows[pin] = (uint16_t)((p->lows[pin] & others) | (level == F2MC8_LOW ? bit : 0));
+    p->highs[pin] = (uint16_t)((p->highs[pin] & others) | (level == F2MC8_HIGH ? bit : 0));
     put(p->claimed, pin, p->claimants[pin] != 0);
     if (p->claimants[pin] & (p->claimants[pin] - 1u)) {
         p->doubled |= MARK(pin);
@@ -360,6 +379,16 @@ void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
     }
     review(p);
     settle_port(m, pin / 8);
+}
+
+void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on)
+{
+    claim(m, u, role, on, F2MC8_RELEASED);
+}
+
+void f2mc8_claim_at(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level)
+{
+    claim(m, u, role, true, level);
 }
 
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level)

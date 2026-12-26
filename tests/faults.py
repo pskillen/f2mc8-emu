@@ -32,6 +32,7 @@ LEVELS = "src/blocks/interrupts.c"
 PINS, SNAPSHOT = "src/pins.c", "src/snapshot.c"
 CLOCKS, RESETS, NVR = "src/blocks/clock.c", "src/blocks/reset.c", "src/blocks/nvr.c"
 TBT, WDT = "src/blocks/tbt.c", "src/blocks/wdt.c"
+CTIMER = "src/blocks/ctimer.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
@@ -41,11 +42,14 @@ METHODS = {
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
                     "tests.test_clocks_and_pins"],
+    "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
+                    "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
 INSIDE = ("C tests",)
+TIMERS = ("timer tests",)
 
 
 class Fault(NamedTuple):
@@ -341,8 +345,8 @@ AROUND_IT = [
     Fault("a reset leaves the listeners", PINS,
           "    memset(p->listeners, 0, sizeof p->listeners);\n", ""),
     Fault("a conflict inside an instruction goes unnoticed", PINS,
-          "before == F2MC8_CONFLICT && p->clashed_since[pin] == f2mc8_now(m)",
-          "before == F2MC8_CONFLICT"),
+          "    } else if (p->clashed_since[pin] == f2mc8_now(m)) {",
+          "    } else if (level != F2MC8_CONFLICT) {"),
     Fault("a conflict that is over is told for ever", PINS,
           "            p->clashed &= ~MARK(pin);\n", "            (void)p;\n"),
     Fault("a conflict is told once, however long it lasts", PINS,
@@ -557,6 +561,9 @@ IN_THE_PORTS = [
 ]
 
 SEEN_FROM_C = [
+    Fault("whoever makes single steps can't answer an event inside one", CPU,
+          "    f2mc8_let_answer(m, begun);\n    tell_step(",
+          "    (void)begun;\n    tell_step("),
     Fault("a run that was held up at its start stops at its stop address", CPU,
           "m->paused = moved && (reason", "m->paused = (reason"),
     Fault("trouble with a pin comes before the change that a device waits for", CPU,
@@ -726,11 +733,236 @@ IN_THE_CLOCKS = [
           "    } else if (what == CLOCK_TIMEBASE_CLEARED) {"),
 ]
 
+# The composite timers, whose tests aren't run for any other fault.
+# An event moves a pin inside an instruction, and a device answers at its end.
+WITH_A_DEVICE = [
+    Fault("a device's answer to an event comes too late in a program", CPU,
+          "        f2mc8_let_answer(m, 0);\n", "        (void)0;\n"),
+    Fault("a device's answer to an event comes too late on the bench", CPU,
+          "    f2mc8_let_answer(m, begun);\n    tell_stop(",
+          "    (void)begun;\n    tell_stop("),
+    Fault("a conflict from before an access is forgotten in it", PINS,
+          "p->clashed_since[pin] > begun ? m->time_ps : LASTED", "m->time_ps + 0 * begun"),
+    Fault("a conflict that was over is forgotten if another follows at once", PINS,
+          "        p->clashed_since[pin] = LASTED; ", "        (void)LASTED; "),
+]
+
+IN_THE_TIMERS = [
+    Fault("a period has n + 1 counts", CTIMER,
+          "        t->match += t->latch;",
+          "        t->match += t->latch + 1u;"),
+    Fault("the first period of a timer has a whole count more", CTIMER,
+          "    t->from = last - t->held;\n"
+          "    t->match = last + distance",
+          "    t->from = last + 1 - t->held;\n"
+          "    t->match = last + 1 + distance"),
+    Fault("a start waits for the edge after the one at its end", CTIMER,
+          "    const uint64_t last = f2mc8_next_edge(m, clock_of(t)) - 1;",
+          "    const uint64_t last = f2mc8_edges(m, clock_of(t), f2mc8_now(m));"),
+    Fault("the prescaler starts with the timer", CTIMER,
+          "    t->from = last - t->held;",
+          "    if (clock_of(t) <= MCLK_32) {\n"
+          "        t->from = t->held = 0;\n"
+          "        f2mc8_book(m, u, n, f2mc8_now(m) + ((uint64_t)t->latch << clock_of(t))"
+          " * m->whole);\n"
+          "        return;\n"
+          "    }\n"
+          "    t->from = last - t->held;"),
+    Fault("the time-base timer gives twice the clock", CTIMER,
+          "TIMEBASE(6) : (enum",
+          "TIMEBASE(5) : (enum"),
+    Fault("the time-base timer gives the prescaler's other tap", CTIMER,
+          "TIMEBASE(6) : (enum",
+          "TIMEBASE(7) : (enum"),
+    Fault("the codes of the count clock begin with the slowest", CTIMER,
+          "TIMEBASE(6) : (enum clock)code;",
+          "TIMEBASE(6) : (enum clock)(5 - code);"),
+    Fault("a free-running timer starts again at its match", CTIMER,
+          "    default:\n"
+          "        t->match += distance(s, t->latch, latch);",
+          "    default:\n"
+          "        t->from = t->match;\n"
+          "        t->match += distance(s, t->latch, latch);"),
+    Fault("a free-running timer keeps its first compare value", CTIMER,
+          "    t->latch = (uint16_t)compare_value(s, slot);\n"
+          "    switch",
+          "    if ((t->select & F) != FREE_RUN)\n"
+          "        t->latch = (uint16_t)compare_value(s, slot);\n"
+          "    switch"),
+    Fault("a new compare value waits for one more period", CTIMER,
+          "    case CONTINUOUS:\n"
+          "        t->from = t->match;\n"
+          "        t->match += t->latch;",
+          "    case CONTINUOUS:\n"
+          "        t->from = t->match;\n"
+          "        t->match += latch;"),
+    Fault("a single run goes on", CTIMER,
+          "        t->control &= (uint8_t)~STA;\n"
+          "        if (is_wide(s))",
+          "        t->control &= (uint8_t)~HO;\n"
+          "        if (is_wide(s))"),
+    Fault("a single 16-bit run leaves the upper STA at 1", CTIMER,
+          "            s->timers[CTIMER_UPPER].control &= (uint8_t)~STA;",
+          "            s->timers[CTIMER_UPPER].control &= (uint8_t)~HO;"),
+    Fault("SO never gets to the output", CTIMER,
+          "    t->output = (t->control & SO) != 0;\n",
+          ""),
+    Fault("a match sets the output instead of turning it", CTIMER,
+          "    t->output ^= 1;",
+          "    t->output = 1;"),
+    Fault("the output bit stays when another mode is selected", CTIMER,
+          "t->output && t->ran == (t->select & F)",
+          "t->output"),
+    Fault("a stop clears the output", CTIMER,
+          "            f2mc8_cancel(m, u, leader);\n",
+          "            f2mc8_cancel(m, u, leader), lead->output = 0;\n"),
+    Fault("a new clock doesn't move a timer's match", CTIMER,
+          "    if (!(what & (CLOCK_RATE | CLOCK_TIMEBASE_CLEARED)))",
+          "    if (!(what & CLOCK_TIMEBASE_CLEARED))"),
+    Fault("clearing the time-base timer doesn't move a match", CTIMER,
+          "    if (!(what & (CLOCK_RATE | CLOCK_TIMEBASE_CLEARED)))",
+          "    if (!(what & CLOCK_RATE))"),
+    Fault("a new clock starts the period again", CTIMER,
+          "        book(m, u, s, n);\n    }\n",
+          "        go_on(m, u, f2mc8_state(m, u), n);\n    }\n"),
+    Fault("a new clock books the upper timer in 16 bits too", CTIMER,
+          "(is_wide(s) ? CTIMER_LOWER : CTIMER_UPPER); n++",
+          "CTIMER_UPPER; n++"),
+    Fault("a timer goes on from 00 after it was suspended", CTIMER,
+          "    f2mc8_cancel(m, u, n);\n"
+          "}",
+          "    t->held = 0;\n"
+          "    f2mc8_cancel(m, u, n);\n"
+          "}"),
+    Fault("a suspended timer still has its match", CTIMER,
+          "    f2mc8_cancel(m, u, n);\n"
+          "}",
+          "    (void)u, (void)n;\n}"),
+    Fault("a second STA = 1 starts the timer anew", CTIMER,
+          "    } else if (!(was & STA)) {\n"
+          "        start",
+          "    } else if (!((value ^ was) & HO)) {\n"
+          "        start"),
+    Fault("C2 to C0 change while the timer runs", CTIMER,
+          "        if (!(t->control & STA))\n"
+          "            t->select = value;",
+          "        if (!(t->control & STA))\n"
+          "            t->select = value;\n"
+          "        else if (((t->select ^ value) & ~C) == 0)\n"
+          "            t->select = value;"),
+    Fault("IFE changes while the timer runs", CTIMER,
+          "        else if ((t->select ^ value) & (IFE | C))\n"
+          "            f2mc8_assume(m, ASSUME_WRITE_WHILE_RUNNING);",
+          "        else\n"
+          "            t->select = (uint8_t)((t->select & ~IFE) | (value & IFE));"),
+    Fault("SO changes while the timer runs", CTIMER,
+          "            value ^= SO;",
+          "            value ^= 0;"),
+    Fault("MOD changes while the timer runs", CTIMER,
+          "& STA ? MOD : 0)",
+          "& STA ? 0 : 0)"),
+    Fault("the filter bits change while the timer runs", CTIMER,
+          "(lower->control & STA ? FE0 : 0)",
+          "(lower->control & STA ? 0 : 0)"),
+    Fault("00 is taken as a compare value", CTIMER,
+          "        return refuse(w, F2MC8_STOP_RESERVED_SETTING, 0xFF);",
+          "        return true;"),
+    Fault("a timer starts without a compare value", CTIMER,
+          "        return compare_value(s, reg - CTIMER_T00CR1) != 0 ||",
+          "        return compare_value(s, reg - CTIMER_T00CR1) != 0x100 ||"),
+    Fault("PWM is taken for free-run mode", CTIMER,
+          "(value & F) >= MODES",
+          "(value & F) > MODES"),
+    Fault("the external clock is taken for another", CTIMER,
+          "(value & C) >> C_SHIFT == EXTERNAL",
+          "(value & C) >> C_SHIFT > EXTERNAL"),
+    Fault("both channels have the LIN-UART's signal", CTIMER,
+          "u == m->chip->uses || u[-1].block != u->block",
+          "u != m->chip->uses"),
+    Fault("a bit instruction reads IF as it is", CTIMER,
+          "(rmw ? IR | IF : t->flag)",
+          "(rmw ? IR | t->flag : t->flag)"),
+    Fault("a 1 clears IF", CTIMER,
+          "    t->flag &= value;  ",
+          "    t->flag &= (uint8_t)~value;  "),
+    Fault("an interrupt needs no IFE", CTIMER,
+          "t->flag && (t->control & IE) && (t->select & IFE)",
+          "t->flag && (t->control & IE)"),
+    Fault("the halves of a 16-bit value are in reverse", CTIMER,
+          "(uint32_t)s->timers[CTIMER_UPPER].data << 8 | s->timers[CTIMER_LOWER].data",
+          "(uint32_t)s->timers[CTIMER_LOWER].data << 8 | s->timers[CTIMER_UPPER].data"),
+    Fault("the lower count is read as it is now in 16 bits", CTIMER,
+          "(count_of(m, s, CTIMER_LOWER) >> 8) : s->read;",
+          "(count_of(m, s, CTIMER_LOWER) >> 8)\n"
+          "                                   : (uint8_t)count_of(m, s, CTIMER_LOWER);"),
+    Fault("the upper compare value doesn't wait for the lower one", CTIMER,
+          "        if (is_wide(s))\n"
+          "            return;\n"
+          "    } else",
+          "        if (false)\n"
+          "            return;\n"
+          "    } else"),
+    Fault("the upper timer's STA starts both", CTIMER,
+          "            value &= (uint8_t)~STA;    /* only",
+          "            value |= STA;              /* only"),
+    Fault("the upper timer's 0 in STA doesn't stop the lower one", CTIMER,
+          "    if (is_helper) {\n"
+          "        if ((value & STA) && !(was & STA)) {",
+          "    if (is_helper) {\n"
+          "        value = (uint8_t)((value & ~STA) | (was & STA));\n"
+          "        if (false) {"),
+    Fault("HO holds for one of the two only", CTIMER,
+          "(other->control & ~(STA | HO)) | (value & (STA | HO)))",
+          "(other->control & ~STA) | (value & STA))"),
+    Fault("the upper flag outlives the change to 16 bits", CTIMER,
+          "            upper->flag = 0;           /* p. 165 */",
+          "            upper->flag &= IF;"),
+    Fault("a timer's pin stays claimed", CTIMER,
+          "        f2mc8_claim(m, u, n, false);", "        (void)claimed;"),
+    Fault("a 16-bit count is read without its top four bits", CTIMER,
+          "        return t->held;\n    return (uint16_t)(",
+          "        return t->held;\n    return (uint16_t)(0x0FFF & "),
+    Fault("a read of the lower count fills the read buffer", CTIMER,
+          "    if (reg == CTIMER_T01DR && is_wide(s))\n        s->read",
+          "    if (is_wide(s))\n        s->read"),
+    Fault("an 8-bit read of the upper count fills the read buffer", CTIMER,
+          "    if (reg == CTIMER_T01DR && is_wide(s))\n        s->read",
+          "    if (reg == CTIMER_T01DR)\n        s->read"),
+    Fault("a match in free-run mode doesn't mark assumption 30", CTIMER,
+          "    f2mc8_assume(m, ASSUME_COUNTS_PER_PERIOD);",
+          "    if ((t->select & F) != FREE_RUN)\n"
+          "        f2mc8_assume(m, ASSUME_COUNTS_PER_PERIOD);"),
+    Fault("the slowest clock of the prescaler doesn't mark assumption 19", CTIMER,
+          "clock > MCLK && clock <= MCLK_32", "clock > MCLK && clock < MCLK_32"),
+    Fault("a stop that changes SO doesn't mark assumption 32", CTIMER,
+          "((value | was) & STA)", "(value & STA)"),
+    Fault("a match with the last edge before sub-CR mode is lost", CTIMER,
+          ">= t->match ? now :", ">= t->match && false ? now :"),
+    Fault("a clear marks assumption 31 in the first half of a count", CLOCK,
+          "return m->cleared >> (clock - FIRST_TIMEBASE - 1) & 1;",
+          "return !(m->cleared >> (clock - FIRST_TIMEBASE - 1) & 1);"),
+    Fault("a byte from 8-bit operation counts as written for 16 bits", CTIMER,
+          "        s->waiting = is_wide(s);", "        s->waiting = true;"),
+    Fault("a timer that stands still refuses 00", CTIMER,
+          "        if (value != 0 || !(s->timers[reg - CTIMER_T00DR].control & STA) ||",
+          "        if (value != 0 ||"),
+    Fault("00 is taken without a mark", CTIMER,
+          "    if (value == 0)\n        f2mc8_assume(m, ASSUME_DATA_REGISTERS);\n", ""),
+    Fault("a timer's pin is released before it is driven", CTIMER,
+          "f2mc8_claim_at(m, u, n, level_of(t));", "f2mc8_claim(m, u, n, true);"),
+    Fault("the output pin waits for the start", CTIMER,
+          "    return output_of(t) ? F2MC8_HIGH : F2MC8_LOW;",
+          "    return output_of(t)          ? F2MC8_HIGH\n"
+          "           : t->control & STA ? F2MC8_LOW\n"
+          "                              : F2MC8_RELEASED;"),
+]
+
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
+FAULTS += [(fault, TIMERS) for fault in IN_THE_TIMERS + WITH_A_DEVICE]
 
 
 class Broken(Exception):

@@ -709,6 +709,39 @@ static void test_announced_trouble(void)
     }
 }
 
+/*
+ * An event inside an instruction drives a pin against the board. The caller hears of it at the end of
+ * the instruction and can let go at that moment, before the next call.
+ */
+static void test_a_conflict_from_inside_a_step(void)
+{
+    /* MOV 0x11,#2; MOV 0x12,#0xB0; MOV 0x00,#0; NOP: PA0 turns after 2 cycles. */
+    static const uint8_t code[] = {0x85, 0x11, 0x02, 0x85, 0x12, 0xB0, 0x85, 0x00, 0x00, 0x00};
+    uint32_t lets_go;
+
+    for (lets_go = 0; lets_go < 2; lets_go++) {
+        f2mc8_stop stop = {.size = sizeof stop};
+        f2mc8 *m = NULL;
+        uint32_t pin, level, step;
+
+        CHECK(f2mc8_create("test", 1, &m) == F2MC8_OK);
+        pin = pin_named(m, "PA0");
+        start_at(m, 0x100, 0x400, code, sizeof code);
+        CHECK(f2mc8_pin_drive(m, pin, F2MC8_LOW, 0) == F2MC8_OK);
+        for (step = 0; step < 3; step++) {
+            CHECK(f2mc8_pin_output(m, pin, &level) == F2MC8_OK && level != F2MC8_HIGH);
+            CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, NULL, &stop) == F2MC8_OK);
+            CHECK(stop.reason == F2MC8_STOP_NONE);
+        }
+        CHECK(f2mc8_pin_output(m, pin, &level) == F2MC8_OK && level == F2MC8_HIGH);
+        if (lets_go)
+            CHECK(f2mc8_pin_drive(m, pin, F2MC8_RELEASED, 0) == F2MC8_OK);
+        CHECK(f2mc8_step(m, F2MC8_DO_NEXT, 0, NULL, &stop) == F2MC8_OK);
+        CHECK(stop.reason == (lets_go ? F2MC8_STOP_NONE : F2MC8_STOP_PIN_CONFLICT));
+        f2mc8_destroy(m);
+    }
+}
+
 /* A run goes on after a stop for a pin, and counts its stop address where it starts. */
 static void test_a_stop_address_after_a_pin(void)
 {
@@ -985,6 +1018,7 @@ int main(void)
     test_watched_pins();
     test_two_watched_pins();
     test_announced_trouble();
+    test_a_conflict_from_inside_a_step();
     test_a_stop_address_after_a_pin();
     test_pin_and_bench_arguments();
     test_log_entry_sizes();

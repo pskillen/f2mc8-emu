@@ -49,6 +49,8 @@ Always true of this emulator:
   assumption 20  The time-base counter when its clock changes (not relied on)
   assumption 21  Several oscillators to wait for (not relied on)
   assumption 24  How soon a sleep begins and ends (not relied on)
+  assumption 30  How many counts a period of the composite timer has (not relied on)
+  assumption 31  The first period of the composite timer, and one with a clear in it (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -126,7 +128,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
+the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30 and 31).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -159,9 +161,17 @@ the moment of an event or an interrupt (3, 12, 16 to 21, and 24).
 | 27 Port register bits without a pin | second | the program sees bits that may not be there |
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
 | 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
+| 30 How many counts a period of the composite timer has | first | every use of the timer rests on it, and a long period is hardly another one |
+| 31 The first period of the composite timer, and one with a clear in it | first | only these periods are shorter or longer, by one count |
+| 32 Settings of a composite timer that runs or is just being started | second | an interrupt could come that stays away here, or a pin start at the other level |
+| 33 The upper composite timer in 16-bit operation | second | the timer could run in another mode, or a pin move that stands still here |
+| 34 What the data registers of a composite timer take and give | second | the program reads another number, or a period has another length |
 
 Some of these were close:
 
+- **30** matters for a short period: with a compare value of 1 a chip could take twice as long.
+  With 100 it is one percent, about what the oscillator is off anyway. But the mark can't be avoided
+  by any program that uses the timer. If a test rests on a short period, look at its count.
 - **13** keeps a program from starting, but only until the test calls a routine or sets a
   register. From then on `run` runs the program as if it had started. So a wrong byte in an
   image must be seen: the report shows it as soon as the image is loaded, and goes on when

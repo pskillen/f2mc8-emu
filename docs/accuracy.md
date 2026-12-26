@@ -97,7 +97,9 @@ instruction cases or the comparison must catch each fault in the processor. Anot
 184 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45. The other tests must catch these.
-Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
+Another 61 are in the composite timers and in how a device answers them, and only the tests of the
+timers run against them.
+Another 12 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
 ```sh
@@ -161,6 +163,19 @@ explain. Where a page leaves a point open, or a time is rounded, some expected v
 What CRTH, CRTL and CRTDA hold without bytes in flash is now this emulator's own choice, so it
 isn't checked against anything. One test has another image, whose trim leaves the clock above 0 Hz.
 And the test of the reset output is left out until [that](blocks.md#pins) is modelled.
+
+`tests/test_ctimer.py` has the [composite timers](composite-timer.md), with times from the manual's
+pages. A small model in Python that counts one by one runs beside them through 60 random sequences
+of settings, starts, stops and changes of the clock, and through all 256 values of each register in
+nine states of the timers.
+
+`tests/test_ctimer_from_the_manual.py` has 24 more, written in the same way as those for the clocks.
+They found no mistake in the count or the times. Three were changed to run here: two read the count
+in a way that no program can, and one had the noise filter stop, which p. 168 and 169 of the manual
+don't ask for.
+
+`tests/test_timers_and_pins.py` has the timers' outputs on a board: devices that answer them, a port
+that is read while a timer has its pin, pull-ups, and snapshots.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.

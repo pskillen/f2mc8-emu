@@ -331,6 +331,7 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_pull_up(&one, 0, 1));
     NOTHING(f2mc8_close_inputs(&one, 0, 1));
     NOTHING(f2mc8_claim(&one, use, 0, true));
+    NOTHING(f2mc8_claim_at(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
     NOTHING(f2mc8_sample(&one, use, TEST_PIN_IN));
