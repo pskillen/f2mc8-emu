@@ -23,6 +23,9 @@ and so do the [composite timers](docs/composite-timer.md) as interval timers, an
 [UART/SIO](docs/uart-sio.md) and the [LIN-UART](docs/lin-uart.md) in asynchronous mode. A test talks
 to them [in bytes, or by a script](docs/serial.md) that plays the other side;
 [`examples/terminal.py`](examples/terminal.py) is a small program with all of this, from its reset on.
+A program can write its own [flash](docs/flash.md), and a test can [cut the power](docs/sweep.md) at many
+points of that: [`examples/update.py`](examples/update.py) has a boot loader that survives it, and one
+that doesn't. [Two chips](docs/pair.md) can be connected to each other.
 There are no other timers or serial ports, and no interrupts from pins yet. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`

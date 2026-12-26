@@ -76,7 +76,7 @@ Without it the change is made too, and counts as [assumption 29](assumptions.md)
 with a 1 in bit 5 or 4 stops with `reserved-setting`.
 
 **PF0 and PF1 are where a crystal is connected.** So a program that uses `crystal_hz` has to clear
-bit 6 as well as set MOSCE or select main clock mode; [clocks.md](clocks.md#clocks) has what happens
+bit 6 as well as set MOSCE or select main clock mode; [clocks.md](clocks.md#the-machine-clock) has what happens
 if it doesn't. While bit 6 is 0, PDRF and DDRF take what is written and keep it, and it reaches the
 pins once they belong to the port again. A plain read of their two bits in PDRF gives the pin while
 the direction is 0, and as the oscillator has switched that input off (002-04627 p. 12) it gives 0

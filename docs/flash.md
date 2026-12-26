@@ -1,0 +1,170 @@
+# Flash that a program writes
+
+A program can program and erase its own flash, as a boot loader does or one that keeps settings.
+This page is about what it may do, how long that takes, what stops a run, and what a reset or a
+power cut leaves behind. Pages are of MN702-00009 unless another document is named. To cut the
+power at many points by itself, see [`sweep.md`](sweep.md).
+
+```python
+from f2mc8emu.testing import Bench
+
+def unlock():
+    bench.write(0x1AAA, 0xAA)
+    bench.write(0x1554, 0x55)
+
+bench = Bench()
+bench.machine.record_flash()
+bench.write("FSR", 0x02)               # WRE: flash can be written,
+bench.write("SWRE0", 0x03)             # and of its sectors SA0 and SA1
+
+unlock()
+bench.write(0x1AAA, 0xA0)
+bench.write(0x1234, 0x5A)
+bench.idle(ms=1)
+print(f"{bench.read(0x1234):02x}")
+
+unlock()
+bench.write(0x1AAA, 0x80)
+unlock()
+bench.write(0x1000, 0x30)
+bench.idle(ms=100)
+bench.machine.power_cut(unknown="erased")
+for event in bench.machine.log:
+    print(event.what, *event.sectors or [f"{event.addr:04x}"])
+```
+
+```text
+5a
+programs 1234
+programmed 1234
+erases SA0
+cut SA0
+```
+
+A program does the same with `MOV`. Its code has to be in RAM or in the other bank meanwhile.
+[`examples/update.py`](../examples/update.py) has routines for it in assembly.
+
+## Sectors and banks
+
+| Sector | Addresses | Bank | Bit of SWRE0 |
+|---|---|---|---|
+| SA0 | 1000-17FF | lower | 0 |
+| SA1 | 1800-1FFF | lower | 1 |
+| SA2 | from the beginning of the big area to FFFF, 8000 on an MB95F636K | upper | 2 |
+
+- Only a whole sector can be erased. A command for the lower bank needs both of its bits in SWRE0
+  (p. 570), and with the swap on, any command needs all three.
+- A 0 written to a bit of SWRE0 keeps that sector closed until the next reset (p. 569).
+- **The swap.** SSEN in FSR exchanges SA1 with the last 2 KB, F800-FFFF, so that a program can write
+  new vectors before it erases the old ones (p. 567). Commands use the addresses that the program
+  sees then ([assumption 55](assumptions.md)). A reset ends the swap before the vector is read.
+
+## Commands
+
+A command is a sequence of writes to flash (p. 539). The addresses AAA and 554 are in the bank that
+the command is for.
+
+| Command | |
+|---|---|
+| reset, F0 | works. It ends a sequence, and a write that hangs |
+| program a byte | works, also by the bypass, which is shorter |
+| erase sectors | works, for one or more, each named within 35 µs of the one before |
+| erase the chip | works |
+| pause an erase, and go on | stops with `unbuilt` |
+
+A byte can only lose ones. **Writing a 1 over a 0** never succeeds: after 272 µs the bits that could be
+cleared are cleared, DQ5 goes up, and flash is busy until the program sends F0
+([assumption 53](assumptions.md)).
+
+## While flash is busy
+
+RDY in FSR goes to 0 two machine clocks after the command, and RDYIRQ goes up at the end. FSR2 to
+FSR4 have the rest, and request 23 can tell the program.
+
+A read of the bank that is busy gives status bits instead of its bytes (p. 541): DQ7 is the opposite of
+the byte's until the end, and DQ6 changes with every read. The other bank reads as ever.
+
+- **Code can't run from the busy bank.** An instruction, a vector or an operand from there stops the
+  run with `flash-busy`. On a chip it would be some status bits.
+- A program in the other bank can't trust DQ6, as its own instructions are reads of flash too
+  (p. 545). It is 0 or 1 by chance then ([assumption 50](assumptions.md)). RDYIRQ is safe.
+- A change of the clock mode and sleep are forbidden (p. 560), and stop with `reserved-setting`.
+
+`Machine(flash_times=...)` selects the times, all from 002-04627 p. 89:
+
+| | `"typical"` | `"slowest"` |
+|---|---|---|
+| a byte | 17 µs | 272 µs |
+| a sector of 2 KB, already 00 | 0.3 s | 1.6 s |
+| SA2, already 00 | 0.6 s | 3.1 s |
+
+Before it erases a sector the chip writes 00 to each byte, which takes the time of as many bytes
+([assumption 51](assumptions.md)): 35 ms or 557 ms more for 2 KB. `"seeded"` gives each job a time
+between the two. Test with `"slowest"` too: a program that receives a byte every 521 µs and writes
+each may work with one and lose bytes with the other.
+
+## What stops a run
+
+| Reason | When | Can be counted with `note` |
+|---|---|---|
+| `flash-command` | a write that is no command, one that goes on in the other bank, or one of two bytes at once | no |
+| `flash-ignored` | a write that the chip ignores: WRE is 0, the sector isn't enabled, flash is busy, or 01 at FFFC protects it | yes |
+| `flash-busy` | code from the busy bank | no |
+| `flash-unknown` | a read of a byte that a reset has spoilt, or code there | it is, unless you call `stop_on("flash-unknown")` |
+
+An erased byte is FF for a read. Code there stops with `unwritten`, as in an image without these bytes.
+
+`Machine.record_flash()` puts a `FlashEvent` in the log for each beginning and end of a job. Its `what`
+is `programs`, `programmed`, `gave up`, `erases`, `erased` or `cut`.
+
+## Power cuts and resets
+
+`Machine.power_cut()` takes the power away and gives it back, in an instant. `Machine.reset(cause)`
+does it with any cause: `"power-on"`, `"low-voltage"`, `"pin"`, `"watchdog"` or `"software"`. The first
+two lose the RAM. Both work at any time, also in the middle of an erase, and `run_to(time_ps)` gets
+you there.
+
+Each of them ends the job that flash was doing. The byte, or all bytes of the sectors, then hold
+something that no document describes ([assumption 52](assumptions.md)). So choose what a read finds
+there, with `Machine(unknown_flash=...)`, or for one reset with `unknown=`:
+
+| | A read gives |
+|---|---|
+| `"old"` | what was there before |
+| `"erased"` | FF |
+| `"intended"` | what was to be written; FF after an erase |
+| `"random"`, the usual one | something by chance, the same each time |
+| `"changing"` | something else each time |
+
+**A program is safe if it is with all five.** `"old"` and `"intended"` look right, so a loader that looks
+only at the bytes may take a sector that was half erased for good. `"changing"` finds a checksum that
+was right once and wouldn't be again. On a chip a byte can also be so weak that it reads well today
+and not next month. No test here shows that, so erase a sector again after a cut, whatever it reads.
+
+Erasing the sector makes its bytes known again. Programming such a byte doesn't.
+
+## What a reset takes from flash
+
+Every reset reads these bytes again (p. 585-588), and so an update can spoil them:
+
+| Bytes | For | If the program has erased them |
+|---|---|---|
+| FFBB to FFBD | the trim of the main CR clock | the run stops with `trim-lost`, as nobody knows how fast the chip then is. `note("trim-lost")` runs on with the slowest trim |
+| FFBE, FFBF | the watchdog | FF FF starts it, as anything but A5 96 does |
+| FFFD | the mode | the run stops with `not-started` |
+| FFFE, FFFF | the start of the program | it starts at FFFF, and stops there |
+
+`Machine.started` is False if the last reset didn't get to a program.
+
+An image that never had the trim or the watchdog bytes is another matter: these belong to the single
+chip, and are rarely in a file. Such a chip gets `factory_trim`, 10, 14 and 10 hex for CRTDA, CRTH and
+CRTL unless told otherwise, and no hardware watchdog. A program that erases SA2 has to keep the trim
+and write it back: once it has erased SA2, the bytes are gone here as on a chip.
+
+## What it can't show
+
+- Whether a chip's flash is worn out, or how long it keeps its data.
+- How the supply falls. A cut is instant here, while a real one passes through voltages at which the
+  processor still runs and flash no longer writes well.
+- An erase that fails: ERSTO, ETIEN and CERTO never report one.
+- That a chip stays off for a while. `run_to` on whatever else is there does that.

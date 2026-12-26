@@ -16,6 +16,9 @@
 | [`board.md`](board.md) | written | the two sides of a pin, what a program reads, devices that answer the chip, a keypad, snapshots |
 | [`bench.md`](bench.md) | written | testing a peripheral without a program: all calls, times and stops |
 | [`serial.md`](serial.md) | written | bytes to and from the chip's serial ports, trouble on the line, a scripted other side, recordings |
+| [`flash.md`](flash.md) | written | flash that a program writes: commands, times, what stops, and what a power cut leaves |
+| [`sweep.md`](sweep.md) | written | cutting the power at many points of an update |
+| [`pair.md`](pair.md) | written | two chips connected to each other, or one and a model of your own |
 
 Two sources are also reference pages:
 

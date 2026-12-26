@@ -59,9 +59,32 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
 - The LIN-UART works as an asynchronous serial port, operating mode 0, with both its interrupts.
   [`docs/lin-uart.md`](docs/lin-uart.md) has what it does and which bits still stop. Its five
   [assumptions](docs/assumptions.md) are 35 to 39.
+- A program can program and erase flash, in both banks: commands with their status bits, times and
+  request, the swap of two sectors, and protection. `Machine(flash_times=...)` selects typical or slowest
+  times, and `Machine.record_flash()` logs what becomes of each command, as a `FlashEvent`.
+  [`docs/flash.md`](docs/flash.md) has all of it. Assumptions 50 to 57 are new. Pausing an erase stops
+  with `unbuilt`.
+- `Machine.power_cut()`, and `Machine.reset(cause)` with five causes, at any time. A byte or a sector
+  that was being written is unknown then: `Machine(unknown_flash=...)`, or `unknown=` for one reset, says
+  what a read finds there. `Machine.started` is False if the chip can't start with it.
+- [`sweep`](docs/sweep.md) cuts the power at many points of an update and says after which of them something is
+  wrong. [`examples/update.py`](examples/update.py) is a boot loader that takes a program over a serial
+  port and survives all cuts, and one with a mistake.
+- [`Pair`](docs/pair.md) runs two chips in step, or a chip and an object of your own, with wires between
+  their pins.
+- Every reset takes the trim of the main CR clock and the hardware watchdog from flash as it is then,
+  also after a program has written there. `Machine(factory_trim=...)` is for an image without a trim.
+- `Machine.run_to(time_ps)`. `Pin.cancel()`, `Serial.stop()` and `Peer.stop(machine)` take back what waits.
+- In C: `f2mc8_log_flash`, `f2mc8_pin_cancel`, three options, `F2MC8_RESET_LOW_VOLTAGE`, two bits of
+  memory information and five stop reasons.
+- `make speed` also has a program with a serial port at work, and two chips together. A run of the planted
+  faults can take those of one file: `make -j2 ONLY=src/pins.c faults`.
 
 What changes for users of 0.1.0:
 
+- Writing to flash no longer stops with `unbuilt`. It does what the chip does,
+  or stops with `flash-ignored` or `flash-command`; [`docs/flash.md`](docs/flash.md) lists all five new reasons.
+- `Machine.restore` takes off devices that were attached to the machine after the snapshot.
 - `time_ps` in a `Stop`, a `RegisterWrite` and a `PinChange` is a number, where it was `None`.
   On the chip `cpu` it stays `None`.
 - Writing ILR0 to ILR5 no longer stops a run, reading one is no longer counted as

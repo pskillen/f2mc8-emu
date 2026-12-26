@@ -7,9 +7,10 @@ to be told. Pages are of MN702-00009.
 
 | `Machine(...)` | Default | Meaning |
 |---|---|---|
-| `main_cr_hz` | 4,000,000 | the main CR clock with the trim that is in flash |
+| `main_cr_hz` | 4,000,000 | the main CR clock with the trim that the factory gave the chip |
 | `sub_cr_hz` | 100,000 | the sub-CR clock. It may be 50,000 to 150,000 on a chip (p. 100) |
 | `crystal_hz` | none | a crystal on the main clock's pins |
+| `factory_trim` | (0x10, 0x14, 0x10) | that trim: CRTDA, CRTH and CRTL |
 | `coarse_step_hz`, `fine_step_hz` | 260,000 and 17,000 | what one step of CRTH and of CRTL takes off the main CR clock (p. 589) |
 
 `Bench` takes them too. The report has them all.
@@ -48,10 +49,12 @@ times 4, and no divider.
   for the main clock while that is waited for (p. 31).
 
 **Trim.** A reset copies the trim from FFBC and FFBD to CRTH and CRTL (p. 585). An image rarely has
-these bytes, as they belong to the single chip. Without them the registers hold 14 and 10 hex,
-which is about where the drawing on p. 590 has 4 MHz. In both cases the clock then has
-`main_cr_hz`. A program that writes a higher value makes it slower, a lower one faster. A trim that
-would leave less than 100 kHz, and a change of CRTDA, stop with `unbuilt-mode`.
+these bytes, as they belong to the single chip. Without them the registers hold `factory_trim`, whose
+usual value is about where the drawing on p. 590 has 4 MHz, and the clock has `main_cr_hz`. Another
+trim moves it by its steps, whether it comes from flash ([assumption 57](assumptions.md)) or from a
+program: a higher value makes it slower, a lower one faster. A trim that would leave less than
+100 kHz, and a program's change of CRTDA, stop with `unbuilt-mode`. A program that has erased the
+trim stops with `trim-lost` at the next reset; [flash.md](flash.md#what-a-reset-takes-from-flash) has more.
 
 ## The time-base timer
 
@@ -93,8 +96,8 @@ on the sub-CR clock. Give the bench `main_cr_hz=4_200_000` or `sub_cr_hz=150_000
 
 **By hardware.** The bytes at FFBE and FFBF decide at each reset (p. 588): A5 96 leaves the watchdog
 to the program, anything else starts one on the sub-CR clock at once. **An image with neither
-byte gets none here**, though the FF FF of erased flash would start one on a chip. The report says
-which it is.
+byte gets none here**, though the FF FF of erased flash would start one on a chip. Once the program
+has erased these bytes itself, FF FF starts it here too. The report says which it is.
 
 A reset by the watchdog, or by the program through STBC, ends the run with the reason `reset`
 ([time.md](time.md#resets)). RSRR has its cause, until it is read or written.

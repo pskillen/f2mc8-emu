@@ -259,6 +259,7 @@ for level in (0, 1):
 - A device keeps its state with two methods: `save()` returns it, and `load(state)` takes it
   back. The machine makes a deep copy each way. A subclass of `Device` has both. A device that
   has nothing to keep says `stateless = True`. If one has neither, `snapshot` raises `TypeError`.
+- A device that was attached to the machine after the snapshot is taken off by `restore`.
 - Another machine can take a snapshot too. It has to be the same chip, with devices of the same
   classes on the same pins, attached in the same order; and no function given to `at` may be
   waiting.

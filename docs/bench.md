@@ -232,7 +232,8 @@ made, `bench.reset` with any cause, and one that a peripheral or a program's wri
 - **`bench.wire(name, other)`** connects two pins for good. A wire takes no time: both pins
   always have one level. If nothing drives or pulls it, as when a wired output is released
   whose pull-up in the chip is off, it floats: give it a resistor with `pull`.
-- **`bench.reset(cause)`** resets the chip, by `"power-on"` or by `"pin"`, the reset pin. Time
+- **`bench.reset(cause)`** resets the chip, by `"power-on"`, `"low-voltage"`, `"pin"`, the
+  reset pin, `"watchdog"` or `"software"`. Time
   goes on, through the oscillator's wait of 256 µs, or 576 µs after a power-on or if the sub-CR
   clock was off, and 7 cycles.
   What the board does to the pins stays.
