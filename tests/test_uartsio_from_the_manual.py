@@ -1,4 +1,13 @@
-"""MB95F636K UART/SIO ch. 0. HM is MN702-00009-2v0-E, DS is 002-04627 Rev. D."""
+"""The UART/SIO of the MB95F636K, tested by the manuals alone.
+
+These tests were written from the manuals alone, by a model of another maker than the
+emulator's, without sight of the code. So where a test and the emulator disagree, look into the
+pages that it names before you change either. The page numbers are the printed ones. HM is
+MN702-00009, DS is 002-04627.
+
+Later the numbers of docs/assumptions.md were added, the pages on the baud rate generator were
+put right, and three tests were fitted to what the pages leave open.
+"""
 
 import unittest
 from itertools import product
@@ -47,7 +56,7 @@ def drive(bench, start, period, bits):
 
 
 def configured(mode=0x0C, pss=0, brs=4, bench=None):
-    # HM p. 462, with BRGE enabled only after loading BRS (pp. 491-492).
+    # HM p. 462, with BRGE enabled only after loading BRS (pp. 490-491).
     if bench is None:
         bench = Bench()
     bench.pin("P16").drive(1)
@@ -81,7 +90,7 @@ class UARTTest(unittest.TestCase):
         self.assertEqual(bench.read(register, rmw=True), before)
 
     def test_reset_and_register_reads(self):
-        """DS pp. 25-26, 28, HM pp. 65, 84, 477-484, 491-492. Both reset causes."""
+        """DS pp. 25-26, 28, HM pp. 65, 84, 477-484, 490-491. Both reset causes."""
         bench = Bench()
         for cause in ("power-on", "pin"):
             with self.subTest(cause=cause):
@@ -102,7 +111,7 @@ class UARTTest(unittest.TestCase):
                 self.assertEqual(bench.machine.notes, {})
 
     def test_control_readback_and_unused_bits(self):
-        """HM pp. 461, 477-482, 491-492, DS p. 56. RERC reads high, unused bits low."""
+        """HM pp. 461, 477-482, 490-491, DS p. 56. RERC reads high, unused bits low."""
         bench = Bench()
         for mode in range(0, 256, 4):
             bench.write("SMC10", mode)
@@ -141,17 +150,25 @@ class UARTTest(unittest.TestCase):
         self.refused(bench, "SMC10", 0x0E, "reserved-setting")
 
     def test_forbidden_baud_counts(self):
-        """HM pp. 463, 489, 492. Both counts below two are forbidden in UART."""
+        """HM pp. 463, 488, 491. Both counts below two are forbidden in UART.
+
+        While the UART is off they are taken: p. 462 sets PSSR0 before BRSR0 (assumption 44).
+        """
         for pss in range(4):
             for count in (0, 1):
                 with self.subTest(pss=pss, count=count):
                     bench = Bench()
                     bench.write("PSSR0", pss)
                     bench.write("BRSR0", 2)
+                    bench.write("PSSR0", 4 | pss)
+                    bench.write("SMC20", RERC | TXE)
                     self.refused(bench, "BRSR0", count, "reserved-setting")
 
     def test_protected_settings_during_a_frame(self):
-        """HM pp. 463-465, 468, 478, 488, 492, DS p. 11. Keep mode and baud fixed."""
+        """HM pp. 463-465, 468, 478, 488, 491, DS p. 11. Keep mode and baud fixed.
+
+        No page says that the chip refuses such a write: assumption 42.
+        """
         for sending in (False, True):
             with self.subTest(sending=sending):
                 bench = configured()
@@ -163,11 +180,17 @@ class UARTTest(unittest.TestCase):
                     bench.write("SMC20", RERC | RXE)
                     drive(bench, bench.time_ps + period, period, frame(0x55))
                 bench.run_to(bench.time_ps + 4 * period)
-                self.refused(bench, "SMC10", 0x8C, "reserved-setting")
-                self.refused(bench, "BRSR0", 5, "reserved-setting")
+                self.assertNotIn(42, bench.machine.assumed)
+                bench.write("SMC10", 0x8C)
+                self.assertEqual(bench.machine.assumed[42], 1)
+                bench.write("BRSR0", 5)
+                self.assertEqual(bench.machine.assumed[42], 2)
 
     def test_port_ownership_and_latches(self):
-        """DS pp. 11, 24, HM pp. 83-84, 460, 463-464, 479, 488. TXOE overrides DDR1."""
+        """DS pp. 11, 24, HM pp. 83-84, 460, 463-464, 479, 488. TXOE overrides DDR1.
+
+        What a plain read shows of P15 while its direction bit is 1 is assumption 25.
+        """
         for direction in (0, 0x20):
             with self.subTest(direction=direction):
                 bench = configured()
@@ -178,13 +201,14 @@ class UARTTest(unittest.TestCase):
                 self.assertIsNone(rx.output)
                 bench.write("SMC20", RERC | TXOE | TXE | RXE)
                 self.assertEqual(tx.output, 1)
-                self.assertEqual(bench.read("PDR1") & 0x60, 0x60)
+                seen = 0x40 if direction else 0x60
+                self.assertEqual(bench.read("PDR1") & seen, seen)
                 self.assertEqual(bench.read("PDR1", rmw=True), 0)
                 bench.write("TDR0", 0)
                 bench.run_to(bench.time_ps + 2 * bit_time(0, 4))
                 self.assertEqual(tx.output, 0)
                 bench.write("PDR1", 0x20)
-                self.assertEqual(bench.read("PDR1") & 0x60, 0x40)
+                self.assertEqual(bench.read("PDR1") & seen, 0x40)
                 self.assertEqual(bench.read("PDR1", rmw=True), 0x20)
                 change_bit(bench, "SMC20", TXOE, False)
                 self.assertEqual(tx.output, 1 if direction else None)
@@ -298,7 +322,7 @@ class UARTTest(unittest.TestCase):
                     self.check_edges(bench, start, period, frame(data, *fields))
 
     def test_all_divisors_and_baud_boundaries(self):
-        """HM pp. 25, 28, 57-59, 463-464, 468-469, 486, 488-492, DS pp. 11, 56."""
+        """HM pp. 25, 28, 57-59, 463-464, 468-469, 486, 488-491, DS pp. 11, 56."""
         for pss, count in product(range(4), (2, 3, 20, 130, 254, 255)):
             with self.subTest(pss=pss, count=count):
                 bench = configured(0x0C, pss, count)
@@ -414,7 +438,7 @@ class UARTTest(unittest.TestCase):
                 self.status(bench, TDRE)
 
     def test_brg_disable_and_restart(self):
-        """HM pp. 464-465, 480, 486, 488, 491-492, DS pp. 11, 56. BRGE gates BRCLK."""
+        """HM pp. 464-465, 480, 486, 488, 490-491, DS pp. 11, 56. BRGE gates BRCLK."""
         bench = configured()
         period = bit_time(0, 4)
         change_bit(bench, "PSSR0", 4, False)
@@ -437,7 +461,7 @@ class UARTTest(unittest.TestCase):
         self.assertEqual(len(bench.machine.log), 3)
 
     def test_brg_reload_by_writing_one_again(self):
-        """HM pp. 464, 468-469, 488, 491-492, DS pp. 11, 56. BRGE loads current BRS."""
+        """HM pp. 464, 468-469, 488, 490-491, DS pp. 11, 56. BRGE loads current BRS."""
         bench = configured(0x0C, 1, 3)
         bench.write("BRSR0", 9)
         bench.write("PSSR0", 5)
@@ -486,7 +510,7 @@ class UARTTest(unittest.TestCase):
                 self.status(bench, TDRE)
 
     def test_receive_at_baud_limits(self):
-        """HM pp. 463-467, 483, 486, 488-492, DS pp. 11, 56. Both endpoints per PSS."""
+        """HM pp. 463-467, 483, 486, 488-491, DS pp. 11, 56. Both endpoints per PSS."""
         for pss, count in product(range(4), (2, 255)):
             with self.subTest(pss=pss, count=count):
                 bench, start, period = self.receive(0x0C, pss, count)
