@@ -1057,6 +1057,9 @@ class Machine:
 
         The keys are their numbers. Points that weren't are left out. So is 14, which nothing
         counts: every cycles_with_extras rests on it.
+
+        An instruction counts once for a point, however often it relies on it. Only 26 counts each
+        edge or sample that a closed input hides.
         """
         counts = {}
         for number in ASSUMPTIONS:

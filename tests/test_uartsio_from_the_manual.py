@@ -1,7 +1,7 @@
 """The UART/SIO of the MB95F636K, tested by the manuals alone.
 
-These tests were written from the manuals alone, by a model of another maker than the
-emulator's, without sight of the code. So where a test and the emulator disagree, look into the
+These tests were written from the manuals alone, by an AI model from another
+company, without sight of the code. So where a test and the emulator disagree, look into the
 pages that it names before you change either. The page numbers are the printed ones. HM is
 MN702-00009, DS is 002-04627.
 

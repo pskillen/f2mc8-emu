@@ -35,7 +35,7 @@ is where MN702-00009 starts to describe the registers.
 | 8/16-bit composite timers | **built** as interval timers; PWM, PWC, input capture, the external clock and the LIN-UART's signal stop with `unbuilt-mode`; [composite-timer.md](composite-timer.md) | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
 | External interrupts | stops | EIC00, EIC10, EIC20, EIC30, EIC01 | 184 |
 | Interrupt pin selection | stops | WICR | 193 |
-| LIN-UART | stops | SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1, BGR0 | 244 |
+| LIN-UART | **built** for operating mode 0; the other modes, the external clock, the clock output and direct access to SOT stop with `unbuilt-mode`: [lin-uart.md](lin-uart.md) | SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1, BGR0 | 244 |
 | A/D converter | stops | ADC1, ADC2, ADDH, ADDL | 273 |
 | Low-voltage detection | stops | LVDR | 287 |
 | Clock supervisor | stops | CMCR, CMDR | 299 |
@@ -52,8 +52,8 @@ is where MN702-00009 starts to describe the registers.
 
 Also missing:
 
-- **interrupts from peripherals**: only the time-base timer, the composite timers and the UART/SIO
-  raise requests yet;
+- **interrupts from peripherals**: only the time-base timer, the composite timers, the LIN-UART
+  and the UART/SIO raise requests yet;
 - **the reset pin**: the board can drive PF2, but that doesn't reset the chip. Use
   `Machine.reset("pin")`;
 - **stop and watch mode**, and with them what pins do in these;

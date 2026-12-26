@@ -19,9 +19,9 @@ Time passes with the cycles, and a test can do something [at a given time](docs/
 answer, and a program reads the answer: [`examples/keypad.py`](examples/keypad.py) has a keypad
 and a program that scans it. A machine can go back to a snapshot.
 The [clocks](docs/clocks.md), the time-base timer, sleep, resets and the watchdog work,
-and so do the [composite timers](docs/composite-timer.md) as interval timers and the
-[UART/SIO](docs/uart-sio.md) in asynchronous mode. A test talks to it
-[in bytes, or by a script](docs/serial.md) that plays the other side;
+and so do the [composite timers](docs/composite-timer.md) as interval timers, and the
+[UART/SIO](docs/uart-sio.md) and the [LIN-UART](docs/lin-uart.md) in asynchronous mode. A test talks
+to them [in bytes, or by a script](docs/serial.md) that plays the other side;
 [`examples/terminal.py`](examples/terminal.py) is a small program with all of this, from its reset on.
 There are no other timers or serial ports, and no interrupts from pins yet. A
 program that sets one up is stopped with a message that names the register. One that

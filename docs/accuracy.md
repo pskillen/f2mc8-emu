@@ -101,6 +101,7 @@ catch these.
 Another 61 are in the composite timers and in how a device answers them, and only the tests of the
 timers run against them.
 Another 48 are in the UART/SIO, and only its own tests run against them.
+Another 68 are in the LIN-UART, and only its own tests run against them.
 Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -167,8 +168,8 @@ moves an event through an instruction that changes the clock, one cycle at a tim
 Python's fractions. `tests/test_sysc.py` has what SYSC decides for the clocks and for resets: all
 256 values in each clock mode, and the pulse on PF2 for each cause and setting.
 
-`tests/test_clock_from_the_manual.py` has 54 more tests of the same. A model of another maker than
-the emulator's wrote them from the manuals alone, without sight of the code. They found one mistake
+`tests/test_clock_from_the_manual.py` has 54 more tests of the same. An AI model from
+another company wrote them from the manuals alone, without sight of the code. They found one mistake
 in the emulator, which is corrected. They were changed since, in three ways that comments there
 explain. Where a page leaves a point open, or a time is rounded, some expected values are wider.
 What CRTH, CRTL and CRTDA hold without bytes in flash is now this emulator's own choice, so it
@@ -193,15 +194,34 @@ the limits of the other side's rate from both sides, and all 256 values of each 
 states. A second UART in Python, made in another way, agrees with it over 120 random sequences of
 bytes, formats, rates, gaps, disturbances and wrong frames.
 
-`tests/test_uartsio_from_the_manual.py` has 37 more, written from the manuals alone by a model of
-another maker, without sight of the code. They found no mistake in the emulator. Three were changed
-since, where they expected something that no page says: that 00 or 01 in BRSR0 is refused while the
-UART is off, that a new setting in the middle of a frame is refused, and what a plain read shows of
-an output.
+`tests/test_uartsio_from_the_manual.py` has 37 more, written from the manuals alone by an AI model
+from another company, without sight of the code. They found no mistake in the emulator. Three were
+changed since, where they expected something that no page says: that 00 or 01 in BRSR0 is refused
+while the UART is off, that a new setting in the middle of a frame is refused, and what a plain read
+shows of an output.
 
 `tests/test_timers_and_uart.py` has the UART and a timer at work together: their interrupts, one
 inside the other, their pins, a device that answers, and snapshots in the middle. A program and the
 bench do the same there.
+
+`tests/test_linuart.py` has the [LIN-UART](lin-uart.md): edges, flags and requests at times that are
+worked out by hand, how far the two rates may differ, from both sides of each limit, and a program
+that sends to itself by interrupt over a wire. It compares 60 runs of random formats, rates, gaps,
+wrong bits and noise with a small model of its own, written from the same pages by the same author:
+that finds slips, not misreadings. `tests/test_blocks.c` tries all values of its registers in ten
+states, such as in the middle of a byte.
+
+`tests/test_linuart_from_the_manual.py` has 36 more, written from the manuals alone by an AI model
+from another company, without sight of the code. They found two mistakes in the emulator, which are
+corrected: a plain read of ESCR stopped, and OTO without EXT stopped for the wrong reason. The tests
+were changed since. A write lasts a cycle here, which counts, and an output reads as its latch. MS,
+SCDE and SSM are fixed at 0, not refused. When the count goes on after a software reset is open by a
+cycle. And two tests are gone, which wanted a refusal of reload values below 4 and of a new one
+during a transfer: [assumptions](assumptions.md) 35 and 38 mark these instead.
+
+`tests/test_two_uarts.py` has both serial ports, each at the other end of the other's line: bytes in
+both directions at once at 9600 and 38400 baud, rates that don't match, their lines read through the
+ports, and a reset in the middle of it.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
@@ -212,7 +232,7 @@ a chip at 16 MHz would.
 and pull-up bits, AIDRL, settings of SYSC and seven things that the board can do, and
 compares output, level and both kinds of reads with a small model written from the pages. It
 also writes all 256 values to every port register. `tests/test_ports_from_the_manual.py` was
-written from the manuals by another maker's model, which hadn't seen the code.
+written from the manuals by an AI model from another company, which hadn't seen the code.
 `tests/test_clocks_and_pins.py` has what the ports and the clocks do together: pins that move while
 the clock changes, a watchdog reset in the middle of a keypad scan, and snapshots of both.
 

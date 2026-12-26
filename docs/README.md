@@ -6,6 +6,7 @@
 | [`report.md`](report.md) | written | what a test result rests on: `Machine.report()`, and what in it is unusual |
 | [`time.md`](time.md) | written | time, events, the order of things between two instructions, interrupts, sleep |
 | [`clocks.md`](clocks.md) | written | the machine clock, its waits and trim, the time-base timer, the watchdog, sleep |
+| [`lin-uart.md`](lin-uart.md) | written | the LIN-UART: what works, when things happen, how far the two rates may differ, what stops |
 | [`composite-timer.md`](composite-timer.md) | written | the composite timers as interval timers, and what of them stops |
 | [`uart-sio.md`](uart-sio.md) | written | the UART/SIO: rates, flags, what the receiver tolerates, what stops |
 | [`assembler.md`](assembler.md) | written | the assembler for test programs, and the disassembler |

@@ -1,6 +1,6 @@
 """The clocks, resets, the time-base timer and the watchdog, from the manuals alone.
 
-These tests were written from the manuals alone, by a model of another maker than the emulator's,
+These tests were written from the manuals alone, by an AI model from another company,
 without sight of the code, so a misreading is less likely to be in both. Pages are of
 MN702-00009, unless 002-04627 or 002-07004 stands before them. All times are in picoseconds, and
 a number of cycles times PS over a rate in Hz gives one.

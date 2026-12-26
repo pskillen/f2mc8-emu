@@ -595,82 +595,181 @@ static void wait_cycles(f2mc8 *m, uint32_t cycles)
         exit(1);
 }
 
+struct input {
+    const char *block;
+    uint32_t pin;
+    uint16_t data;                     /* PDR0 and PDR1 */
+    bool is_analogue;
+    struct {
+        uint16_t reg;
+        uint8_t value;
+    } setup[3];                        /* 8 bits, and 8 cycles to a bit */
+    uint16_t control;                  /* SCR and SMC20 */
+    uint8_t enabled, disabled;         /* RXE there */
+    uint16_t status;                   /* SSR and SSR0 */
+    uint8_t received;                  /* RDRF there */
+    uint16_t byte;                     /* RDR and RDR0 */
+};
+
 /*
- * What the UART/SIO makes of eight bits of one level, or -1 if RXE is 0. Its registers say it
- * all: 8 cycles to a bit. The pin is left with that level.
+ * What a serial port makes of eight bits of one level, or -1 if no byte comes in. Its registers
+ * say it all. The pin is left with that level.
  */
-static int32_t received_level(f2mc8 *m, struct work *w, uint32_t pin, uint32_t high, bool enabled)
+static int32_t received_level(f2mc8 *m, struct work *w, const struct input *in, uint32_t high,
+                              bool enabled)
 {
     int32_t data;
+    uint32_t n;
 
-    f2mc8_pin_drive(m, pin, F2MC8_HIGH, 0);
-    f2mc8_write_special(m, w, 0x0056, 0x0C);                                 /* SMC10: 8 bits */
-    f2mc8_write_special(m, w, 0x0FBF, 2);                                    /* BRSR0 */
-    f2mc8_write_special(m, w, 0x0FBE, 0x04);                                 /* PSSR0: BRGE */
-    f2mc8_write_special(m, w, 0x0057, enabled ? 0x30 : 0x20);                /* SMC20: RXE */
+    f2mc8_pin_drive(m, in->pin, F2MC8_HIGH, 0);
+    for (n = 0; n < 3; n++)
+        f2mc8_write_special(m, w, in->setup[n].reg, in->setup[n].value);
+    f2mc8_write_special(m, w, in->control, enabled ? in->enabled : in->disabled);
     wait_cycles(m, 8);
-    f2mc8_pin_drive(m, pin, F2MC8_LOW, 0);
+    f2mc8_pin_drive(m, in->pin, F2MC8_LOW, 0);
     wait_cycles(m, 8);
-    f2mc8_pin_drive(m, pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    f2mc8_pin_drive(m, in->pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
     wait_cycles(m, 64);
-    f2mc8_pin_drive(m, pin, F2MC8_HIGH, 0);
+    f2mc8_pin_drive(m, in->pin, F2MC8_HIGH, 0);
     wait_cycles(m, 8);
-    data = f2mc8_read_special(m, w, 0x0058, false) & 0x04                    /* SSR0: RDRF */
-               ? f2mc8_read_special(m, w, 0x005A, false) : -1;
-    f2mc8_write_special(m, w, 0x0057, 0x20);
-    f2mc8_pin_drive(m, pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    data = f2mc8_read_special(m, w, in->status, false) & in->received
+               ? f2mc8_read_special(m, w, in->byte, false) : -1;
+    f2mc8_write_special(m, w, in->control, in->disabled);
+    f2mc8_pin_drive(m, in->pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
     return data;
 }
 
 /*
- * The inputs of the two serial ports, P04 and P16, by what their blocks will ask. A program can
+ * The inputs of the two serial ports, P04 and P16, by what their blocks receive. A program can
  * read them through the port meanwhile, MN702-00009 p. 84. P04 is an analogue input as well, so
- * both need its bit of AIDRL; P16 isn't. No direction bit is needed.
+ * both need its bit of AIDRL: without it the line is low for ever, and no start bit comes. P16
+ * isn't. No direction bit is needed.
  */
 static void try_serial_inputs(void)
 {
-    static const struct {
-        const char *block;
-        uint32_t pin;
-        uint16_t data;                 /* PDR0 and PDR1 */
-        bool is_analogue;
-    } inputs[] = {{"LIN-UART", 4, 0x0000, true}, {"UART/SIO", 8 + 6, 0x0002, false}};
+    static const struct input inputs[] = {
+        {"LIN-UART", 4, 0x0000, true, {{0x0FBC, 0}, {0x0FBD, 7}, {0x0051, 0}},
+         0x0050, 0x12, 0x10, 0x0052, 0x10, 0x0053},
+        {"UART/SIO", 8 + 6, 0x0002, false, {{0x0056, 0x0C}, {0x0FBF, 2}, {0x0FBE, 0x04}},
+         0x0057, 0x30, 0x20, 0x0058, 0x04, 0x005A},
+    };
     const char *chip = "mb95f636k";
     uint32_t i, n, round;
 
     for (i = 0; i < 2; i++) {
         f2mc8 *m = made(chip);
-        const struct use *use = NULL;
         const uint8_t bit = (uint8_t)(1u << inputs[i].pin % 8);
 
-        for (n = 0; n < m->chip->use_count; n++)
-            if (strcmp(m->chip->uses[n].block->name, inputs[i].block) == 0)
-                use = &m->chip->uses[n];
-        if (use == NULL)
-            exit(1);
         for (n = 0; n < 8; n++)
             f2mc8_pin_drive(m, inputs[i].pin / 8 * 8 + n, F2MC8_LOW, 0);
         for (round = 0; round < 8; round++) {
-            const uint32_t high = round & 1, on = round >> 1 & 1, claims = round >> 2;
-            const uint8_t seen = high && (on || !inputs[i].is_analogue) ? bit : 0;
+            const uint32_t high = round & 1, on = round >> 1 & 1, enabled = round >> 2;
+            const bool open = on || !inputs[i].is_analogue;
             struct work w;
 
             memset(&w, 0, sizeof w);
             f2mc8_write_special(m, &w, 0x0FC3, on ? bit : 0);                /* AIDRL */
-            if (use->block->built != 0) {
-                CHECK(received_level(m, &w, inputs[i].pin, high, claims) ==
-                      (claims ? (int32_t)high * 0xFF : -1), use->block->name, round);
-            } else {
-                f2mc8_claim(m, use, 0, claims);
-                f2mc8_pin_drive(m, inputs[i].pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
-                CHECK(f2mc8_sample(m, use, 0) == (seen != 0), use->block->name, round);
-            }
-            CHECK(f2mc8_admit_read(m, &w, inputs[i].data, false), use->block->name, round);
-            CHECK(f2mc8_read_special(m, &w, inputs[i].data, false) == seen,
-                  use->block->name, round);
+            CHECK(received_level(m, &w, &inputs[i], high, enabled) ==
+                  (enabled && open ? (int32_t)high * 0xFF : -1), inputs[i].block, round);
+            CHECK(f2mc8_admit_read(m, &w, inputs[i].data, false), inputs[i].block, round);
+            CHECK(f2mc8_read_special(m, &w, inputs[i].data, false) == (high && open ? bit : 0),
+                  inputs[i].block, round);
         }
         f2mc8_destroy(m);
     }
+}
+
+/* ---- The LIN-UART ---- */
+
+static void put_in(f2mc8 *m, uint16_t addr, uint8_t value)
+{
+    struct work w;
+
+    memset(&w, 0, sizeof w);
+    if (!f2mc8_admit_write(m, &w, addr, value))
+        exit(1);
+    f2mc8_write_special(m, &w, addr, value);
+}
+
+static void pass_time(f2mc8 *m, uint64_t cycles)
+{
+    const uint64_t last = m->ticks + cycles;
+    struct work w;
+
+    memset(&w, 0, sizeof w);
+    while (m->ticks < last)
+        f2mc8_doze(m, &w, NEVER, last - m->ticks);
+}
+
+/*
+ * All values of all its registers in every state that it can be in, alone, in pairs and with an
+ * event in between: from a chip at rest none of this has anything to disturb.
+ */
+static void try_linuart_states(void)
+{
+    enum { SCR = 0x50, SMR = 0x51, SSR = 0x52, DATA = 0x53, BGR1 = 0xFBC, BGR0 = 0xFBD };
+    enum { SIN = 4, BIT_TIME = 32 };
+    static const struct {
+        const char *what;
+        uint8_t scr;
+        uint8_t bytes;                 /* written to be sent, right after each other's start */
+        uint8_t low;                   /* SIN goes low now, */
+        uint16_t cycles;               /* so long ago */
+        uint8_t ssr;                   /* what comes of it, of the flags */
+    } states[] = {
+        {"disabled", 0x10, 0, 0, 5, 0x08},
+        {"waiting", 0x13, 0, 0, 5, 0x08},
+        {"held back", 0x10, 1, 0, 5, 0x00},
+        {"to be sent", 0x13, 1, 0, 5, 0x00},
+        {"sending", 0x13, 1, 0, 3 * BIT_TIME, 0x08},
+        {"sending two", 0xF3, 2, 0, 3 * BIT_TIME, 0x00},
+        {"start bit", 0x12, 0, 1, BIT_TIME / 2, 0x08},
+        {"receiving", 0x93, 1, 1, 5 * BIT_TIME, 0x08},
+        {"framing error", 0x12, 0, 1, 9 * BIT_TIME + 25, 0x38},
+        {"two of them", 0x32, 0, 1, 25 * BIT_TIME, 0x78},
+    };
+    const char *chip = "mb95f636k";
+    f2mc8 *m = made(chip);
+    static f2mc8 start, after;
+    uint32_t i, n;
+
+    for (i = 0; i < sizeof states / sizeof states[0]; i++) {
+        struct work w;
+
+        copy(&start, m);
+        f2mc8_pin_drive(&start, SIN, F2MC8_HIGH, 0);
+        put_in(&start, 0x0FC3, 1u << SIN);                 /* AIDRL */
+        put_in(&start, BGR0, BIT_TIME - 1);
+        put_in(&start, SMR, 0x01);
+        put_in(&start, SCR, states[i].scr);
+        put_in(&start, SSR, 0x03);
+        if (states[i].low)
+            f2mc8_pin_drive(&start, SIN, F2MC8_LOW, 0);
+        for (n = 0; n < states[i].bytes; n++) {
+            put_in(&start, DATA, 0x55);
+            if (n + 1u < states[i].bytes)
+                pass_time(&start, BIT_TIME);
+        }
+        pass_time(&start, states[i].cycles);
+        CHECK((f2mc8_peek_special(&start, SSR, false) & 0xF8) == states[i].ssr, states[i].what,
+              f2mc8_peek_special(&start, SSR, false));
+        for (n = SCR; n <= SCR + 5; n++)
+            try_register(chip, &start, (uint16_t)n);
+        try_register(chip, &start, BGR1);
+        try_register(chip, &start, BGR0);
+        for (n = SCR; n < SCR + 5; n++) {
+            try_pair(chip, &start, (uint16_t)n, (uint16_t)(n + 1));
+            try_pair(chip, &start, (uint16_t)(n + 1), (uint16_t)n);
+        }
+        try_pair(chip, &start, BGR1, BGR0);
+        try_pair(chip, &start, BGR0, BGR1);
+        for (n = 0, copy(&after, &start); n < 30 && after.next_due != NEVER; n++) {
+            memset(&w, 0, sizeof w);
+            f2mc8_doze(&after, &w, NEVER, UINT64_MAX);
+            still_allows(chip, &start, &after);
+        }
+    }
+    f2mc8_destroy(m);
 }
 
 /* ---- Snapshots ---- */
@@ -903,6 +1002,7 @@ int main(void)
 {
     try_pin_table();
     try_serial_inputs();
+    try_linuart_states();
     try_snapshots();
     try_bad_snapshots();
     try_chip("mb95f636k");

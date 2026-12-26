@@ -1,7 +1,7 @@
 """The ports of the MB95F636K, tested by the manuals alone.
 
-These tests were written from the manuals alone, by a model of another maker than the
-emulator's, without sight of the code. So where a test and the emulator disagree, look into the
+These tests were written from the manuals alone, by an AI model from another
+company, without sight of the code. So where a test and the emulator disagree, look into the
 pages that it names before you change either. The page numbers are the printed ones.
 
 Later the numbers of docs/assumptions.md and a check that P60 and P61 have no pull-up were

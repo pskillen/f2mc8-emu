@@ -89,6 +89,11 @@ enum assumption {
     ASSUME_WRITE_WHILE_RUNNING = 32,
     ASSUME_UPPER_TIMER = 33,
     ASSUME_DATA_REGISTERS = 34,
+    ASSUME_FIVE_SAMPLES = 35,      /* 35 to 39: src/blocks/linuart.c */
+    ASSUME_AFTER_THE_STOP_BIT = 36,
+    ASSUME_START_OF_SENDING = 37,
+    ASSUME_DISTURBED = 38,
+    ASSUME_DATA_AFTER_ERROR = 39,
     ASSUME_SEND_START = 40,        /* 40 to 44: src/blocks/uartsio.c */
     ASSUME_SAMPLES = 41,
     ASSUME_CHANGE_IN_BYTE = 42,
