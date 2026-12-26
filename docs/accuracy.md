@@ -94,9 +94,9 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-247 faults are in the parts that those two can't see: the run loop, stops, registers,
+248 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench,
-the clocks and the watchdog, which have 45, and the LIN-UART, which has 63. The other tests
+the clocks and the watchdog, which have 45, and the LIN-UART, which has 64. The other tests
 must catch these.
 Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
@@ -169,6 +169,14 @@ that sends to itself by interrupt over a wire. It compares 60 runs of random for
 wrong bits and noise with a small model of its own, written from the same pages by the same author:
 that finds slips, not misreadings. `tests/test_blocks.c` tries all values of its registers in ten
 states, such as in the middle of a byte.
+
+`tests/test_linuart_from_the_manual.py` has 36 more, written from the manuals alone by a model of
+another maker, without sight of the code. They found two mistakes in the emulator, which are
+corrected: a plain read of ESCR stopped, and OTO without EXT stopped for the wrong reason. The tests
+were changed since. A write lasts a cycle here, which counts, and an output reads as its latch. MS,
+SCDE and SSM are fixed at 0, not refused. When the count goes on after a software reset is open by a
+cycle. And two tests are gone, which wanted a refusal of reload values below 4 and of a new one
+during a transfer: [assumptions](assumptions.md) 35 and 38 mark these instead.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.

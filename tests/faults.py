@@ -40,7 +40,8 @@ METHODS = {
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
-                    "tests.test_clocks_and_pins", "tests.test_linuart"],
+                    "tests.test_clocks_and_pins", "tests.test_linuart",
+                    "tests.test_linuart_from_the_manual"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -964,6 +965,9 @@ IN_THE_LIN_UART = [
     Fault("SIOP is what was written", LINUART,
           "        return (uint8_t)((s->escr & ~SIOP) |",
           "        return (uint8_t)(s->escr |"),
+    Fault("a line that floats until a sample is low for it", LINUART,
+          "    if (s->place != 0 && s->level != F2MC8_FLOATING)\n",
+          "    if (s->place != 0)\n"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
