@@ -24,8 +24,10 @@ TEST = $(PYTHON) -m unittest discover -s tests -t .
 COMPARE_STEPS = 10000000
 COMPARE_PARTS = 1 2 3 4 5 6 7 8
 COMPARE = $(COMPARE_PARTS:%=compare-%)
-FAULT_PARTS = 1 2
-FAULTS = $(FAULT_PARTS:%=faults-%)
+# In how many parts the planted faults go: make -j4 FAULT_PARTS=4 faults. Each part uses one
+# processor and first runs all its tests without a fault, so more parts than that gain nothing.
+FAULT_PARTS = 2
+FAULTS := $(addprefix faults-,$(shell seq "$(FAULT_PARTS)" 2>/dev/null))
 
 # The command that runs f2mc8dasm, which isn't part of this project.
 F2MC8DASM = f2mc8dasm
@@ -61,6 +63,26 @@ $(SANITIZED_C_TESTS): build/sanitize/%: tests/%.c $(INPUTS)
 	@mkdir -p $(@D)
 	$(CC) $(REQUIRED) $(SANITIZE) -o $@ $< $(SOURCES) $(LDFLAGS)
 
+# The same once more from one object for each source, for tests/faults.py: a fault in a
+# source then compiles that source alone. A header or the table compiles everything.
+PLANTED = build/planted
+PLANTED_OBJECTS = $(SOURCES:%.c=$(PLANTED)/%.o)
+PLANTED_C_TESTS = $(C_TESTS:build/%=$(PLANTED)/%)
+
+$(PLANTED_OBJECTS): $(PLANTED)/%.o: %.c $(HEADERS) $(DECODER) Makefile $(SETTINGS)
+	@mkdir -p $(@D)
+	$(CC) $(REQUIRED) $(CFLAGS) -c -o $@ $<
+
+$(PLANTED_C_TESTS:=.o): $(PLANTED)/%.o: tests/%.c $(INPUTS)
+	@mkdir -p $(@D)
+	$(CC) $(REQUIRED) $(CFLAGS) -c -o $@ $<
+
+$(PLANTED)/libf2mc8.so: $(PLANTED_OBJECTS)
+	$(CC) $(REQUIRED) $(CFLAGS) -shared -o $@ $^ $(LDFLAGS)
+
+$(PLANTED_C_TESTS): %: %.o $(PLANTED_OBJECTS)
+	$(CC) $(REQUIRED) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
 check: $(LIBRARY) $(C_TESTS)
 	build/test_interface
 	build/test_blocks
@@ -75,9 +97,10 @@ $(COMPARE): compare-%: $(LIBRARY)
 # Plants faults in copies of the library, which it builds itself. The package it
 # uses needs the library as well.
 faults: $(FAULTS)
+	@test -n "$(FAULTS)" || { echo "FAULT_PARTS must be a number, such as 4" >&2; exit 1; }
 
 $(FAULTS): faults-%: $(LIBRARY)
-	$(PYTHON) -m tests.faults --part $*/$(words $(FAULT_PARTS))
+	$(PYTHON) -m tests.faults --part $*/$(words $(FAULTS))
 
 # Emulated seconds per second at 16 MHz. The limit is low because CI's computers vary.
 speed: $(LIBRARY)
