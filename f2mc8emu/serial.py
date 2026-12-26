@@ -363,6 +363,15 @@ class Line(Device):
         self._refills = False
         self._place(machine)
 
+    def stop(self, machine):
+        """End what is being sent, wherever it is."""
+        self._waiting.clear()
+        self._placed.clear()
+        pin = machine.pin(PORTS[self.port][0])
+        pin.cancel()
+        pin.drive(1)
+        self.free_ps = machine.time_ps
+
 
 class Serial:
     """The two lines of a serial port, from `Machine.serial`."""
@@ -406,6 +415,10 @@ class Serial:
         if start < free:
             raise ValueError(f"the line is busy until {in_ms(free)}")
         return self._line.send(self._machine, data, lasts_ps, start)
+
+    def stop(self) -> None:
+        """End what is being sent to the chip at this very moment. The line is at rest then."""
+        self._line.stop(self._machine)
 
     def on_frame(self, function, baud) -> None:
         """Have function(machine, frame) called for each frame from the chip, from now on.
@@ -591,6 +604,7 @@ class Peer(_Follower):
         self._check()
         self._step = 0
         self._read = 0  # how many of `received` the steps have taken
+        self._stopped = False
         self._clock = 0  # when the last step ended or will end
         self._since = None  # when the wait of this step began
         self._begun = False
@@ -664,8 +678,8 @@ class Peer(_Follower):
             raise ValueError("this Peer isn't attached to that machine")
         end = machine.time_ps + _ps(ms)
         while not self.done:
-            if self.failure:
-                raise SerialError(self.failure)
+            if self.failure or self._stopped:
+                raise SerialError(self.failure or f"the script for port {self.port} was stopped")
             left = end - machine.time_ps
             if left <= 0:
                 raise SerialError(f"the script isn't over after {ms} ms: {self.waiting}")
@@ -674,11 +688,22 @@ class Peer(_Follower):
             if machine.time_ps == before:
                 raise SerialError(f"the machine doesn't go on, {stop.reason}: {self.waiting}")
 
+    def stop(self, machine) -> None:
+        """End the script here, as if the other side had been switched off.
+
+        A byte on its way to the chip is cut, and the line is at rest. `received` gets nothing more.
+        Another Peer can be attached then, to try again.
+        """
+        self._stopped = True
+        machine.serial(self.port).stop()
+
     @property
     def waiting(self) -> str:
         """Which step the script is at, and what that waits for. "" if it is over."""
         if self.done:
             return ""
+        if self._stopped:
+            return "nothing, as it was stopped"
         if self._step == len(self.script):
             return f"the last bit goes out at {in_ms(self._clock)}"
         step = self.script[self._step]
@@ -699,6 +724,8 @@ class Peer(_Follower):
         settled: all that the chip has done up to now has been told.
         """
         now = machine.time_ps
+        if self._stopped:
+            return
         self.received += frames
         if settled:
             self.received += self._decoder.until(now)

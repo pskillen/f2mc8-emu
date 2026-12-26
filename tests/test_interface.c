@@ -791,6 +791,10 @@ static void test_pin_and_bench_arguments(void)
     CHECK(f2mc8_pin_drive(m, 40, F2MC8_LOW, 0) == F2MC8_E_ARG);
     CHECK(f2mc8_pin_drive(m, pin, F2MC8_LOW, 1) == F2MC8_E_ARG);
     CHECK(f2mc8_pin_drive(m, pin, F2MC8_LOW, UINT64_MAX) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_cancel(NULL, pin) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_cancel(cpu, pin) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_pin_cancel(m, 12) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_cancel(m, pin) == F2MC8_OK);
     CHECK(f2mc8_pin_pull(cpu, pin, F2MC8_LOW, 0) == F2MC8_E_UNSUPPORTED);
     CHECK(f2mc8_pin_wire(m, pin, pin) == F2MC8_E_ARG);
     CHECK(f2mc8_pin_wire(m, pin, 12) == F2MC8_E_ARG);

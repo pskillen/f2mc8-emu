@@ -275,6 +275,7 @@ _CHECKED = {
     "f2mc8_pin_find": (_Machine, c_char_p, POINTER(c_uint32)),
     "f2mc8_pin_output": (_Machine, c_uint32, POINTER(c_uint32)),
     "f2mc8_pin_level": (_Machine, c_uint32, POINTER(c_uint32)),
+    "f2mc8_pin_cancel": (_Machine, c_uint32),
     "f2mc8_pin_drive": (_Machine, c_uint32, c_uint32, c_uint64),
     "f2mc8_pin_pull": (_Machine, c_uint32, c_uint32, c_uint64),
     "f2mc8_pin_wire": (_Machine, c_uint32, c_uint32),

@@ -54,6 +54,10 @@ class Pin:
         """Put a resistor on the pin, down with 0 or up with 1, or take it away with None."""
         self._change(self._machine._library.f2mc8_pin_pull, level, at)
 
+    def cancel(self) -> None:
+        """Take back all of the board's changes to this pin that still wait for their time."""
+        self._machine._library.f2mc8_pin_cancel(self._machine._handle, self._number)
+
     def _ask(self, function):
         level = ctypes.c_uint32()
         function(self._machine._handle, self._number, level)

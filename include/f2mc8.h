@@ -403,6 +403,7 @@ int f2mc8_pin_level(const f2mc8 *m, uint32_t pin, uint32_t *level);
  * time: at once. Up to 1,024 changes can wait, then F2MC8_E_FULL. A reset leaves the board's side alone.
  */
 int f2mc8_pin_drive(f2mc8 *m, uint32_t pin, uint32_t level, uint64_t at_ps);
+int f2mc8_pin_cancel(f2mc8 *m, uint32_t pin);                                  /* all of this pin that still wait */
 int f2mc8_pin_pull(f2mc8 *m, uint32_t pin, uint32_t level, uint64_t at_ps);
 /* A wire on the board between two pins: from now on both have one level, made from all sides of both. */
 int f2mc8_pin_wire(f2mc8 *m, uint32_t pin, uint32_t other);

@@ -695,6 +695,24 @@ class Machine:
         stop = self._run_checked(max_ms=ms)
         return self._expect(stop, ("time", *allow), f"running {ms} ms")
 
+    def run_to(self, time_ps, *, allow=()) -> Stop | None:
+        """Run until that time. None if it is over already.
+
+        As with `run_for`, the run ends with the first instruction that ends then or later. It goes
+        on after the reasons in `allow`, such as "reset"; others raise StopError.
+        """
+        self._needs_time()
+        if type(time_ps) is not int or time_ps >= lib.NO_TIME:
+            raise ValueError(f"time_ps must be a whole number of picoseconds, not {time_ps!r}")
+        allow, stop = self._allowed(allow), None
+        while self.time_ps < time_ps:
+            before = self.time_ps, self.instructions
+            stop = self._expect(self._run(None, None, None, None, time_ps), ("time", *allow),
+                                f"running to {in_ms(time_ps)}")
+            if (self.time_ps, self.instructions) == before:
+                raise StopError(stop, f"running to {in_ms(time_ps)}")
+        return stop
+
     def at(self, time_ps, function) -> None:
         """Have `function` called with the machine once its time is time_ps or a little later.
 
@@ -1441,20 +1459,21 @@ class Machine:
         """Go back to a snapshot of this machine, or make this one the same as another was.
 
         The same chip and devices of the same classes, on the same pins and in the same order,
-        have to be there. Another machine can't take over functions given to `at`. ValueError
-        says what doesn't fit, and nothing has changed then. Each device gets what it saved with
-        `load(state)`, at the very end; if one raises an error, it and those after it are as
-        they were before.
+        have to be there; those attached to this machine since its snapshot are taken off. Another
+        machine can't take over functions given to `at`. ValueError says what doesn't fit, and
+        nothing has changed then. Each device gets what it saved with `load(state)`, at the very
+        end; if one raises an error, it and those after it are as they were before.
         """
         self._refuse_in_function()
         if not isinstance(snapshot, Snapshot):
             raise TypeError(f"restore needs a Snapshot, not {type(snapshot).__name__}")
         if snapshot.chip != self.chip:
             raise ValueError(f"the snapshot is of {snapshot.chip}, not of {self.chip}")
-        if snapshot.attached != self._attachments():
+        state, attached = snapshot.state, self._attachments()
+        is_own = state["_maker"]() is self
+        if snapshot.attached != (attached[: len(snapshot.attached)] if is_own else attached):
             raise ValueError("other devices were attached when the snapshot was made")
-        state = snapshot.state
-        if state["_maker"]() is not self and state["_planned"]:
+        if state["_planned"] and not is_own:
             raise ValueError("functions given to `at` wait in the snapshot, for another machine")
         try:
             self._library.f2mc8_restore(self._handle, snapshot.core, len(snapshot.core))
@@ -1463,6 +1482,7 @@ class Machine:
         # What the core has handed over but not everyone has got belongs to the time before.
         self._taken.value = 0
         self._records = None
+        del self._attached[len(snapshot.attached):]
         self.log[:] = snapshot.log
         devices = [device for device, _, _ in self._attached]
         for name in _OWN_STATE:
