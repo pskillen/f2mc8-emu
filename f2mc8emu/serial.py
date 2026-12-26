@@ -513,6 +513,13 @@ class _Follower(Device):
         # this one before `_alarm`, which comes when all have been told.
         self._go_on(machine, self._decoder.feed(change.time_ps, change.level))
 
+    def load(self, state):
+        if state["about"] != self.about:
+            there, here = (text if len(text) < 300 else text[:300] + "..."
+                           for text in (state["about"], self.about))
+            raise ValueError(f"the snapshot has {there}, and here is {here}")
+        vars(self).update(state)
+
     def _alarm(self, machine):
         now = machine.time_ps
         self._alarms = {time_ps for time_ps in self._alarms if time_ps > now}
@@ -535,6 +542,7 @@ class _Listener(_Follower):
         self.port = port
         self.function = function
         self.format = format
+        self.about = f"a function for the frames of port {port} in {format}"
         self._ready = []  # (when to tell it, frame)
 
     def attach(self, machine):
@@ -543,9 +551,6 @@ class _Listener(_Follower):
 
     def save(self):
         return {name: value for name, value in vars(self).items() if name != "function"}
-
-    def load(self, state):
-        vars(self).update(state)
 
     def _go_on(self, machine, frames):
         now = machine.time_ps
@@ -591,6 +596,8 @@ class Peer(_Follower):
         self._begun = False
         # What the chip has done to its output, (time_ps, level), for a Rate to begin with
         self._seen = []
+        steps = ", ".join(map(_describe, self.script))
+        self.about = f"a script for port {port} in {self.format}: [{steps}]"
 
     def _check(self):
         """Find a mistake in the script when it is given, not in the middle of a run."""
@@ -640,9 +647,6 @@ class Peer(_Follower):
     def save(self):
         # Not the script, as a copy of a function in it could act on a copy of its object.
         return {name: value for name, value in vars(self).items() if name != "script"}
-
-    def load(self, state):
-        vars(self).update(state)
 
     def finish(self, machine, ms=1000, *, allow=()) -> None:
         """Run the machine until the script is over and its last bit is out, a millisecond at a
@@ -782,6 +786,15 @@ class Peer(_Follower):
     def _fail(self, text):
         self.failure = f"the script for port {self.port} has failed: {text}"
         raise SerialError(self.failure)
+
+
+def _describe(step):
+    """A step as text, which is the same for the same function in another machine's script."""
+    if isinstance(step, Answer):
+        name = getattr(step.function, "__qualname__", type(step.function).__name__)
+        return (f"Answer({step.count}, {name}, after_ms={step.after_ms}, "
+                f"within_ms={step.within_ms})")
+    return repr(step)
 
 
 def _no_port(name):

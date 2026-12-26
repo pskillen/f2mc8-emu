@@ -528,6 +528,31 @@ class PeerTest(unittest.TestCase):
         peer.finish(other)
         self.assertEqual(other.serial("sio").sent(BAUD), b"ab")
 
+    def test_a_snapshot_with_another_script(self):
+        def machine(script, baud=BAUD):
+            m = echo()
+            Peer("sio", script, baud).attach(m)
+            return m
+
+        script = [Expect(b"a", within_ms=None), Answer(1, bytes.upper)]
+        snapshot = machine(script).snapshot()
+        machine(script).restore(snapshot)
+        for m in (
+            machine([]),
+            machine([script[0], Answer(1, bytes.lower)]),
+            machine([Expect(b"b", within_ms=None), script[1]]),
+            machine(script, 9600),
+        ):
+            with self.assertRaisesRegex(ValueError, "the snapshot has a script for port sio"):
+                m.restore(snapshot)
+
+    def test_a_snapshot_with_functions_at_another_rate(self):
+        one, other = echo(), echo()
+        one.serial("sio").on_frame(print, BAUD)
+        other.serial("sio").on_frame(print, 9600)
+        with self.assertRaisesRegex(ValueError, "the snapshot has a function for the frames"):
+            other.restore(one.snapshot())
+
     def test_with_a_bench(self):
         bench = quiet_bench()
         peer = Peer("sio", [Expect(b"?"), Send(b"\x55")], BAUD)

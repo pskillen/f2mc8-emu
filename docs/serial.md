@@ -347,7 +347,9 @@ that is low: it then waits for a high one. A level of `None` counts as high.
   function given to [`Machine.at`](time.md#doing-something-at-a-time) may be waiting too, and such
   a snapshot goes back only on the machine that it was made on. The script itself and
   the functions, those of `Answer` and `on_frame`, aren't copied, so what they keep for themselves
-  stays as it is. Another machine needs a `Peer` with the same script.
+  stays as it is. Another machine needs a `Peer` with the same script, and `on_frame`
+  at the same rate: `restore` raises `ValueError` otherwise. As it notices that last of all, don't
+  use that machine any more. Functions are compared by name only, and that of `on_frame` not at all.
 - For the same reason make the first call of `m.serial` for a port, or attach its `Peer`, before
   the first snapshot, and call `on_frame` before it too.
 - A script has no branches. A function in `Answer` can decide what to send.
