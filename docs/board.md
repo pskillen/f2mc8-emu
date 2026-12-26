@@ -62,8 +62,9 @@ left open (002-04627 p. 15), and no page gives a level for them. So they are tro
   at the instruction's end, and causes none either.
 - **`pin-floating`** ends a run if a register would have shown the level, and that instruction
   hasn't happened then. If a peripheral has read the pin by itself, the run ends after that,
-  once for each such pin. A floating pin that nobody reads is no trouble. `m.note("pin-floating")`
-  has such reads counted instead, and they give 0 or 1 by the machine's seed.
+  once for each such pin, or once for all pins of a wire that it has read. A floating pin that
+  nobody reads is no trouble. `m.note("pin-floating")` has such reads counted instead, and they
+  give 0 or 1 by the machine's seed.
 - **`reserved-setting`** with a pin means that two peripherals want to drive it.
 
 An answer comes too late if a peripheral has read the pin in the conflict, as it got 0 or 1 by the
