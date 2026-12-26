@@ -1,4 +1,8 @@
-"""Mode 0 on the MB95F636K. HM = MN702-00009-2v0-E, DS = 002-04627 Rev. D."""
+"""Mode 0 on the MB95F636K. HM = MN702-00009-2v0-E, DS = 002-04627 Rev. D.
+
+These tests were written from the manuals alone, by an AI model from another company, without
+sight of the code.
+"""
 
 from itertools import product
 import unittest
