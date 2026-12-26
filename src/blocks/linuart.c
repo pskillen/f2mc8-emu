@@ -21,6 +21,8 @@
 #define TXE 0x01u
 #define FORMAT (PEN | ODD | SBL | CL)
 /* SMR, p. 246. The bits above REST and SCKE ask for what isn't built. */
+#define OTO  0x20u                 /* with EXT alone: p. 235 and 246 */
+#define EXT  0x10u
 #define REST 0x08u
 #define UPCL 0x04u
 #define SOE  0x01u
@@ -39,8 +41,8 @@
 /* ESCR, p. 252 */
 #define LBD  0x40u
 #define SIOP 0x04u
-#define SCES 0x01u
-#define ESCR_UNBUILT 0x0Au         /* SOPE, CCO */
+#define ESCR_UNBUILT 0x08u         /* SOPE */
+#define ESCR_ZERO    0x03u         /* CCO and SCES: p. 235 and 254 */
 /* ECCR, p. 255: bit 7, LBR and bit 2 have to be 0 in this mode. */
 #define ECCR_ZERO 0xC4u
 #define RBI  0x02u
@@ -426,11 +428,13 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
     uint32_t unbuilt = 0, forbidden = 0;
 
     if (access->kind == F2MC8_WRITE) {
-        if (reg == LINUART_SMR)
-            unbuilt = value & SMR_UNBUILT;
+        if (reg == LINUART_SMR) {
+            unbuilt = value & (value & EXT ? SMR_UNBUILT : SMR_UNBUILT & ~OTO);
+            forbidden = value & OTO;
+        }
         if (reg == LINUART_ESCR) {
             unbuilt = value & ESCR_UNBUILT;
-            forbidden = value & SCES;                  /* p. 254 */
+            forbidden = value & ESCR_ZERO;
         }
         if (reg == LINUART_ECCR)
             forbidden = value & ECCR_ZERO;

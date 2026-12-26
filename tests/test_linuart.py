@@ -96,16 +96,18 @@ class RegisterTest(unittest.TestCase):
         """What is kept, what reads as 0 or 1, and what stops and changes nothing."""
         kept = {"SCR": 0xFB, "SMR": 0x01, "SSR": 0x07, "ESCR": 0xB4, "ECCR": 0}
         always = {"SSR": TDRE, "ESCR": 0x40, "ECCR": TBI}
-        unbuilt = {"SMR": 0xF2, "ESCR": 0x0A}
-        forbidden = {"ESCR": 0x01, "ECCR": 0xC4}
+        # OTO is a bit for the external clock, and has to be 0 without it: p. 235 and 246.
+        unbuilt = {"SMR": 0xD2, "ESCR": 0x08}
+        forbidden = {"SMR": 0x20, "ESCR": 0x03, "ECCR": 0xC4}
         for name in kept:
             bench = Bench()
             for value in range(0x100):
                 with self.subTest(name, value=value):
                     before = bench.read(name, rmw=True)
                     if value & unbuilt.get(name, 0):
+                        mask = 0xF2 if name == "SMR" and value & 0x10 else unbuilt[name]
                         self.assertStops(lambda: bench.write(name, value), "unbuilt-mode",
-                                         value & unbuilt[name])
+                                         value & mask)
                     elif value & forbidden.get(name, 0):
                         self.assertStops(lambda: bench.write(name, value), "reserved-setting",
                                          value & forbidden[name])

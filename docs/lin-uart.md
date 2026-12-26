@@ -114,7 +114,8 @@ known. Real edges need time and real clocks waver, so stay well inside.
 | Register | Bits | Meaning | Reason |
 |---|---|---|---|
 | SMR | 7 and 6, MD1 and MD0 | operating modes 1 (multiprocessor), 2 (synchronous) and 3 (LIN) | `unbuilt-mode` |
-| SMR | 5 and 4, OTO and EXT | external clock | `unbuilt-mode` |
+| SMR | 4, EXT, with or without 5, OTO | external clock | `unbuilt-mode` |
+| SMR | 5, OTO, without EXT | has to be 0 in mode 0 (p. 235) | `reserved-setting` |
 | SMR | 1, SCKE | clock output | `unbuilt-mode` |
 | ESCR | 3, SOPE | direct access to SOT | `unbuilt-mode` |
 | ESCR | 2, SIOP | direct access to SIN: a plain read of ESCR shows it, and stops whatever else the program wants to see there. A bit instruction doesn't show it, and is allowed | `unbuilt-mode` |
