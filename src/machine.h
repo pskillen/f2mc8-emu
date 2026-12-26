@@ -165,7 +165,9 @@ struct block {
     /*
      * Called when the instruction has ended, for each of its writes in order, after the
      * events that were due before that. Also for a register that isn't built, if the
-     * program was allowed to write it.
+     * program was allowed to write it. It must not sample a pin, only an event may:
+     * where writes are made on trial it would get 0 or 1 by chance without a word, and a later
+     * access of the step could be refused for that.
      */
     void (*write)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value);
     /* What it booked in this slot is due. due_ps can be before the present time. */
