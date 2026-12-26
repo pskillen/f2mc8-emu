@@ -240,7 +240,6 @@ done:   JMP done
                     bench.reset(cause)
                 self.assertEqual((bench.read("SYSC"), bench.read("SYCC"), bench.read("SYCC2")),
                                  (RUNS_PORTS, 0xDB, 0x33))
-                bench.write("SYSC", RUNS_PORTS)
                 bench.write("SYCC", MAIN | BY_1)
                 bench.idle(50_000)
                 self.assertEqual(bench.read("SYCC"), 0xC8)
