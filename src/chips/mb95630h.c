@@ -24,7 +24,8 @@
  * order is this list's own: no document gives one.
  */
 enum {
-    UNMODELLED, INTERRUPTS, PORT, CLOCK, RESET, TBT, WDT, NVR, CTIMER_0, CTIMER_1, LINUART, UARTSIO
+    UNMODELLED, INTERRUPTS, PORT, CLOCK, RESET, TBT, WDT, NVR, CTIMER_0, CTIMER_1, LINUART, UARTSIO,
+    FLASH
 };
 
 enum { PORT_0, PORT_1, PORT_6, PORT_F, PORT_G };
@@ -50,6 +51,7 @@ static const struct use uses[] = {
     [LINUART] = {&f2mc8_linuart, {[LINUART_RECEPTION] = 7, [LINUART_TRANSMISSION] = 8},
                  linuart_pins},
     [UARTSIO] = {&f2mc8_uartsio, {4, NO_LINE}, uartsio_pins},
+    [FLASH] = {&f2mc8_flash, {23, NO_LINE}, NULL},
 };
 
 #define PORT_ROWS(addr, name, n) \
@@ -184,8 +186,11 @@ static const struct io_register registers[REGISTERS] = {
     R(0x0063, "IDDR0", 0x00), R(0x0064, "IAAR0", 0x00), R(0x0065, "ICCR0", 0x00),
 
     /* Flash, p. 563-572 */
-    R(0x0071, "FSR2", 0x00), OPEN(0x0072, "FSR", 0x00, 0x10), R(0x0073, "SWRE0", 0x00),
-    OPEN(0x0074, "FSR3", 0x00, 0x1F), R(0x0075, "FSR4", 0x00),
+    B(0x0071, "FSR2", 0x00, FLASH, FLASH_FSR2),
+    ROW(0x0072, "FSR", 0x00, 0x10, 0x00, FLASH, FLASH_FSR),
+    B(0x0073, "SWRE0", 0x00, FLASH, FLASH_SWRE0),
+    ROW(0x0074, "FSR3", 0x00, 0x1F, 0x00, FLASH, FLASH_FSR3),
+    B(0x0075, "FSR4", 0x00, FLASH, FLASH_FSR4),
 
     /* Stored settings, p. 585-588 */
     ROW(0x0FE4, "CRTH", 0x00, 0x1F, 0x00, NVR, NVR_CRTH),

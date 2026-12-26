@@ -305,6 +305,8 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
             return refuse(w, F2MC8_STOP_RESERVED_SETTING, (value ^ s->rate) & MPMC);
         break;
     case CLOCK_SYCC:
+        if (f2mc8_flash_is_busy(m) && (value & SCS) >> SCS_SHIFT != s->wanted)
+            return refuse(w, F2MC8_STOP_RESERVED_SETTING, SCS);
         switch ((value & SCS) >> SCS_SHIFT) {
         case MODE_SUB:                 /* all three bits are 0 */
             return refuse(w, F2MC8_STOP_UNBUILT_MODE, SCS);
@@ -330,7 +332,7 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
             break;
         if (value & (STP | TMD))
             return refuse(w, F2MC8_STOP_UNBUILT_MODE, value & (STP | TMD));
-        if ((value & SLP) && s->mode != s->wanted)     /* p. 33 and 42 */
+        if ((value & SLP) && (s->mode != s->wanted || f2mc8_flash_is_busy(m)))   /* p. 33, 42 and 560 */
             return refuse(w, F2MC8_STOP_RESERVED_SETTING, SLP);
         break;
     }

@@ -75,6 +75,8 @@ void f2mc8_start_clocks(f2mc8 *m)
 {
     memset(&m->clocks, 0, sizeof m->clocks);
     m->clocks.source = SOURCE_MAIN_CR;
+    m->clocks.coarse = m->start_coarse;
+    m->clocks.fine = m->start_fine;
     m->clocks.divider = 16;
     m->wanted = m->clocks;
     work_out_rates(m);
@@ -404,5 +406,29 @@ uint8_t f2mc8_undefined(f2mc8 *m)
 bool f2mc8_stored(const f2mc8 *m, uint16_t addr, uint8_t *byte)
 {
     *byte = m->mem[addr];
-    return (m->info[addr] & F2MC8_MEM_WRITTEN) != 0;
+    if (f2mc8_is_changing(m, addr))
+        *byte = f2mc8_peek_flash(m, addr);
+    return (m->info[addr] & F2MC8_MEM_WRITTEN) != 0 || f2mc8_is_erased(m, addr);
+}
+
+/*
+ * MN702-00009 p. 585-590. An image is made for its chip, so what it has there is that chip's own
+ * trim. What a program puts there later is taken as so many steps from that.
+ */
+bool f2mc8_load_trim(f2mc8 *m)
+{
+    uint8_t coarse, fine;
+    bool there;
+
+    m->start_coarse = m->start_fine = 0;
+    if (m->flash_use == NO_USE)
+        return true;
+    (void)f2mc8_stored(m, CRTH_ADDRESS, &coarse);
+    (void)f2mc8_stored(m, CRTL_ADDRESS, &fine);
+    there = !f2mc8_is_erased(m, CRTH_ADDRESS) && !f2mc8_is_erased(m, CRTL_ADDRESS);
+    m->start_coarse = (int8_t)f2mc8_trim_steps(m, 0, coarse);
+    m->start_fine = (int8_t)f2mc8_trim_steps(m, 1, fine);
+    if (m->start_coarse != 0 || m->start_fine != 0)
+        f2mc8_assume(m, ASSUME_OTHER_TRIM);
+    return there && f2mc8_trimmed(m, m->start_coarse, m->start_fine) >= LOWEST_MAIN_CR;
 }

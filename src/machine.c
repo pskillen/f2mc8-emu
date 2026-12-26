@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "machine.h"
+#include "blocks/blocks.h"
 
 /* ---- Structs with a size ---- */
 
@@ -110,6 +110,23 @@ static void build_processor(f2mc8 *m)
     m->policy[F2MC8_STOP_DIVIDE_BY_ZERO] = F2MC8_POLICY_NOTE;
 }
 
+/* What a chip has in flash when it leaves the factory, for an image that leaves it out. */
+static void trim_in_factory(f2mc8 *m, uint32_t trim)
+{
+    uint32_t i;
+
+    for (i = 0; i < 3; i++)
+        if (!(m->info[CRTDA_ADDRESS + i] & F2MC8_MEM_WRITTEN))
+            m->mem[CRTDA_ADDRESS + i] = (uint8_t)(trim >> (16 - 8 * i));
+    memcpy(m->factory, m->mem + CRTH_ADDRESS, sizeof m->factory);
+}
+
+/*
+ * The drawing on p. 590 of MN702-00009 has 4 MHz near this CRTH, and from there both steps reach
+ * its ends. It was made with this CRTDA.
+ */
+#define FACTORY_TRIM 0x101410u
+
 static void build_chip(f2mc8 *m)
 {
     const struct chip *chip = m->chip;
@@ -126,7 +143,11 @@ static void build_chip(f2mc8 *m)
     m->sub_cr_hz = 100000;         /* p. 67 */
     m->coarse_step_hz = 260000;    /* the middle of what MN702-00009 p. 589 gives */
     m->fine_step_hz = 17000;
+    m->unknown_kind = F2MC8_UNKNOWN_RANDOM;
+    m->flash_use = NO_USE;
     for (i = 0; i < chip->use_count; i++) {
+        if (chip->uses[i].block == &f2mc8_flash)
+            m->flash_use = (uint8_t)i;
         m->state_at[i] = (uint16_t)used;
         used += (chip->uses[i].block->state_size + 7u) & ~7u;
     }
@@ -137,6 +158,8 @@ static void build_chip(f2mc8 *m)
             m->info[SLOT_ADDRESS(slot)] = F2MC8_MEM_IO;
         }
     }
+    if (m->flash_use != NO_USE)
+        trim_in_factory(m, FACTORY_TRIM);
     f2mc8_build_pins(m);
     /* A caller can start a program without a reset, and finds the chip as after one. */
     f2mc8_start_clocks(m);
@@ -158,7 +181,7 @@ int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
         return F2MC8_E_NOMEM;
 
     m->chip = found;
-    m->random = seed;
+    m->random = m->chance = seed;
     m->ccr = m->ccr_before = CCR_RESET;
     m->lowest_sp = NO_PUSH;
     memset(m->levels, 3, sizeof m->levels);
@@ -170,6 +193,7 @@ int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
     m->next_due = NEVER;
     m->reset_asked = m->reset_untold = NO_RESET;
     m->policy[F2MC8_STOP_UNBUILT_READ] = F2MC8_POLICY_NOTE;
+    m->policy[F2MC8_STOP_FLASH_UNKNOWN] = F2MC8_POLICY_NOTE;
     if (found != NULL)
         build_chip(m);
     else
@@ -196,13 +220,22 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
         [F2MC8_OPT_CRYSTAL_HZ] = {1000000, 100000000},
         [F2MC8_OPT_COARSE_STEP_HZ] = {0, 1000000},
         [F2MC8_OPT_FINE_STEP_HZ] = {0, 1000000},
+        [F2MC8_OPT_UNKNOWN_FLASH] = {F2MC8_UNKNOWN_OLD, F2MC8_UNKNOWN_CHANGING},
+        [F2MC8_OPT_FLASH_TIME] = {F2MC8_FLASH_TYPICAL, F2MC8_FLASH_SEEDED},
+        [F2MC8_OPT_FACTORY_TRIM] = {0, 0x1F1F1F},
     };
+
+    bool at_any_time;
 
     if (m == NULL || option == 0 || option >= sizeof ranges / sizeof ranges[0] ||
         value < ranges[option].lowest || value > ranges[option].highest)
         return F2MC8_E_ARG;
-    if (option != F2MC8_OPT_STACK_FLOOR && (m->chip == NULL || m->time_ps != 0))
+    at_any_time = option == F2MC8_OPT_STACK_FLOOR || option == F2MC8_OPT_UNKNOWN_FLASH ||
+                  option == F2MC8_OPT_FLASH_TIME;
+    if ((option != F2MC8_OPT_STACK_FLOOR && m->chip == NULL) || (!at_any_time && m->time_ps != 0))
         return F2MC8_E_UNSUPPORTED;
+    if (option == F2MC8_OPT_FACTORY_TRIM && (m->flash_use == NO_USE || (value & ~0x1F1F1F) != 0))
+        return m->flash_use == NO_USE ? F2MC8_E_UNSUPPORTED : F2MC8_E_ARG;
     switch (option) {
     case F2MC8_OPT_STACK_FLOOR:
         m->stack_floor = (uint32_t)value;
@@ -225,8 +258,17 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
     case F2MC8_OPT_FINE_STEP_HZ:
         m->fine_step_hz = (uint32_t)value;
         break;
+    case F2MC8_OPT_UNKNOWN_FLASH:
+        m->unknown_kind = (uint8_t)value;
+        break;
+    case F2MC8_OPT_FLASH_TIME:
+        m->flash_time = (uint8_t)value;
+        break;
+    case F2MC8_OPT_FACTORY_TRIM:
+        trim_in_factory(m, (uint32_t)value);
+        break;
     }
-    if (option >= F2MC8_OPT_MAIN_CR_HZ)
+    if (option >= F2MC8_OPT_MAIN_CR_HZ && !at_any_time)
         f2mc8_use_options(m);
     return F2MC8_OK;
 }
@@ -239,7 +281,7 @@ int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value)
         *value = m->stack_floor;
         return F2MC8_OK;
     }
-    if (option < F2MC8_OPT_TIME_FROM || option > F2MC8_OPT_FINE_STEP_HZ)
+    if (option < F2MC8_OPT_TIME_FROM || option > F2MC8_OPT_FACTORY_TRIM)
         return F2MC8_E_ARG;
     if (m->chip == NULL)
         return F2MC8_E_UNSUPPORTED;
@@ -248,7 +290,11 @@ int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value)
              : option == F2MC8_OPT_SUB_CR_HZ      ? m->sub_cr_hz
              : option == F2MC8_OPT_CRYSTAL_HZ     ? m->crystal_hz
              : option == F2MC8_OPT_COARSE_STEP_HZ ? m->coarse_step_hz
-                                                  : m->fine_step_hz;
+             : option == F2MC8_OPT_FINE_STEP_HZ   ? m->fine_step_hz
+             : option == F2MC8_OPT_UNKNOWN_FLASH  ? m->unknown_kind
+             : option == F2MC8_OPT_FLASH_TIME     ? m->flash_time
+                                                  : (int64_t)m->mem[CRTDA_ADDRESS] << 16 |
+                                                        m->factory[0] << 8 | m->factory[1];
     return F2MC8_OK;
 }
 
@@ -405,10 +451,17 @@ int f2mc8_load(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n)
     if ((addr <= PSH_ADDRESS && PSH_ADDRESS < addr + n) ||
         !is_all(m, addr, n, 1u << F2MC8_MEM_FLASH))
         return F2MC8_E_MEMORY;
+    if (m->flash_busy || m->swapped)
+        return F2MC8_E_UNSUPPORTED;
     m->paused = false;
     memcpy(m->mem + addr, data, n);
-    for (i = 0; i < n; i++)
-        m->info[addr + i] |= F2MC8_MEM_WRITTEN | MAY_FETCH;
+    for (i = 0; i < n; i++) {
+        f2mc8_know(m, addr + (uint32_t)i);
+        m->info[addr + i] |= F2MC8_MEM_WRITTEN | MAY_READ | MAY_FETCH;
+    }
+    for (i = 0; i < 2; i++)
+        if (addr <= CRTH_ADDRESS + i && CRTH_ADDRESS + i < addr + n)
+            m->factory[i] = m->mem[CRTH_ADDRESS + i];
     return F2MC8_OK;
 }
 
@@ -452,7 +505,9 @@ int f2mc8_mem_info(const f2mc8 *m, uint32_t addr, uint8_t *info, size_t n)
     if (m == NULL || !is_range(addr, info, n))
         return F2MC8_E_ARG;
     for (i = 0; i < n; i++)
-        info[i] = m->info[addr + i] & INFO_PUBLIC;
+        info[i] = (uint8_t)((m->info[addr + i] & INFO_PUBLIC) |
+                            (f2mc8_is_unknown(m, addr + (uint32_t)i) ? F2MC8_MEM_UNKNOWN : 0) |
+                            (f2mc8_is_erased(m, addr + (uint32_t)i) ? F2MC8_MEM_ERASED : 0));
     return F2MC8_OK;
 }
 
@@ -489,6 +544,11 @@ const char *f2mc8_reason_name(uint32_t reason)
         [F2MC8_STOP_STACK_FLOOR] = "stack-floor",
         [F2MC8_STOP_PIN_CONFLICT] = "pin-conflict",
         [F2MC8_STOP_PIN_FLOATING] = "pin-floating",
+        [F2MC8_STOP_FLASH_UNKNOWN] = "flash-unknown",
+        [F2MC8_STOP_FLASH_BUSY] = "flash-busy",
+        [F2MC8_STOP_FLASH_IGNORED] = "flash-ignored",
+        [F2MC8_STOP_FLASH_COMMAND] = "flash-command",
+        [F2MC8_STOP_TRIM_LOST] = "trim-lost",
     };
 
     return reason < REASONS && names[reason] != NULL ? names[reason] : "";
@@ -520,6 +580,9 @@ int f2mc8_set_policy(f2mc8 *m, uint32_t reason, uint32_t policy)
         case F2MC8_STOP_READ_UNWRITTEN:
         case F2MC8_STOP_UNBUILT_READ:
         case F2MC8_STOP_PIN_FLOATING:
+        case F2MC8_STOP_FLASH_UNKNOWN:
+        case F2MC8_STOP_FLASH_IGNORED:
+        case F2MC8_STOP_TRIM_LOST:
             break;
         default:
             return F2MC8_E_UNSUPPORTED;

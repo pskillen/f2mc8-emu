@@ -17,6 +17,12 @@
 #define CCR_C  0x01u
 #define CCR_RESET CCR_IL
 
+/* Settings that a reset copies from flash, MN702-00009 p. 582-590. */
+#define CRTDA_ADDRESS 0xFFBBu
+#define CRTH_ADDRESS  0xFFBCu
+#define CRTL_ADDRESS  0xFFBDu
+#define TRIM 0x1Fu                 /* the other bits read 0, and writing them has no effect */
+
 #define PSH_RP_SHIFT 3
 #define PSH_DP 0x07u
 #define PSH_ADDRESS 0x0078u        /* RP and DP as a byte of memory, 002-07004 p. 26 */
@@ -26,7 +32,7 @@
 #define NO_PUSH 0x10000u
 #define SLOTS 4u                   /* events that a use of a block can have booked */
 #define NEVER UINT64_MAX
-#define REASONS 45u                /* one more than the last F2MC8_STOP_ number */
+#define REASONS 50u                /* one more than the last F2MC8_STOP_ number */
 
 /*
  * f2mc8.info also holds what an access needs no further question for. These bits
@@ -101,10 +107,18 @@ enum assumption {
     ASSUME_RESET_OUTPUT = 45,
     ASSUME_CRYSTAL_PINS = 46,
     ASSUME_RESET_OUTPUT_H = 47,
-    ASSUMPTIONS = 48
+    ASSUME_TOGGLE_AND_CODE = 50,   /* 50 to 56: src/blocks/flash.c */
+    ASSUME_ERASE_TIME = 51,
+    ASSUME_CUT = 52,
+    ASSUME_GIVES_UP = 53,
+    ASSUME_FLAGS_CLEARED = 54,
+    ASSUME_SWAPPED_ADDRESS = 55,
+    ASSUME_PROTECTION = 56,
+    ASSUME_OTHER_TRIM = 57,
+    ASSUMPTIONS = 58
 };
 
-enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
+enum start_state { NEVER_RESET, NO_VALID_START, NO_TRIM, STARTED };
 
 /* ---- What a block is ---- */
 
@@ -311,6 +325,7 @@ struct clocks {
 /* ---- A machine ---- */
 
 #define USES 16u
+#define NO_USE 0xFFu
 #define STACK_DOUBTS 8u
 #define ARENA 1024u                /* bytes for the state of all blocks of a chip */
 #define BOARD (USES * SLOTS)       /* in the place of a slot: a change of the board's side */
@@ -386,6 +401,7 @@ struct f2mc8 {
                                       nothing but answers to that has happened since */
     uint8_t state;                 /* enum start_state */
     uint8_t mode;                  /* the mode byte that the last reset read */
+    uint8_t bad_start;             /* with NO_VALID_START: F2MC8_START_ and why */
 
     bool levels_moved;             /* the present step wrote the level of a request */
     bool time_with_extras;
@@ -400,6 +416,20 @@ struct f2mc8 {
 
     uint8_t mem[0x10000];          /* 0x0078 isn't kept here but in psh */
     uint8_t info[0x10000];         /* F2MC8_MEM_ kind and flags, and the MAY_ bits */
+
+    /* Flash, src/blocks/flash.c. A swap moves the bytes, their info and these bits. */
+    uint8_t flash_use;             /* the use that is the flash's, or NO_USE */
+    uint8_t flash_time, unknown_kind;                  /* F2MC8_FLASH_ and F2MC8_UNKNOWN_ */
+    bool flash_logged;
+    bool flash_busy;               /* a program or erase command runs */
+    bool swapped;
+    bool without_code;             /* the access is one of f2mc8_bus_access, no instruction's */
+    uint8_t flash_erased;          /* bit n: a program has erased sector n */
+    uint8_t factory[2];            /* CRTH and CRTL with which the main CR clock has its own rate */
+    int8_t start_coarse, start_fine;                   /* the trim that the last reset loaded */
+    uint32_t unknown;              /* how many bytes nobody can know, and which: a bit for each */
+    uint64_t chance;
+    uint8_t is_unknown[0x2000], is_changing[0x2000];
 
     bool changed[REGISTERS];       /* an unbuilt register no longer holds its reset value */
     bool logged[REGISTERS];
@@ -422,6 +452,7 @@ struct work {
     uint32_t touched;              /* bit n: use n of the chip had a register read or written */
     uint64_t sampled;              /* pins that a register has shown it */
     uint32_t late;                 /* writes in info.bus that are still to be made */
+    uint8_t flash_act, flash_next; /* what the one write to flash does */
     /* Accesses to registers that may happen, and that later ones of the step come after: */
     uint32_t earlier_count;
     f2mc8_access earlier[F2MC8_BUS_MAX];
@@ -456,7 +487,32 @@ void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 void f2mc8_reset_chip(f2mc8 *m, uint32_t cause);
 void f2mc8_reset_blocks(f2mc8 *m, uint32_t cause);
 
+/* ---- Flash, src/blocks/flash.c ---- */
+
+/*
+ * What access.c asks for flash without a MAY_ bit. code: the byte is fetched, or belongs to a
+ * vector, so the status of a busy bank won't do. A step can write one byte of flash at most.
+ */
+bool f2mc8_admit_flash_read(const f2mc8 *m, struct work *w, uint16_t addr, bool code);
+bool f2mc8_admit_flash_write(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
+uint8_t f2mc8_peek_flash(const f2mc8 *m, uint16_t addr);
+uint8_t f2mc8_read_flash(f2mc8 *m, struct work *w, uint16_t addr);
+void f2mc8_write_flash(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value);
+/* What a reset does before it reads the mode byte. */
+void f2mc8_cut_flash(f2mc8 *m);
+/* Bytes that an interrupted command left. A changing one is another one at each reading. */
+bool f2mc8_is_unknown(const f2mc8 *m, uint32_t addr);
+bool f2mc8_is_changing(const f2mc8 *m, uint32_t addr);
+bool f2mc8_is_erased(const f2mc8 *m, uint32_t addr);   /* by a program, and not written since */
+void f2mc8_know(f2mc8 *m, uint32_t addr);
+
 /* ---- Time, src/sched.c and src/clock.c ---- */
+
+/*
+ * The trim that a reset finds in flash. False: a program has erased it, and nothing sensible
+ * is there.
+ */
+bool f2mc8_load_trim(f2mc8 *m);
 
 /* The machine clock goes on by so many cycles. */
 static inline void f2mc8_pass(f2mc8 *m, uint64_t cycles)
@@ -629,7 +685,23 @@ void f2mc8_assume(f2mc8 *m, enum assumption point);
 /* Bits that the documents leave open: from the seed. */
 uint8_t f2mc8_undefined(f2mc8 *m);
 
-/* A byte of flash as a reset copies it to a register, and whether an image had it. */
+/*
+ * By how many steps this value of CRTH (0) or CRTL (1) makes the main CR clock faster than the
+ * factory's does. A higher value makes it slower, MN702-00009 p. 585-586.
+ */
+static inline int32_t f2mc8_trim_steps(const f2mc8 *m, uint32_t reg, uint8_t trim)
+{
+    return (m->factory[reg] & TRIM) - (trim & TRIM);
+}
+
+/* A command to program or erase flash runs. No clock mode or standby then: MN702-00009 p. 560. */
+static inline bool f2mc8_flash_is_busy(const f2mc8 *m)
+{
+    return m->flash_busy;
+}
+
+/* A byte of flash as a reset copies it to a register, and whether an image or a program has
+ * said what it is: erasing it counts. */
 bool f2mc8_stored(const f2mc8 *m, uint16_t addr, uint8_t *byte);
 
 /*

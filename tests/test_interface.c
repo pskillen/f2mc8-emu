@@ -144,7 +144,7 @@ static void test_errors(void)
     CHECK(f2mc8_set_irq(m, 1u << 24, levels) == F2MC8_E_ARG);
     CHECK(f2mc8_step(m, 3, 0, NULL, NULL) == F2MC8_E_ARG);
     CHECK(f2mc8_step(m, F2MC8_DO_INTERRUPT, 24, NULL, NULL) == F2MC8_E_ARG);
-    CHECK(f2mc8_reset(m, 2, NULL, NULL) == F2MC8_E_ARG);
+    CHECK(f2mc8_reset(m, 5, NULL, NULL) == F2MC8_E_ARG);
 
     CHECK(f2mc8_set_option(m, F2MC8_OPT_STACK_FLOOR, -1) == F2MC8_E_ARG);
     CHECK(f2mc8_set_option(m, 99, 0) == F2MC8_E_ARG);

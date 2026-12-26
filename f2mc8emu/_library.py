@@ -41,6 +41,12 @@ STOP_RESERVED_SETTING = 41
 STOP_STACK_FLOOR = 42
 STOP_PIN_CONFLICT = 43
 STOP_PIN_FLOATING = 44
+STOP_FLASH_UNKNOWN = 45
+STOP_FLASH_BUSY = 46
+STOP_FLASH_IGNORED = 47
+STOP_FLASH_COMMAND = 48
+STOP_TRIM_LOST = 49
+START_MODE = 1
 
 POLICY_STOP = 0
 POLICY_NOTE = 1
@@ -54,11 +60,15 @@ OPT_SUB_CR_HZ = 4
 OPT_CRYSTAL_HZ = 5
 OPT_COARSE_STEP_HZ = 6
 OPT_FINE_STEP_HZ = 7
+OPT_UNKNOWN_FLASH = 8
+OPT_FLASH_TIME = 9
+OPT_FACTORY_TRIM = 10
 
 RESET_POWER_ON = 0
 RESET_PIN = 1
 RESET_WATCHDOG = 2
 RESET_SOFTWARE = 3
+RESET_LOW_VOLTAGE = 4
 
 RUN_STOP_PC = 1
 RUN_STOP_SP = 2
@@ -77,9 +87,18 @@ MEM_RAM = 2
 MEM_FLASH = 3
 MEM_WRITTEN = 0x08
 MEM_RUN = 0x10
+MEM_UNKNOWN = 0x20
+MEM_ERASED = 0x40
 
 LOG_REGISTER = 1
 LOG_PIN = 2
+LOG_FLASH = 3
+FLASH_PROGRAMS = 1
+FLASH_PROGRAMMED = 2
+FLASH_GAVE_UP = 3
+FLASH_ERASES = 4
+FLASH_ERASED = 5
+FLASH_CUT = 6
 READS_STOP = -1
 
 LOW = 0
@@ -251,6 +270,7 @@ _CHECKED = {
     "f2mc8_set_irq": (_Machine, c_uint32, c_uint8 * 24),
     "f2mc8_log_register": (_Machine, c_uint32, ctypes.c_int32),
     "f2mc8_unlog_register": (_Machine, c_uint32),
+    "f2mc8_log_flash": (_Machine, c_uint32),
     "f2mc8_log_take": (_Machine, POINTER(LogEntry), c_size_t, c_size_t, POINTER(c_size_t)),
     "f2mc8_pin_find": (_Machine, c_char_p, POINTER(c_uint32)),
     "f2mc8_pin_output": (_Machine, c_uint32, POINTER(c_uint32)),

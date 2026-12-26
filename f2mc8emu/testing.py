@@ -247,9 +247,9 @@ class Bench:
             raise ValueError(f"time_ps must be a time from {now} on, not {time_ps!r}")
         self._pass_until(time_ps, allow)
 
-    def reset(self, cause="power-on") -> None:
-        """Reset the chip, by "power-on" or "pin"."""
-        self.machine.reset(cause)
+    def reset(self, cause="power-on", *, unknown=None) -> None:
+        """Reset the chip, as `Machine.reset` does."""
+        self.machine.reset(cause, unknown=unknown)
 
     @property
     def time_ps(self) -> int:

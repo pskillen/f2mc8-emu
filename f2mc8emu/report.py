@@ -57,6 +57,14 @@ ASSUMPTIONS = {
     45: Assumption("How long a reset holds the reset pin low", True),
     46: Assumption("A crystal without its pins", False),
     47: Assumption("The reset output of a member whose pin can't be a port pin", False),
+    50: Assumption("The toggle bit, read by code that runs in flash", False),
+    51: Assumption("How long erasing takes", False),
+    52: Assumption("What a reset leaves in flash that is being written or erased", False),
+    53: Assumption("How a chip gives up on programming a 1 over a 0", False),
+    54: Assumption("A command to flash after a flag was cleared", False),
+    55: Assumption("Addresses in commands while two sectors are swapped", False),
+    56: Assumption("What the protection byte does to a program's own commands", False),
+    57: Assumption("A trim of the main CR clock other than the factory's", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it
@@ -67,6 +75,9 @@ NOTES = {
     "fetch-unwritten": "code that nothing has written, run anyway",
     "read-unwritten": "a read of memory that nothing has written",
     "pin-floating": "a read of a pin whose level nothing decided, which gave 0 or 1 by the seed",
+    "flash-unknown": "a read of flash that a reset had interrupted, or code there",
+    "flash-ignored": "a write to flash that the chip ignores",
+    "trim-lost": "a reset without a trim for the main CR clock, which the program has erased",
     "unbuilt-read": "a read of a register that isn't modelled, which gave its reset value",
 }
 # Not trouble, but no end that anyone asked for

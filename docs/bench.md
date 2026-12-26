@@ -185,8 +185,8 @@ already gone past that.
 
 ## Flash
 
-A write to flash stops with `unbuilt`, as programming isn't modelled. Bytes get there from
-outside, in one of two ways:
+The bench writes to flash as a program does, with the [commands](flash.md) that a chip
+wants. To put bytes there without them, there are two ways:
 
 ```python
 bench = Bench(image={0xFFBE: bytes([0xA5, 0x96])})     # before the power-on
@@ -202,7 +202,7 @@ value, and without a byte at FFBE or FFBF no hardware watchdog is started, thoug
 would start one. Loading FF counts as a byte. A `load` does nothing else, and
 takes no time. What a peripheral takes from flash after a reset (MN702-00009 p. 585-588) is what
 is there at that reset. Every kind of reset counts for that: the power-on when the bench is
-made, `bench.reset` with either cause, and one that a peripheral or a program's write makes.
+made, `bench.reset` with any cause, and one that a peripheral or a program's write makes.
 
 ## What there is to see
 
@@ -299,7 +299,7 @@ self.assertEqual((stop.reason, stop.register), ("unbuilt", "WPCR"))
 
 A register that isn't modelled can still be read as long as nothing has written it: it gives its
 reset value. Those with bits that no document gives a reset value for can't, and stop with
-`unbuilt`: FSR, FSR3, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
+`unbuilt`: OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
 dictionary `bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset
 value passes even without a peripheral behind it. To exclude that, assert
 `bench.machine.notes == {}`.

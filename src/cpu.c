@@ -28,6 +28,7 @@ static void begin(struct work *w)
     w->sampled = 0;
     w->late = 0;
     w->earlier_count = 0;
+    w->flash_act = 0;
     w->reason = F2MC8_STOP_NONE;
     w->detail = 0;
     w->addr = 0;
@@ -83,11 +84,24 @@ static bool is_ram(const f2mc8 *m, uint16_t addr)
     return (m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_RAM;
 }
 
+static bool is_flash(const f2mc8 *m, uint16_t addr)
+{
+    return (m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_FLASH;
+}
+
 /* ---- Data accesses ---- */
 
 static bool may_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
 {
     return (m->info[addr] & MAY_READ) || f2mc8_admit_read(m, w, addr, rmw);
+}
+
+/* A byte of a vector: the status bits of a busy bank would be no address. */
+static bool may_read_vector(f2mc8 *m, struct work *w, uint16_t addr)
+{
+    return (m->info[addr] & MAY_READ) ||
+           (f2mc8_admit_read(m, w, addr, false) &&
+            (!is_flash(m, addr) || f2mc8_admit_flash_read(m, w, addr, true)));
 }
 
 static bool may_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
@@ -133,7 +147,7 @@ static void write_slowly(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
     } else {
         if (addr == PSH_ADDRESS)
             m->psh = value;
-        else
+        else if (!is_flash(m, addr))
             w->touched |= 1u << m->chip->registers[SLOT(addr)].use;
         w->late++;
     }
@@ -409,7 +423,7 @@ static void make_late_writes(f2mc8 *m, struct work *w)
         f2mc8_access *access = &w->info.bus[i];
 
         if (access->kind == F2MC8_WRITE && !is_ram(m, access->addr)) {
-            if (w->info.assumed[0] >> ASSUME_EVENT_INSIDE & 1)
+            if ((w->info.assumed[0] >> ASSUME_EVENT_INSIDE & 1) && !is_flash(m, access->addr))
                 meet_event(m, w, access);
             f2mc8_write_special(m, w, access->addr, access->value);
             w->late--;
@@ -441,8 +455,11 @@ static bool may_fetch(const f2mc8 *m, struct work *w, uint16_t addr)
     w->access = F2MC8_FETCH;
     w->value = 0;
     w->detail = 0;
+    if (kind == F2MC8_MEM_FLASH && !f2mc8_admit_flash_read(m, w, addr, true))
+        return false;
     if (kind == F2MC8_MEM_RAM || kind == F2MC8_MEM_FLASH)
-        return !f2mc8_stops(m, w, F2MC8_STOP_FETCH_UNWRITTEN);
+        return (m->info[addr] & F2MC8_MEM_WRITTEN) ||
+               !f2mc8_stops(m, w, F2MC8_STOP_FETCH_UNWRITTEN);
     w->reason = F2MC8_STOP_FETCH_FORBIDDEN;
     w->detail = kind;
     return false;
@@ -450,9 +467,13 @@ static bool may_fetch(const f2mc8 *m, struct work *w, uint16_t addr)
 
 static bool fetch(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
 {
-    if (!(m->info[addr] & MAY_FETCH) && !may_fetch(m, w, addr))
+    if (m->info[addr] & MAY_FETCH) {
+        *byte = m->mem[addr];
+        return true;
+    }
+    if (!may_fetch(m, w, addr))
         return false;
-    *byte = m->mem[addr];
+    *byte = f2mc8_peek_special(m, addr, false);
     return true;
 }
 
@@ -472,8 +493,9 @@ static bool may_access(f2mc8 *m, struct work *w, const struct row *row, uint8_t 
         return true;
     case DATA_READ:
         return may_read(m, w, where, false);
-    case DATA_READ_WORD:
     case DATA_VECTOR_PUSH:
+        return may_read_vector(m, w, where) && may_read_vector(m, w, second);
+    case DATA_READ_WORD:
         return may_read(m, w, where, false) && may_read(m, w, second, false);
     case DATA_MODIFY:
         if ((m->info[where] & (MAY_READ | MAY_WRITE)) == (MAY_READ | MAY_WRITE))
@@ -1039,7 +1061,7 @@ static bool enter_interrupt(f2mc8 *m, struct work *w, uint32_t request)
     };
     uint16_t pc;
 
-    if (!may_read(m, w, vector, false) || !may_read(m, w, (uint16_t)(vector + 1), false) ||
+    if (!may_read_vector(m, w, vector) || !may_read_vector(m, w, (uint16_t)(vector + 1)) ||
         !may_push(m, w, pushed, 4))
         return false;
     if ((uint16_t)(sp - 1 - PSH_ADDRESS) < 3)
@@ -1121,7 +1143,7 @@ static void tell_stop(const f2mc8 *m, const struct work *w, uint32_t reason, f2m
     s.opcode = kind == F2MC8_MEM_RAM || kind == F2MC8_MEM_FLASH ? m->mem[m->pc] : 0;
     if (reason == F2MC8_STOP_NOT_STARTED) {
         if (m->state == NO_VALID_START) {
-            s.detail = 1;
+            s.detail = m->bad_start;
             s.value = m->mode;
         }
     } else if (reason != F2MC8_STOP_NONE && reason == w->reason) {
@@ -1164,12 +1186,37 @@ static bool can_tell(const f2mc8_step_info *info, const f2mc8_stop *stop)
 
 /* ---- Resets ---- */
 
+/* What the reset reads of flash: the settings, the mode byte and the vector. */
+static void note_unknown(const f2mc8 *m, struct work *w)
+{
+    uint32_t addr;
+
+    for (addr = CRTDA_ADDRESS; addr <= 0xFFFF; addr++) {
+        if (addr == CRTDA_ADDRESS + 5)
+            addr = MODE_ADDRESS;
+        if (f2mc8_is_unknown(m, addr))
+            w->noted |= (uint64_t)1 << F2MC8_STOP_FLASH_UNKNOWN;
+    }
+}
+
+static bool is_changing_start(const f2mc8 *m)
+{
+    return f2mc8_is_changing(m, MODE_ADDRESS) || f2mc8_is_changing(m, 0xFFFE) ||
+           f2mc8_is_changing(m, 0xFFFF);
+}
+
 /* Registers: p. 38. Sequence: p. 258. Mode byte: MN702-00009 p. 2. */
 static void reset(f2mc8 *m, struct work *w, uint32_t cause)
 {
+    bool has_trim = true;
+
     begin(w);
-    if (m->chip != NULL)
+    if (m->chip != NULL) {
+        f2mc8_cut_flash(m);
         f2mc8_drop_events(m);
+        note_unknown(m, w);
+        has_trim = f2mc8_load_trim(m) || !f2mc8_stops(m, w, F2MC8_STOP_TRIM_LOST);
+    }
     m->mode = read_byte(m, w, MODE_ADDRESS, false);
     m->step_pc = m->pc;
     m->pc = read_word(m, w, 0xFFFE, 0xFFFF);
@@ -1184,10 +1231,15 @@ static void reset(f2mc8 *m, struct work *w, uint32_t cause)
     m->reset_asked = m->reset_untold = NO_RESET;
     m->lowest_sp = NO_PUSH;
     m->state = STARTED;
-    if (m->mode != 0) {
+    if (m->mode != 0 || is_changing_start(m)) {
         m->state = NO_VALID_START;
+        m->bad_start = is_changing_start(m) ? F2MC8_START_CHANGING : F2MC8_START_MODE;
         w->reason = F2MC8_STOP_NOT_STARTED;
         assume(w, ASSUME_MODE_BYTE);
+    } else if (!has_trim) {
+        m->state = NO_TRIM;
+        w->reason = F2MC8_STOP_TRIM_LOST;
+        w->addr = CRTH_ADDRESS;
     }
     m->resets++;
     count(m, w, F2MC8_STEP_RESET, 7);
@@ -1201,8 +1253,10 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
 {
     struct work w;
 
-    if (m == NULL || cause > F2MC8_RESET_PIN || !can_tell(info, stop))
+    if (m == NULL || cause > F2MC8_RESET_LOW_VOLTAGE || !can_tell(info, stop))
         return F2MC8_E_ARG;
+    if (cause == F2MC8_RESET_LOW_VOLTAGE)              /* MN702-00009 p. 63 */
+        cause = F2MC8_RESET_POWER_ON;
     memset(&w, 0, sizeof w);
     m->reset_ps = m->time_ps;
     f2mc8_forget_pin_trouble(m);
@@ -1210,6 +1264,14 @@ int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *sto
     tell_step(&w, info);
     tell_stop(m, &w, w.reason, stop);
     return F2MC8_OK;
+}
+
+static uint32_t why_not_started(const f2mc8 *m, struct work *w)
+{
+    if (m->state != NO_TRIM)
+        return F2MC8_STOP_NOT_STARTED;
+    w->addr = CRTH_ADDRESS;
+    return w->reason = F2MC8_STOP_TRIM_LOST;
 }
 
 /* The one that a block asked for in the step that has just ended. */
@@ -1314,7 +1376,7 @@ int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info,
     else if (m->asleep)
         f2mc8_look_for_wakers(m);
     if (m->state != STARTED) {
-        w.reason = F2MC8_STOP_NOT_STARTED;
+        w.reason = why_not_started(m, &w);
     } else if (is_held_up(m, &w, TOLD)) {
         /* That step has to wait. */
     } else if (m->asleep) {
@@ -1385,7 +1447,7 @@ int f2mc8_run(f2mc8 *m, const f2mc8_run_args *args, f2mc8_stop *stop)
         begin(&w);
         if (m->state != STARTED) {
             m->reset_untold = NO_RESET;
-            reason = F2MC8_STOP_NOT_STARTED;
+            reason = why_not_started(m, &w);
             break;
         }
         if (has_news(m) && is_held_up(m, &w, trouble)) {
@@ -1473,10 +1535,12 @@ int f2mc8_bus_access(f2mc8 *m, f2mc8_access *access, uint32_t cycles, f2mc8_stop
     if (!is_held_up(m, &w, PASSED_OVER)) {
         may = is_read ? may_read(m, &w, access->addr, access->rmw)
                       : may_write(m, &w, access->addr, access->value);
+        m->without_code = true;
         if (may && is_read)
             access->value = read_byte(m, &w, access->addr, access->rmw);
         else if (may)
             write_byte(m, &w, access->addr, access->value);
+        m->without_code = false;
         if (may) {
             m->step_pc = m->pc;
             m->instant = cycles == 0;
