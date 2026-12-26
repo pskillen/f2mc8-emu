@@ -817,6 +817,31 @@ IN_THE_UART_SIO = [
           "s->flags &= (uint8_t)~(value & TCPL);"),
     Fault("the output is the port's when TXOE comes", UARTSIO,
           "    put_out(m, u, s, s->out);\n", "    ;\n"),
+    # Clocks and settings that change
+    Fault("a new clock leaves the loading where it was", UARTSIO,
+          "if (s->waits[side] == LOAD || (waits", "if ((waits"),
+    Fault("a new BRSR0 moves the half pulse", UARTSIO,
+          "if (waits_for_pulse(s, side) && s->waits[side] != MIDDLE)",
+          "if (waits_for_pulse(s, side))"),
+    Fault("the same BRSR0 again counts as a change", UARTSIO,
+          "    if (value == s->brs)\n        return;\n", ""),
+    Fault("BRGE at 1 again doesn't load the counter", UARTSIO,
+          "    if (in_a_byte(s) && ((s->prescaler | value) & BRGE))",
+          "    if (value == s->prescaler)\n        return;\n"
+          "    if (in_a_byte(s) && ((s->prescaler | value) & BRGE))"),
+    Fault("a start bit isn't part of a byte until its third low sample", UARTSIO,
+          "s->searched >= HIGH_LOW : ", "s->searched >= START_BIT : "),
+    # Moments
+    Fault("the level between two changes at one moment counts", UARTSIO,
+          "    if (s->changed_ps != time_ps) {\n        s->changed_ps = time_ps;\n"
+          "        s->before = s->level;\n    }",
+          "    s->changed_ps = time_ps;\n    s->before = s->level;"),
+    Fault("half pulses only at whole cycles", UARTSIO,
+          "    if (s->due[side] % 2)\n"
+          "        time += (f2mc8_edge_time(m, MCLK, edge + 1) - time) / 2;\n", ""),
+    Fault("a line that floated a moment ago is low", UARTSIO,
+          "s->changed_ps == f2mc8_now(m) && s->before != F2MC8_FLOATING",
+          "s->changed_ps == f2mc8_now(m)"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

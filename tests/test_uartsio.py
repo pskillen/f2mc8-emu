@@ -654,6 +654,40 @@ class ReceiveTest(unittest.TestCase):
                     marks = bench.machine.assumed.get(41, 0) - before
                     self.assertEqual(marks, wrong not in (0, 7))
 
+    def test_a_half_pulse_in_the_middle_of_a_cycle(self):
+        """P. 467, with an odd number of cycles to a pulse: 6.5 pulses of 5 are 32.5 cycles."""
+        bench = uart(brs=5)
+        pulse = next_pulse(bench, brs=5)
+        drive(bench, [0, 1], pulse + 1, 20 * CYCLE)
+        # High at 30 cycles, low at 32.5 and 35, but high at 32 and 33.
+        for place, level in ((Fraction(129, 4), 0), (Fraction(131, 4), 1), (34, 0), (36, 1)):
+            bench.pin("P16").drive(level, at=pulse + int(place * CYCLE))
+        bench.idle(300)
+        self.assertEqual((status(bench), bench.read("RDR0")), (TDRE | RDRF, 0xFE))
+
+    def test_two_changes_at_the_moment_of_a_sample(self):
+        """The level before both of them counts, not the one in between."""
+        bench, pulse = self.receiver()
+        drive(bench, [0, 1], pulse + 1, self.BIT)
+        for place in (6, 7):
+            for level in (0, 1):
+                bench.pin("P16").drive(level, at=pulse + place * self.PULSE)
+        bench.run_to(pulse + 10 * self.BIT)
+        self.assertEqual((status(bench), bench.read("RDR0")), (TDRE | RDRF, 0xFF))
+        self.assertNotIn(41, bench.machine.assumed)
+
+    def test_a_line_that_stops_floating_at_the_moment_of_a_sample(self):
+        """No level was there before, so the new one counts: the last high one of the search."""
+        bench, pulse = self.receiver()
+        bench.pin("P16").pull(None, at=pulse - 5 * CYCLE)
+        bench.pin("P16").drive(1, at=pulse)
+        bench.pin("P16").drive(0, at=pulse + 1)
+        bench.pin("P16").drive(1, at=pulse + self.BIT)
+        bench.run_to(pulse + 39 * self.PULSE - CYCLE)
+        self.assertEqual(status(bench), TDRE)
+        bench.idle(1)
+        self.assertEqual((status(bench), bench.read("RDR0")), (TDRE | RDRF, 0xFF))
+
     def test_disturbances_between_the_samples(self):
         """What no pulse sees does nothing: pulses 4 and 5 of a bit aren't samples."""
         bench, pulse = self.receiver()
@@ -992,6 +1026,85 @@ class ChangeTest(unittest.TestCase):
         self.assertEqual(bench.machine.assumed.get(42), 1)
         bench.run_to(pulse + 390 * CYCLE)
         self.assertEqual((status(bench), bench.read("RDR0")), (TDRE | RDRF, 0xB4))
+
+    def test_settings_that_change_within_the_start_bit(self):
+        """Assumption 42: a byte is on its way from the first low sample on, at 10 cycles here."""
+        for register, value, end in (
+            # The format is taken with the third low sample, and the stop bit is a wrong parity.
+            ("SMC10", BITS[8] | PEN, PER),
+            ("PSSR0", BRGE, None),
+            ("PSSR0", BRGE | 1, None),
+            ("BRSR0", 11, None),
+        ):
+            for place, marks in ((5, 0), (15, 1), (25, 1), (35, 1)):
+                with self.subTest(register, value=value, place=place):
+                    bench = uart()
+                    pulse = next_pulse(bench)
+                    drive(bench, frame(0x3A), pulse + 1, 40 * CYCLE)
+                    bench.run_to(pulse + place * CYCLE)
+                    bench.write(register, value)
+                    self.assertEqual(bench.machine.assumed.get(42, 0), marks)
+                    if end is not None:
+                        bench.idle(500)
+                        self.assertEqual(status(bench), TDRE | (RDRF if place > 30 else end))
+
+    def test_a_short_low_pulse_isnt_a_byte_any_more(self):
+        """Assumption 42 ends with the next high sample."""
+        bench = uart()
+        pulse = next_pulse(bench)
+        drive(bench, [0, 1], pulse + 1, 25 * CYCLE)
+        bench.run_to(pulse + 35 * CYCLE)
+        bench.write("SMC10", BITS[7])
+        self.assertNotIn(42, bench.machine.assumed)
+
+    def test_the_same_rate_again_changes_nothing(self):
+        """Only another value in BRSR0 is a change."""
+        bench, began = self.sending()
+        bench.run_to(began + 53 * CYCLE)
+        marks = dict(bench.machine.assumed)
+        bench.write("BRSR0", 10)
+        self.assertEqual(dict(bench.machine.assumed), marks)
+        bench.idle(500)
+        marks = dict(bench.machine.assumed)
+        bench.write("BRSR0", 10)
+        self.assertEqual(dict(bench.machine.assumed), marks)
+        self.assertEqual([(time - began) // CYCLE for time, _ in edges(bench)[1:]],
+                         list(range(0, 400, 40)))
+
+    def test_brge_at_1_again_loads_the_counter(self):
+        """P. 490: pulses come 10, 20, ... cycles after the last such write."""
+        for wait in range(1, 11):
+            with self.subTest(wait):
+                bench = uart(control=TXOE | TXE)
+                bench.idle(wait)
+                start = bench.time_ps
+                bench.write("PSSR0", BRGE)
+                bench.write("TDR0", 0xFF)
+                bench.idle(20)
+                self.assertEqual(edges(bench)[1], (start + 10 * CYCLE, 0))
+
+    def test_a_new_rate_leaves_the_half_pulse(self):
+        """Its pulse was counted by the old value, so 6.5 lies halfway to that one."""
+        bench = uart()
+        pulse = next_pulse(bench)
+        drive(bench, [0, 1], pulse + 1, 40 * CYCLE)
+        # High at 60 cycles, low at 65 and 70, but high at 66.
+        for place, level in ((62, 0), (Fraction(131, 2), 1), (68, 0), (71, 1)):
+            bench.pin("P16").drive(level, at=pulse + int(place * CYCLE))
+        bench.run_to(pulse + 61 * CYCLE)
+        bench.write("BRSR0", 8)
+        bench.idle(400)
+        self.assertEqual((status(bench), bench.read("RDR0")), (TDRE | RDRF, 0xFE))
+
+    def test_a_new_divider_right_after_a_write_to_tdr0(self):
+        """P. 469: the byte moves on after one cycle of the machine clock, now 2 µs."""
+        bench = uart(control=TXOE | TXE)
+        start = bench.time_ps
+        bench.write("TDR0", 0x55)
+        bench.write("SYCC", MAIN_CR | 2)
+        self.assertEqual(status(bench), 0)
+        bench.idle(1)
+        self.assertEqual((bench.time_ps, status(bench)), (start + 2 * US, TDRE))
 
     def test_a_new_rate_in_the_middle(self):
         """Assumption 42: from the next pulse on."""
