@@ -684,7 +684,9 @@ Page numbers are those of MN702-00009 here.
 - **Choice:** each byte of the sector takes the time of programming one byte, and the time in the
   table is added. SA2 takes that of 32 KB on every chip. The whole chip takes as long as its
   three sectors one after the other.
-- **Why:** p. 554 has all of this in its formula, except the size of SA2.
+- **Why:** the datasheet's note says that writing 00 comes on top. MN702-00009 p. 553 says of an
+  erase of the whole chip that it clears all bytes first. That it does so for a sector too, and at the
+  speed of single bytes, is inferred: no page gives a time for it.
 - **Marked when:** an erase begins.
 - **Chip test:** measure each sector with a timer, once full of 00 and once blank.
 

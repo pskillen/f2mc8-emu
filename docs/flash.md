@@ -98,8 +98,8 @@ the byte's until the end, and DQ6 changes with every read. The other bank reads 
 | a sector of 2 KB, already 00 | 0.3 s | 1.6 s |
 | SA2, already 00 | 0.6 s | 3.1 s |
 
-Before it erases a sector the chip writes 00 to each byte, which takes the time of as many bytes
-([assumption 51](assumptions.md)): 35 ms or 557 ms more for 2 KB. `"seeded"` gives each job a time
+Before it erases a sector the chip writes 00 to each byte. That is taken to last as long as programming
+as many bytes ([assumption 51](assumptions.md)): 35 ms or 557 ms more for 2 KB. `"seeded"` gives each job a time
 between the two. Test with `"slowest"` too: a program that receives a byte every 521 µs and writes
 each may work with one and lose bytes with the other.
 
