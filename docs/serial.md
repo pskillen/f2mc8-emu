@@ -77,8 +77,9 @@ bits, with the lowest or the highest data bit first (p. 223-224 and 463-464):
 | LIN-UART, mode 0 | 7 or 8 | none, even or odd |
 | LIN-UART, mode 1 | 7 or 8 and the address bit after them: 8 and 9 here | none |
 
-So `bits=9` is a byte and the address bit, which comes last in both orders and is worth 0x100.
-`bits=8` stands for 7 and an address bit as well, if the lowest bit is first.
+`bits=9` is a byte and the address bit, which comes last in both orders and is worth 0x100. `bits=8`
+stands for 7 and an address bit as well, if the lowest bit is first. The emulated LIN-UART
+[doesn't have mode 1 yet](lin-uart.md#what-stops), and a program that sets it is stopped.
 
 **A rate can be any number above 0**, such as `38_400 * 1.02` for a side that is 2 % too fast, or
 `Fraction(16_000_000, 1664)` for just what a baud rate generator makes. Times are exact: a float

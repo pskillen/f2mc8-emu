@@ -10,7 +10,6 @@ import unittest
 
 from f2mc8emu import BadParity, BadStop, Break, Cut, Format
 from f2mc8emu.testing import Bench
-from tests.test_terminal import needs_lin_uart
 
 CYCLE = 4_000_000
 BAUD = 2_500
@@ -35,6 +34,9 @@ class Port:
         """To the chip, until it is over and a bit more."""
         self.line.rx(data, self.format)
         self.idle(self.format.duration_ps(data) // BIT + 1)
+
+    def wait_for_an_edge(self):
+        """After a framing error, have the receiver wait for the next falling edge."""
 
     def parity(self):
         return {None: 0, "even": 0b10, "odd": 0b11}[self.format.parity]
@@ -82,23 +84,21 @@ class LinUart(Port):
     formats = [
         Format(BAUD, *rest) for rest in itertools.product(
             (7, 8), (None, "even", "odd"), (1, 2), (False, True))
-    ] + [Format(BAUD, 9, None, *rest) for rest in itertools.product((1, 2), (False, True))]
+    ]  # mode 0. Mode 1, with the address bit, isn't modelled
 
     def set_up(self, format):
         even_or_odd = self.parity()
         self.bench.write("AIDRL", 0x10)  # P04 is an analogue pin
         self.bench.write("BGR1", 0)
         self.bench.write("BGR0", 99)  # 250,000 / (99 + 1) is 2,500
-        self.bench.write("SMR", (format.bits == 9) << 6 | 0x05)  # mode 0 or 1, UPCL, SOE
+        self.bench.write("SMR", 0x05)  # mode 0, UPCL, SOE
         self.control = (even_or_odd >> 1) << 7 | (even_or_odd & 1) << 6 | (
-            format.stops - 1) << 5 | (format.bits >= 8) << 4 | 0x03
+            format.stops - 1) << 5 | (format.bits == 8) << 4 | 0x03
         self.bench.write("SCR", self.control | 0x04)
         self.bench.write("SSR", format.msb_first << 2)
 
     def write(self, value):
-        if self.format.bits == 9:
-            self.bench.write("SCR", self.control | (value >> 8) << 3)
-        self.bench.write("TDR", value & 0xFF)
+        self.bench.write("TDR", value)
 
     def is_empty(self):
         return self.bench.read("SSR") >> 3 & 1
@@ -111,12 +111,16 @@ class LinUart(Port):
     def clear_errors(self):
         self.bench.write("SCR", self.control | 0x04)
 
+    def wait_for_an_edge(self):
+        """P. 260: without this, a line that is still low after a framing error is a start bit."""
+        self.bench.write("SCR", self.control & ~0x02)
+        self.bench.write("SCR", self.control)
+
     def is_full(self):
         return self.bench.read("SSR") >> 4 & 1
 
     def read(self):
-        ninth = self.format.bits == 9 and self.bench.read("SCR") >> 3 & 1
-        return self.bench.read("RDR") & (1 << min(self.format.bits, 8)) - 1 | ninth << 8
+        return self.bench.read("RDR") & (1 << self.format.bits) - 1
 
 
 class UartTests:
@@ -184,6 +188,7 @@ class UartTests:
     def is_well_again(self, port):
         port.read()
         port.clear_errors()
+        port.wait_for_an_edge()
         port.idle(2)
         self.assertEqual(port.errors(), set())
         port.send(0x0A)
@@ -216,9 +221,26 @@ class UartSioTest(UartTests, unittest.TestCase):
     port = UartSio
 
 
-@needs_lin_uart
 class LinUartTest(UartTests, unittest.TestCase):
     port = LinUart
+
+    def test_a_line_that_stays_low(self):
+        """P. 260 and 261: each framing error begins the next byte, until RXE has been 0."""
+        for wait in (False, True):
+            with self.subTest(wait=wait):
+                port = self.port(Format(BAUD))
+                port.line.rx(Break(45), port.format)
+                port.idle(10)
+                self.assertEqual((port.errors(), port.read()), ({"framing"}, 0))
+                port.clear_errors()
+                if wait:
+                    port.wait_for_an_edge()
+                for _ in range(3):
+                    port.idle(10)
+                    self.assertEqual(port.errors(), set() if wait else {"framing"})
+                    self.assertEqual(port.is_full(), not wait)
+                    port.read()
+                    port.clear_errors()
 
 
 if __name__ == "__main__":

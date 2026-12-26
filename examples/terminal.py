@@ -145,7 +145,8 @@ PORTS = {
         MOV 0x50, #0x17         ; SCR: 8 bits, no parity, 1 stop bit, both directions
         MOV 0x52, #0x02         ; SSR: a request for each byte
 """,
-        "clear": "MOV 0x50, #0x17",
+        # RXE goes to 0 and back, or a line that stays low would be the next start bit: p. 260
+        "clear": "MOV 0x50, #0x15\n        MOV 0x50, #0x17",
     },
 }
 

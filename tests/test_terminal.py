@@ -1,7 +1,4 @@
-"""The whole program of examples/terminal.py, with a keypad and a script at each serial port.
-
-Its LIN-UART half runs as soon as the emulator has that peripheral.
-"""
+"""The whole program of examples/terminal.py, with a keypad and a script at each serial port."""
 
 import contextlib
 import io
@@ -11,20 +8,8 @@ from examples import terminal
 from examples.keypad import Keypad
 from examples.terminal import COLUMNS, LABELS, RATES, ROWS, program
 from f2mc8emu import Answer, Break, Cut, Expect, Machine, Pause, Peer, Send, StopError
-from f2mc8emu.testing import Bench
 
 MS = 10**9
-
-
-def has_lin_uart():
-    try:
-        Bench().write("SMR", 0x01)
-    except StopError as error:
-        return error.stop.reason != "unbuilt"
-    return True
-
-
-needs_lin_uart = unittest.skipUnless(has_lin_uart(), "the LIN-UART isn't modelled yet")
 
 
 class Terminal:
@@ -83,11 +68,9 @@ class TerminalTest(unittest.TestCase):
     def test_the_uart_sio(self):
         self.check_a_session("sio")
 
-    @needs_lin_uart
     def test_the_lin_uart(self):
         self.check_a_session("lin")
 
-    @needs_lin_uart
     def test_both_uarts_at_once(self):
         self.check_a_session("sio", "lin")
 
@@ -103,7 +86,6 @@ class TerminalTest(unittest.TestCase):
     def test_trouble_on_the_line_of_the_uart_sio(self):
         self.check_trouble("sio")
 
-    @needs_lin_uart
     def test_trouble_on_the_line_of_the_lin_uart(self):
         self.check_trouble("lin")
 
