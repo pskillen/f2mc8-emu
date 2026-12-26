@@ -1,9 +1,69 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-26)
 
-The chip keeps time, its pins have a board around them, and everything is there that
-peripherals need to do things by themselves. The clocks and the watchdog are the first to.
+Version 0.1.0 could test single routines. This one runs small whole programs, from their reset on. The chip
+keeps time, and has its clocks, watchdog, time-base timer, interval timers, two serial ports, inputs, and
+flash that a program can write. A test plays the board around it: levels on pins, devices in Python, and the
+other side of a serial line. It can go back to a snapshot, cut the power at many points of an update, and
+connect two chips. Whole firmware still can't run if it needs one of the
+[blocks that are missing](docs/blocks.md), such as the A/D converter, I2C, PPG or interrupts from pins.
+
+Tests written for 0.1.0 can need changes: these come first, and then what is new. No real chip has been compared
+with it. The [assumptions](docs/assumptions.md) have grown from 15 to 54, and `Machine.assumed` still says
+which of them a run rests on.
+
+What changes for users of 0.1.0:
+
+- Writing to flash no longer stops with `unbuilt`. It does what the chip does,
+  or stops with `flash-ignored` or `flash-command`; [`docs/flash.md`](docs/flash.md) lists all five new reasons.
+- `Machine.restore` takes off devices that were attached to the machine after the snapshot.
+- `time_ps` in a `Stop`, a `RegisterWrite` and a `PinChange` is a number, where it was `None`.
+  On the chip `cpu` it stays `None`.
+- Writing ILR0 to ILR5 no longer stops a run, reading one is no longer counted as
+  `unbuilt-read`, and `log_register` takes no `reads` for them.
+- A run can end with the new reasons `time`, `reset` and `asleep`.
+- WATR, PLLC, SYCC, STBC, SYCC2, STBC2, RSRR, TBTC, WDTC, CRTH, CRTL, CRTDA, WDTH and WDTL work.
+  Writing them no longer stops a run with `unbuilt`, reading them is no longer counted as
+  `unbuilt-read`, and `log_register` takes no `reads` for them. A program that waits for a bit in
+  SYCC needs no help any more: take `log_register(0x07, reads=...)` out, it raises `ValueError`.
+- The 14 registers of the composite timers, T00CR0 to TMCR1, work too, with the same consequences:
+  no `unbuilt`, no `unbuilt-read`, and no `reads` for them in `log_register`. A program that sets up
+  PWM, PWC, input capture or an external clock ends with `unbuilt-mode`.
+- SMC10, SMC20, SSR0, TDR0, RDR0, PSSR0 and BRSR0 work as well: no `unbuilt`, no `unbuilt-read`, and
+  no `reads` for them in `log_register`. A program that reads RDR0 clears RDRF, and one that sets RXE
+  needs a level at P16. Clocked mode and the clock output end a run with `unbuilt-mode`.
+- **A program that uses the main clock needs `Machine(crystal_hz=...)`, and has to clear bit 6 of
+  SYSC**, for example with `MOV A,#0x83` and `MOV 0x0FE8,A`, as on a chip (MN702-00009 p. 606).
+  Without `crystal_hz`, asking for that clock stops with `unbuilt-mode`. Without the write to SYSC,
+  MRDY stays 0, and a loop that waits for it never ends. Setting bit 6 again stops with
+  `unbuilt-mode` too while main clock mode is selected or in use.
+- SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1 and BGR0 work. `log_register` takes no `reads` for them.
+- An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
+  gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
+  1.31 s with the usual sub-CR clock. An image without these bytes gets none.
+- The same `seed` gives other contents of RAM than before.
+- `pin-conflict` and `pin-floating` are new kinds of trouble. A plain read of a port, which
+  stopped with `unbuilt-mode`, now shows the pins, and stops with `pin-floating` if an input
+  is open; give it a level with `Machine.pin`. `reserved-setting` can also be about a pin.
+- PDR0 reads 0 for its inputs until the program sets their bits in AIDRL, as on the chip.
+- Writing PUL0, PUL1, PUL6, PULG, AIDRL or SYSC no longer stops a run, reading one is no longer
+  counted as `unbuilt-read`, and `log_register` takes no `reads` for them. Take any
+  `log_register(..., reads=...)` for them out: it raises `ValueError`. SYSC still stops for a 1 in
+  one of its reserved bits 5 and 4.
+- `Stop` has two new last fields, `pin` and `pins`, which are `None` and `()` for all that 0.1.0
+  knew.
+- In C, a run can end with `F2MC8_STOP_PIN` if a pin is watched. After a log that was full at the
+  very start of a run, the next run passes its stop address if it begins there, as any other
+  run does.
+- Assumption 3 now covers ILR0 to ILR5 too, and has a new title. It and 12 moved to the first
+  half of the report, so they are no longer in `unusual`. Look at `Machine.assumed` for them.
+- An interrupt entry no longer counts as a use of H, so it doesn't mark assumptions 1 and 2.
+  A DAA, DAS or read of PS after the RETI does, where 0.1.0 had forgotten the doubt.
+- Assumptions 16 and 17 are new. Both are in the first half.
+- The report's text has more lines, and `Report.settings` more entries.
+
+What is new:
 
 - `Machine.time_ps`, `run_for(ms=...)`, `run(max_ms=...)`, and `Machine.at(time_ps, function)`,
   which calls a function at a time. [`docs/time.md`](docs/time.md) has the rules, also for what
@@ -69,7 +129,8 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
   what a read finds there. `Machine.started` is False if the chip can't start with it.
 - [`sweep`](docs/sweep.md) cuts the power at many points of an update and says after which of them something is
   wrong. [`examples/update.py`](examples/update.py) is a boot loader that takes a program over a serial
-  port and survives all cuts, and one with a mistake.
+  port and survives all the cuts that were tried, into either of its slots, and one with a mistake.
+  A sweep that had nothing to cut raises an error.
 - [`Pair`](docs/pair.md) runs two chips in step, or a chip and an object of your own, with wires between
   their pins.
 - Every reset takes the trim of the main CR clock and the hardware watchdog from flash as it is then,
@@ -79,56 +140,6 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
   memory information and five stop reasons.
 - `make speed` also has a program with a serial port at work, and two chips together. A run of the planted
   faults can take those of one file: `make -j2 ONLY=src/pins.c faults`.
-
-What changes for users of 0.1.0:
-
-- Writing to flash no longer stops with `unbuilt`. It does what the chip does,
-  or stops with `flash-ignored` or `flash-command`; [`docs/flash.md`](docs/flash.md) lists all five new reasons.
-- `Machine.restore` takes off devices that were attached to the machine after the snapshot.
-- `time_ps` in a `Stop`, a `RegisterWrite` and a `PinChange` is a number, where it was `None`.
-  On the chip `cpu` it stays `None`.
-- Writing ILR0 to ILR5 no longer stops a run, reading one is no longer counted as
-  `unbuilt-read`, and `log_register` takes no `reads` for them.
-- A run can end with the new reasons `time`, `reset` and `asleep`.
-- WATR, PLLC, SYCC, STBC, SYCC2, STBC2, RSRR, TBTC, WDTC, CRTH, CRTL, CRTDA, WDTH and WDTL work.
-  Writing them no longer stops a run with `unbuilt`, reading them is no longer counted as
-  `unbuilt-read`, and `log_register` takes no `reads` for them. A program that waits for a bit in
-  SYCC needs no help any more: take `log_register(0x07, reads=...)` out, it raises `ValueError`.
-- The 14 registers of the composite timers, T00CR0 to TMCR1, work too, with the same consequences:
-  no `unbuilt`, no `unbuilt-read`, and no `reads` for them in `log_register`. A program that sets up
-  PWM, PWC, input capture or an external clock ends with `unbuilt-mode`.
-- SMC10, SMC20, SSR0, TDR0, RDR0, PSSR0 and BRSR0 work as well: no `unbuilt`, no `unbuilt-read`, and
-  no `reads` for them in `log_register`. A program that reads RDR0 clears RDRF, and one that sets RXE
-  needs a level at P16. Clocked mode and the clock output end a run with `unbuilt-mode`.
-- **A program that uses the main clock needs `Machine(crystal_hz=...)`, and has to clear bit 6 of
-  SYSC**, for example with `MOV A,#0x83` and `MOV 0x0FE8,A`, as on a chip (MN702-00009 p. 606).
-  Without `crystal_hz`, asking for that clock stops with `unbuilt-mode`. Without the write to SYSC,
-  MRDY stays 0, and a loop that waits for it never ends. Setting bit 6 again stops with
-  `unbuilt-mode` too while main clock mode is selected or in use.
-- SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1 and BGR0 work. `log_register` takes no `reads` for them.
-- An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
-  gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
-  1.31 s with the usual sub-CR clock. An image without these bytes gets none.
-- The same `seed` gives other contents of RAM than before.
-- `pin-conflict` and `pin-floating` are new kinds of trouble. A plain read of a port, which
-  stopped with `unbuilt-mode`, now shows the pins, and stops with `pin-floating` if an input
-  is open; give it a level with `Machine.pin`. `reserved-setting` can also be about a pin.
-- PDR0 reads 0 for its inputs until the program sets their bits in AIDRL, as on the chip.
-- Writing PUL0, PUL1, PUL6, PULG, AIDRL or SYSC no longer stops a run, reading one is no longer
-  counted as `unbuilt-read`, and `log_register` takes no `reads` for them. Take any
-  `log_register(..., reads=...)` for them out: it raises `ValueError`. SYSC still stops for a 1 in
-  one of its reserved bits 5 and 4.
-- `Stop` has two new last fields, `pin` and `pins`, which are `None` and `()` for all that 0.1.0
-  knew.
-- In C, a run can end with `F2MC8_STOP_PIN` if a pin is watched. After a log that was full at the
-  very start of a run, the next run passes its stop address if it begins there, as any other
-  run does.
-- Assumption 3 now covers ILR0 to ILR5 too, and has a new title. It and 12 moved to the first
-  half of the report, so they are no longer in `unusual`. Look at `Machine.assumed` for them.
-- An interrupt entry no longer counts as a use of H, so it doesn't mark assumptions 1 and 2.
-  A DAA, DAS or read of PS after the RETI does, where 0.1.0 had forgotten the doubt.
-- Assumptions 16 and 17 are new. Both are in the first half.
-- The report's text has more lines, and `Report.settings` more entries.
 
 ## 0.1.0 (2026-12-25)
 
