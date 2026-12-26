@@ -441,10 +441,13 @@ Its page is [`lin-uart.md`](lin-uart.md). v is the reload value, so a bit takes 
 
 - **Open:** how long after a write to TDR the start bit comes: MN702-00009 p. 225 says in the next
   cycle of the serial clock. And when TDRE goes up: as sending starts, by p. 211, 225 and 249, but
-  in the drawing on p. 211 only when the start bit is over.
+  in the drawing on p. 211 only when the start bit is over. By p. 225 it could also be right after
+  the write, if the byte goes to the shift register then. And after UPCL the count is 0 for a
+  moment (p. 220), which may take a cycle of its own.
 - **Choice:** the start bit comes when the transmit counter is loaded next, so up to a bit after
   the write. If that is just at the end of the instruction, it comes at once. TDRE goes up with
-  the start bit.
+  the start bit. UPCL loads the counter at once, as REST does; if not, the start bits after it
+  would come a cycle later.
 - **Why:** the counter runs all the time (p. 219), and the pages with the text agree with each
   other.
 - **Marked when:** a byte begins to be sent.

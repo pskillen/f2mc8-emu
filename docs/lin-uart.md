@@ -54,7 +54,11 @@ sees a low line for ever ([board.md](board.md#what-a-program-reads)). Its direct
 
 A bit takes v + 1 cycles (p. 215), so v = 0x0682 gives 9598.08 baud at 16 MHz, and v = 0x01A0
 gives 38369.30. With v = 0 the counters stand still, and nothing is sent. Reading BGR1 and BGR0
-gives what the transmit counter holds, not v (p. 219).
+gives what the transmit counter holds, not v (p. 219). n cycles after a restart by REST or UPCL, up
+to v, that is v - n.
+
+v has to be at least 4 (p. 215). With 1 to 3 bytes still come and go here, and each counts as
+[assumption 35](assumptions.md).
 
 The counters count cycles. So if the machine clock changes, by SYCC or by the trim, a byte on its
 way goes on with bits of another length, in both directions.
