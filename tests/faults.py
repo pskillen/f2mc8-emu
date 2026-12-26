@@ -56,7 +56,8 @@ METHODS = {
     "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
                    "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart",
                    "tests.test_serial_and_uarts", "tests.test_terminal"],
-    "flash tests": ["-m", "unittest", "-f", "tests.test_flash", "tests.test_sweep"],
+    "flash tests": ["-m", "unittest", "-f", "tests.test_flash", "tests.test_sweep",
+                    "tests.test_flash_from_the_manual"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")

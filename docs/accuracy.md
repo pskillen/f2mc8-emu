@@ -228,10 +228,14 @@ ports, and a reset in the middle of it.
 
 `tests/test_flash.py` has [flash that a program writes](flash.md): commands and status bits from the
 manual's pages, times to the cycle, the swap, and what each kind of reset leaves of a byte and of a
-sector, for all five kinds of unknown byte. `tests/test_sweep.py` cuts small programs with known
-mistakes, and wants the [sweep](sweep.md) to find these and no other. `tests/test_update.py` does so with
-the loader in `examples/update.py`. All of it was written by the author of the code, so a
-page that was misread is misread in both.
+sector, for all five kinds of unknown byte. `tests/test_sweep.py` wants the
+[sweep](sweep.md) to cut each write of a small program at its beginning and in its middle, and to refuse an
+update with nothing to cut. `tests/test_update.py` sweeps the loader in `examples/update.py` into each of
+its slots, and wants two loaders with a mistake to be found. All of these were written by the author of the
+code.
+
+`tests/test_flash_from_the_manual.py` has 31 more about flash. They were written from the manual's pages by
+an AI model that hadn't seen the code, but is of the same family as the one that wrote it. All passed.
 
 `tests/test_pair.py` has [two chips side by side](pair.md): edges that must come at their exact distances,
 clocks 2 % too slow and too fast, how late an edge can be after a stop, resets and power cuts of both, and an object that isn't a chip.
