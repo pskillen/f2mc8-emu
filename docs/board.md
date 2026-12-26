@@ -5,8 +5,8 @@ This page says how the two make a level, how a test plays the board, and how a d
 answers what the chip does.
 
 Programs read pins through their ports. Of the peripherals with pins only the
-[UART/SIO](uart-sio.md) and the outputs of the [composite timers](composite-timer.md) are modelled
-yet ([`blocks.md`](blocks.md)). The chip `test`, which nobody makes, has blocks that stand in for the
+[UART/SIO](uart-sio.md), the [LIN-UART](lin-uart.md) and the outputs of the
+[composite timers](composite-timer.md) are modelled yet ([`blocks.md`](blocks.md)). The chip `test`, which nobody makes, has blocks that stand in for the
 others, and `tests/test_pins.py` describes them.
 
 ## The level of a pin
@@ -120,9 +120,10 @@ none.
 Without `at`, a change happens at once. With it, it happens at exactly that picosecond, also in
 the middle of an instruction. Changes for the same time are made in the order in which they
 were given. If a peripheral does something at that time too, the board comes first; only the
-receiver of a serial port still samples [the level before](uart-sio.md#in-a-test). Up to 1,024
-changes can wait. A reset of the chip leaves the board's side and what waits alone. It can hold
-PF2 low itself for that time ([reset output](blocks.md#pins)).
+receiver of a serial port still samples the level before, as [the UART/SIO](uart-sio.md#in-a-test)
+and [the LIN-UART](lin-uart.md#when-things-happen) do. Up to 1,024 changes can wait.
+A reset of the chip leaves the board's side and what waits alone. It can hold PF2 low itself for
+that time ([reset output](blocks.md#pins)).
 
 ## Devices
 

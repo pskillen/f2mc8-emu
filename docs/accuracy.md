@@ -101,7 +101,7 @@ catch these.
 Another 61 are in the composite timers and in how a device answers them, and only the tests of the
 timers run against them.
 Another 48 are in the UART/SIO, and only its own tests run against them.
-Another 66 are in the LIN-UART, and only its own tests run against them.
+Another 67 are in the LIN-UART, and only its own tests run against them.
 Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -218,6 +218,10 @@ were changed since. A write lasts a cycle here, which counts, and an output read
 SCDE and SSM are fixed at 0, not refused. When the count goes on after a software reset is open by a
 cycle. And two tests are gone, which wanted a refusal of reload values below 4 and of a new one
 during a transfer: [assumptions](assumptions.md) 35 and 38 mark these instead.
+
+`tests/test_two_uarts.py` has both serial ports, each at the other end of the other's line: bytes in
+both directions at once at 9600 and 38400 baud, rates that don't match, their lines read through the
+ports, and a reset in the middle of it.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.

@@ -5,10 +5,10 @@ use it to do things by themselves, between two instructions or in the middle of 
 page says what time is made of, in which order things happen, and what a test can do with it.
 
 The [clocks](clocks.md), the time-base timer, the watchdog, the
-[composite timers](composite-timer.md) and the [UART/SIO](uart-sio.md) use all of this;
-[`blocks.md`](blocks.md) says what else is modelled. The chip `test`, which nobody makes, has a
-block that books events and raises requests; this project's own tests use it, and
-`tests/test_time.py` describes it.
+[composite timers](composite-timer.md), the [UART/SIO](uart-sio.md) and the
+[LIN-UART](lin-uart.md) use all of this; [`blocks.md`](blocks.md) says what else is modelled. The
+chip `test`, which nobody makes, has a block that books events and raises requests; this project's
+own tests use it, and `tests/test_time.py` describes it.
 
 ## What time is
 
