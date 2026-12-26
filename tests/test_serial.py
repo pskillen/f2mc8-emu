@@ -181,6 +181,16 @@ class TroubleTest(unittest.TestCase):
 
 
 class DecoderTest(unittest.TestCase):
+    def test_the_drift_is_the_worst_one(self):
+        changes = Format(10_000).encode(0x55)
+        changes[3] = (changes[3][0] + BIT // 4, changes[3][1])
+        frame, = Format(10_000).decode(changes)
+        self.assertEqual((frame.value, frame.drift_ps), (0x55, BIT // 4))
+
+    def test_a_change_at_the_time_of_a_sample_counts(self):
+        frame, = Format(10_000).decode([(0, 0), (BIT * 3 // 2, 1)])
+        self.assertEqual(frame.value, 0xFF)
+
     def test_the_end_of_a_recording(self):
         format = Format(10_000)
         changes = edges("0110010101")

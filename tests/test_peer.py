@@ -126,6 +126,12 @@ class PortTest(unittest.TestCase):
                 wrong.append(number)
         self.assertEqual(wrong, [])
 
+    def test_it_leaves_places_for_the_test(self):
+        bench = Bench()
+        bench.machine.serial("sio").rx(b"\x55" * 300, BAUD)
+        for number in range(600):
+            bench.pin("P62").drive(number % 2, at=bench.time_ps + (number + 1) * CYCLE)
+
     def test_what_the_chip_sends(self):
         bench = quiet_bench()
         port, start = bench.machine.serial("sio"), bench.time_ps
@@ -413,6 +419,22 @@ class PeerTest(unittest.TestCase):
         bench.idle(20)
         self.assertTrue(peer.done, peer.waiting)
 
+    def test_an_answer_takes_its_time(self):
+        m, peer = self.play([Send(b"a"), Answer(1, bytes.upper, after_ms=2), Expect(b"A")])
+        a, answer = peer.received
+        self.assertAlmostEqual(answer.time_ps, a.end_ps + 2 * MS, delta=LATE)
+        self.assertGreaterEqual(answer.time_ps, a.end_ps + 2 * MS)
+
+    def test_a_script_waits_for_what_the_test_still_sends(self):
+        self.play([Send(b"c"), Expect(b"abc")], m=self.with_a_byte(b"ab"))
+
+    def test_a_second_stop_bit_that_is_missing_ends_the_run(self):
+        bench = quiet_bench()
+        peer = Peer("sio", [Expect(b"a")], Format(BAUD, stops=2))
+        peer.attach(bench.machine)
+        with self.assertRaisesRegex(SerialError, r"got 61 \(stop\)"):
+            chip_sends(bench, b"ab")  # with one stop bit
+
     def test_it_plays_only_once(self):
         m, peer = self.play([Send(b"a"), Expect(b"a")])
         for machine in (echo(), m):
@@ -470,9 +492,9 @@ class PeerTest(unittest.TestCase):
         with self.assertRaises(SerialError):
             self.play([Expect(b"a", within_ms=3.8)], m=self.with_a_byte())
 
-    def with_a_byte(self):
+    def with_a_byte(self, data=b"a"):
         m = echo()
-        m.serial("sio").rx(b"a", BAUD)
+        m.serial("sio").rx(data, BAUD)
         return m
 
     def test_a_wait_without_an_end(self):
