@@ -238,6 +238,8 @@ static void begin_frame(f2mc8 *m, struct state *s)
     s->sending = 1;
     s->ssr |= TDRE;
     f2mc8_assume(m, ASSUME_START_OF_SENDING);
+    if (s->reload < LEAST)             /* the page asks for more, not only to receive */
+        f2mc8_assume(m, ASSUME_SAMPLES);
 }
 
 /* The counter is loaded: a bit is over, or a byte can begin. */

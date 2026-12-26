@@ -650,6 +650,14 @@ class ReceivingTest(unittest.TestCase):
             self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0xA6))
             self.assertEqual(bench.machine.assumed[SAMPLES], 10)
 
+    def test_sending_with_a_v_below_4_is_marked(self):
+        """The page asks for it in both directions."""
+        for v, marked in ((1, 1), (2, 1), (3, 1), (4, 0)):
+            bench = fast(v, EIGHT | TXE)
+            bench.write("TDR", 0x55)
+            bench.idle(12 * (v + 1))
+            self.assertEqual(bench.machine.assumed.get(SAMPLES, 0), marked)
+
     def test_how_far_the_rates_may_differ(self):
         """docs/lin-uart.md, "How far the two rates may differ". Our bits have L cycles; c is
         L // 2. Two bytes follow each other, and the first ends with a 0 before its stop bit.
