@@ -542,8 +542,10 @@ static void set_control(f2mc8 *m, const struct use *u, struct state *s, uint8_t 
         stop_sender(m, u, s);
         s->out = F2MC8_HIGH;
     }
-    if (moved & TXOE)
-        f2mc8_claim(m, u, UARTSIO_UO, value & TXOE);
+    if (moved & value & TXOE)
+        f2mc8_claim_at(m, u, UARTSIO_UO, s->out);
+    else if (moved & TXOE)
+        f2mc8_claim(m, u, UARTSIO_UO, false);
     put_out(m, u, s, s->out);
     start_sender(m, u, s);
     if (moved & RXE)

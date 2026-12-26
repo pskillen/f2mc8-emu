@@ -45,7 +45,8 @@ METHODS = {
                     "tests.test_clocks_and_pins"],
     "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
                     "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
-    "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio"],
+    "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
+                   "tests.test_timers_and_uart"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -1051,7 +1052,9 @@ IN_THE_UART_SIO = [
           "        if (value == s->tdr)\n            return;"),
     Fault("a 1 clears TCPL", UARTSIO, "s->flags &= value | (uint8_t)~TCPL;",
           "s->flags &= (uint8_t)~(value & TCPL);"),
-    Fault("the output is the port's when TXOE comes", UARTSIO,
+    Fault("the output is released before it is driven", UARTSIO,
+          "f2mc8_claim_at(m, u, UARTSIO_UO, s->out);", "f2mc8_claim(m, u, UARTSIO_UO, true);"),
+    Fault("a sender that is switched off leaves its last level on the pin", UARTSIO,
           "    put_out(m, u, s, s->out);\n", "    ;\n"),
     # Clocks and settings that change
     Fault("a new clock leaves the loading where it was", UARTSIO,
