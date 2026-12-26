@@ -458,15 +458,16 @@ Its page is [`lin-uart.md`](lin-uart.md). v is the reload value, so a bit takes 
 
 - **Open:** what happens to a byte that is being sent or received, or waits in TDR, when the
   program changes the format or the rate, restarts the counters, resets the LIN-UART, disables
-  that direction, or writes TDR again. MN702-00009 p. 222, 245, 250 and 257 to 259 tell a program
-  to wait until the byte is over.
+  that direction, or writes TDR again, and what RDR shows if the length changes before the read.
+  MN702-00009 p. 222, 245, 250 and 257 to 259 tell a program to wait until the byte is over.
 - **Choice:** a byte keeps the format that it began with. Its next bit has the new rate, as p. 208
   has it for the next start bit. After a restart by REST the level that is out lasts a whole bit
   from there, and the receiver's next sample comes half a bit from there. A byte that is cut off
   by TXE, RXE or UPCL is lost without a flag, and SOT goes high at once. A byte that waits in TDR
   stays there while TXE is 0, a second one replaces it, and UPCL drops it. It waits with all eight
   bits, in the order that BDS and the length gave it at the write, and the format counts when it
-  begins to be sent.
+  begins to be sent. A received byte keeps the bits that it came with, and a byte of seven bits
+  has 0 as bit 7: with eight bits set before the read, RDR shows 0 there and not the parity bit.
 - **Why:** p. 245 has both directions halt immediately. For the rest it is the simplest rule.
 - **Marked when:** a program does one of these. A change of BDS or of the length also counts while
   a received byte hasn't been read, as p. 249 calls that byte invalid.

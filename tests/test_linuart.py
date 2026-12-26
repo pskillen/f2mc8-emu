@@ -527,7 +527,11 @@ class ReceivingTest(unittest.TestCase):
         bench = fast(99, PEN | RXE)
         put(bench, levels_of(0x01, bits=7, parity="even"), bench.time_ps, 100 * CYCLE)
         bench.idle(1000)
-        self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x01))
+        self.assertEqual(bench.read("SSR"), TDRE | RDRF)
+        # P. 250 has bit 7 as 0 with seven bits. That it stays 0 with eight is assumption 38.
+        bench.write("SCR", PEN | EIGHT | RXE)
+        self.assertEqual(bench.read("RDR"), 0x01)
+        self.assertEqual(bench.machine.assumed.get(DISTURBED), 1)
 
     def test_framing_error(self):
         """P. 206: the byte comes all the same, and so does the next one."""
