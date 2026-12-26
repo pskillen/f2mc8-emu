@@ -53,7 +53,7 @@ is where MN702-00009 starts to describe the registers.
 Also missing:
 
 - **interrupts from peripherals**: only the time-base timer, the composite timers, the LIN-UART,
-  the UART/SIO and the flash raise requests yet;
+  the UART/SIO and the flash raise requests;
 - **the reset pin**: the board can drive PF2, but that doesn't reset the chip. Use
   `Machine.reset("pin")`;
 - **stop and watch mode**, and with them what pins do in these.

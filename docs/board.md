@@ -6,8 +6,8 @@ answers what the chip does.
 
 Programs read pins through their ports. Of the peripherals with pins only the
 [UART/SIO](uart-sio.md), the [LIN-UART](lin-uart.md) and the outputs of the
-[composite timers](composite-timer.md) are modelled yet ([`blocks.md`](blocks.md)). The chip `test`, which nobody makes, has blocks that stand in for the
-others, and `tests/test_pins.py` describes them.
+[composite timers](composite-timer.md) are modelled ([`blocks.md`](blocks.md)). The chip `test`, which
+nobody makes, has blocks that stand in for the others, and `tests/test_pins.py` describes them.
 
 ## The level of a pin
 

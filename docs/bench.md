@@ -75,7 +75,8 @@ the checkout on Python's path: `PYTHONPATH=/path/to/f2mc8-emu python3 test_examp
 ## Making a bench
 
 `Bench(chip="mb95f636k", *, image=None, seed=1, main_cr_hz=None, sub_cr_hz=None, crystal_hz=None,
-coarse_step_hz=None, fine_step_hz=None)` gives a chip right after a power-on reset.
+coarse_step_hz=None, fine_step_hz=None, flash_times=None, unknown_flash=None,
+factory_trim=None)` gives a chip right after a power-on reset.
 
 - `time_ps` is 604,000,000 then. The reset has waited 320 µs and 256 µs for the two oscillators
   (MN702-00009 p. 24, 25 and 64) and has taken 7 cycles.
@@ -90,6 +91,8 @@ coarse_step_hz=None, fine_step_hz=None)` gives a chip right after a power-on res
   there first. `coarse_step_hz` and `fine_step_hz` are what one step of CRTH and CRTL takes off
   the main CR clock: 260,000 and 17,000 Hz by default. [`clocks.md`](clocks.md) has more on all
   of them.
+- `flash_times`, `unknown_flash` and `factory_trim` are about [flash](flash.md): `"typical"`, `"random"` and
+  10, 14, 10 hex if you give none.
 - If a cycle isn't a whole number of picoseconds, its end is rounded down, and the remainder isn't
   lost: cycle n ends `n * 16 * 10**12 // main_cr_hz` after the waits, as long as nothing has changed
   the clock. A change drops the remainder, and counting starts anew from there. The edges of the

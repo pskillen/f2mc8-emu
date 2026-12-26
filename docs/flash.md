@@ -66,7 +66,7 @@ the command is for.
 
 | Command | |
 |---|---|
-| reset, F0 | works. It ends a sequence, and a write that hangs |
+| reset, F0 | works. It ends a sequence, and a write that hangs. During any other write or erase, the 35 µs below included, it is ignored: `flash-ignored` |
 | program a byte | works, also by the bypass, which is shorter |
 | erase sectors | works, for one or more, each named within 35 µs of the one before |
 | erase the chip | works |
@@ -88,7 +88,9 @@ the byte's until the end, and DQ6 changes with every read. The other bank reads 
   run with `flash-busy`. On a chip it would be some status bits.
 - A program in the other bank can't trust DQ6, as its own instructions are reads of flash too
   (p. 545). It is 0 or 1 by chance then ([assumption 50](assumptions.md)). RDYIRQ is safe.
-- A change of the clock mode and sleep are forbidden (p. 560), and stop with `reserved-setting`.
+- A change of the clock mode and sleep are forbidden (p. 560), and stop with `reserved-setting`. So does a
+  change of SSEN (p. 559).
+- Clearing WRE stops with `unbuilt-mode`, as no page says what becomes of the job.
 
 `Machine(flash_times=...)` selects the times, all from 002-04627 p. 89:
 
