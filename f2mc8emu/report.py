@@ -49,6 +49,9 @@ ASSUMPTIONS = {
     41: Assumption("Where the UART/SIO samples a bit", False),
     42: Assumption("Settings of the UART/SIO that change in the middle of a byte", False),
     44: Assumption("The first pulses of the UART/SIO's baud rate generator", True),
+    45: Assumption("How long a reset holds the reset pin low", True),
+    46: Assumption("A crystal without its pins", False),
+    47: Assumption("The reset output of a member whose pin can't be a port pin", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it

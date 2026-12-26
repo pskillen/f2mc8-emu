@@ -17,11 +17,14 @@ static uint32_t failures;
                     (reg), (unsigned)(value), #ok); \
     } while (0)
 
+/* With a crystal, so that nothing is refused for want of one. */
 static f2mc8 *made(const char *chip)
 {
     f2mc8 *m;
 
-    if (f2mc8_create(chip, 1, &m) != F2MC8_OK || f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL)) {
+    if (f2mc8_create(chip, 1, &m) != F2MC8_OK ||
+        f2mc8_set_option(m, F2MC8_OPT_CRYSTAL_HZ, 4000000) != F2MC8_OK ||
+        f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL)) {
         fprintf(stderr, "no machine for %s\n", chip);
         exit(1);
     }
@@ -309,7 +312,7 @@ static void try_services(const char *chip, f2mc8 *m)
     const struct use *use = m->chip->uses;
     uint32_t level;
 
-    while (use->block->slots == 0)
+    while (use->block != &f2mc8_test)
         use++;
     copy(&one, m);
     f2mc8_book(&one, use, 0, one.time_ps + 1000000);
@@ -328,6 +331,8 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_set_level(&one, 2, 1));
     NOTHING(f2mc8_ask_reset(&one, F2MC8_RESET_WATCHDOG));
     NOTHING(f2mc8_sleep(&one));
+    NOTHING(f2mc8_give_crystal_pins(&one, true));
+    NOTHING(f2mc8_need_crystal(&one, true));
     NOTHING(f2mc8_drive(&one, 0, 1, 2));
     NOTHING(f2mc8_pull_up(&one, 0, 1));
     NOTHING(f2mc8_close_inputs(&one, 0, 1));
@@ -374,6 +379,79 @@ static void try_services(const char *chip, f2mc8 *m)
     one.rehearsal = false;
     CHECK(alike(&one, &before), "claimed", 3);
 #undef NOTHING
+}
+
+/*
+ * A write of SYSC that takes the crystal's pins away, before and after the wait for the
+ * crystal is over: main clock mode can be only selected when admit is asked, and run when the
+ * write is made.
+ */
+static void try_crystal(const char *chip, const f2mc8 *start)
+{
+    static f2mc8 before, after;
+    const uint16_t sycc = 0x0007, sysc = 0x0FE8;
+    struct work w;
+
+    memset(&w, 0, sizeof w);
+    copy(&before, start);
+    f2mc8_write_special(&before, &w, sysc, 0x83);
+    f2mc8_write_special(&before, &w, sycc, 0x08);
+    CHECK(before.crystal_pins && before.crystal_needed, "SYCC", 8);
+    copy(&after, &before);
+    /* Longer than the wait: nothing else that is due then changes what is allowed. */
+    while (after.time_ps < before.time_ps + 5000000000u)
+        f2mc8_doze(&after, &w, before.time_ps + 5000000000u, UINT64_MAX);
+    CHECK(after.clocks.source == SOURCE_MAIN, "SYCC", 8);
+    still_allows(chip, &before, &after);
+    CHECK(!f2mc8_admit_write(&before, &w, sysc, 0xC3), "SYSC", 0xC3);
+}
+
+/*
+ * A log without room holds back the end of a reset output, as it does with any event. So this
+ * is a machine whose reset pin is low, and a snapshot of it goes on as the machine does.
+ */
+static void try_reset_output(const char *chip, const f2mc8 *start)
+{
+    static f2mc8 one, two;
+    static f2mc8_log_entry out[LOG_SIZE];
+    static uint8_t image[sizeof(f2mc8) + 256];
+    f2mc8_run_args args = {.size = sizeof args, .until_ps = 1};
+    f2mc8_stop stop = {.size = sizeof stop};
+    f2mc8 *const both[] = {&one, &two};
+    uint32_t pf2, level = F2MC8_RELEASED, i;
+    size_t taken;
+
+    one = *start;
+    two = *start;
+    CHECK(f2mc8_pin_find(&one, "PF2", &pf2) == F2MC8_OK, "PF2", 0);
+    f2mc8_pin_record(&one, pf2, 1);
+    f2mc8_pin_pull(&one, pf2, F2MC8_HIGH, 0);
+    one.log_count = LOG_SIZE - LOG_EVENT;
+    CHECK(f2mc8_reset(&one, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK, "PF2", 0);
+    CHECK(one.log_count == LOG_SIZE - LOG_EVENT + 1, "PF2", 1);
+    f2mc8_pin_output(&one, pf2, &level);
+    CHECK(level == F2MC8_LOW, "PF2", level);
+    f2mc8_pin_level(&one, pf2, &level);
+    CHECK(level == F2MC8_LOW, "PF2", level);
+
+    CHECK(f2mc8_snapshot_size() <= sizeof image, "snapshot", 0);
+    CHECK(f2mc8_snapshot(&one, image, sizeof image) == F2MC8_OK, "snapshot", 1);
+    CHECK(f2mc8_restore(&two, image, f2mc8_snapshot_size()) == F2MC8_OK, "snapshot", 2);
+    CHECK(same(&one, &two), "snapshot", 3);
+    for (i = 0; i < 2; i++) {
+        f2mc8 *m = both[i];
+
+        f2mc8_log_take(m, out, sizeof out[0], LOG_SIZE, &taken);
+        CHECK(out[taken - 1].id == pf2 && out[taken - 1].value == F2MC8_LOW, "PF2", 2);
+        CHECK(f2mc8_idle(m, &args, &stop) == F2MC8_OK, "PF2", 3);
+        f2mc8_pin_level(m, pf2, &level);
+        CHECK(level == F2MC8_HIGH && m->log_count == 1, "PF2", level);
+        f2mc8_log_take(m, out, sizeof out[0], LOG_SIZE, &taken);
+        /* Its time is the end of the waits, 7 cycles ago. */
+        CHECK(out[0].value == F2MC8_RELEASED && out[0].time_ps == m->time_ps - 7 * m->whole,
+              "PF2", 4);
+    }
+    CHECK(same(&one, &two), "PF2", 5);
 }
 
 /* ---- A chip ---- */
@@ -435,8 +513,12 @@ static void try_chip(const char *chip)
     }
     try_pairs(chip, m);
     try_events(chip, m);
-    if (strcmp(chip, "test") == 0)
+    if (strcmp(chip, "test") == 0) {
         try_services(chip, m);
+    } else {
+        try_crystal(chip, m);
+        try_reset_output(chip, m);
+    }
     f2mc8_destroy(m);
 }
 

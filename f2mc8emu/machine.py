@@ -860,7 +860,15 @@ class Machine:
         while stop.reason in (lib.STOP_LOG_FULL, lib.STOP_PIN):
             args.flags = lib.RUN_ANNOUNCES
             if stop.reason == lib.STOP_PIN and stop.value:
-                self._call_planned()
+                try:
+                    self._call_planned()
+                except Exception as error:
+                    # Another function or a device may have ended a conflict just before.
+                    pin = self._pin_name(stop.detail)
+                    error.add_note(
+                        f"there was trouble with {pin} too: if it isn't over, the next run tells"
+                    )
+                    raise
                 args.flags = 0
             self._library.f2mc8_idle(self._handle, args, stop)
             self._take_in(stop)
