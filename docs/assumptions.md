@@ -406,14 +406,20 @@ Its page is [`lin-uart.md`](lin-uart.md). v is the reload value, so a bit takes 
 
 - **Open:** when the receiver takes its five samples of a bit (MN702-00009 p. 202), and how long
   it needs to notice a start bit. Page 215 has only that v must be at least 4 for them, and the
-  drawing on p. 209 shows the flags going up in the middle of the stop bit.
-- **Choice:** the first cycle of the machine clock that begins at or after the falling edge
-  begins the start bit. The samples are one cycle apart, and the third comes (v + 1) / 2 cycles,
-  rounded down, after the beginning of the bit. The bit is known with the fifth. Only then does
-  the receiver look for the next falling edge. With v below 4 it takes the middle sample alone.
-- **Why:** with v = 4 five samples a cycle apart just fill the bit, which explains that limit.
-- **Marked when:** the samples of a bit aren't all the same, or v is below 4. The time at which a
-  flag goes up rests on it too, by some cycles, and isn't marked.
+  drawing on p. 209 shows the flags going up in the middle of the stop bit. The one on p. 218 has
+  the serial clock fall after 417 of 833 cycles; the third sample here comes after 416.
+- **Choice:** the first cycle of the machine clock that begins after the falling edge begins the
+  start bit. The samples are one cycle apart, and the third comes (v + 1) / 2 cycles, rounded
+  down, after the beginning of the bit. The bit is known with the fifth. Only then does the
+  receiver look for the next falling edge. With v below 4 it takes the middle sample alone. A
+  level that changes at the very moment of a sample is too late for it, and a falling edge at the
+  very moment at which a cycle begins is seen by the next one.
+- **Why:** with v = 4 five samples a cycle apart just fill the bit, which explains that limit. A
+  clocked circuit sees what was there before its clock, and for the start bit that is no other
+  than for the bits after it.
+- **Marked when:** the samples of a bit aren't all the same, or a byte is received or sent with v
+  below 4, which p. 215 doesn't allow. The time at which a flag goes up rests on it too, by some
+  cycles, and isn't marked.
 - **Chip test:** feed a byte whose bit time is wrong by 4 to 7 percent, both ways, and find where
   reception fails. Do it at two rates, to tell a delay in cycles from one in parts of a bit.
 

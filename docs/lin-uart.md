@@ -88,23 +88,32 @@ After a framing error a line that is still low counts as the next start bit, wit
 edge ([assumption 36](assumptions.md)). A line that is held low so gives a zero with FRE every 10
 bits. The way out of p. 260 works: with RXE at 0 and then 1, the receiver waits for an edge.
 
-**A floating SIN** is trouble, `pin-floating`, when a sample is taken or RBI is read, but not
-while the receiver waits for a start bit. Give the pin a level or a pull-up.
+If SIN changes at the very moment of a sample, the sample still has the old level, as in any clocked
+circuit. The falling edge of a start bit follows the same rule: the first cycle that begins after
+it begins the bit. So it makes no difference whether a test queues a change for that moment, makes
+it when the time has come, or has it come over a wire.
+
+**A floating SIN** is trouble, `pin-floating`, when a sample is taken or RBI or SIOP is read, but
+not while the receiver waits for a start bit. Give the pin a level or a pull-up.
+
+**Reading ESCR** gives the level of SIN in SIOP, whatever was written there (p. 234 and 253). A bit
+instruction gets what was written (p. 253). RBI in ECCR is that level too while no byte comes in.
 
 ## How far the two rates may differ
 
-With 8 bits, no parity and one stop bit, L = v + 1, and c = L / 2 rounded down, all in cycles from
-the start bit's falling edge:
+With 8 bits, no parity and one stop bit, L = v + 1, and c = L / 2 rounded down, all in cycles. The
+start bit's falling edge is seen up to a cycle late, by the first cycle that begins after it. These
+limits hold wherever in a cycle it comes:
 
-- **The other side is slower:** its stop bit must have begun at the third sample of ours, at
-  9 L + c. So its bits may last (9 L + c) / 9 cycles.
-- **The other side is faster:** its next start bit must not come before we have finished with the
-  stop bit, at 9 L + c + 2. So its bits must last more than (9 L + c + 2) / 10 cycles.
+- **The other side is slower:** its stop bit must have begun by the third sample of ours, 9 L + c
+  after the edge was seen. So its bits may last (9 L + c) / 9 cycles.
+- **The other side is faster:** its next start bit must not come before the last sample of our stop
+  bit, 9 L + c + 2 after the edge was seen. So its bits have to last (9 L + c + 3) / 10 cycles.
 
 | v | L | Shortest | Longest |
 |---|---|---|---|
-| 1666 (9600 baud) | 1667 | 1583.8 cycles, 5.0 % less | 1759.5 cycles, 5.5 % more |
-| 416 (38400 baud) | 417 | 396.3 cycles, 5.0 % less | 440.1 cycles, 5.5 % more |
+| 1666 (9600 baud) | 1667 | 1583.9 cycles, 5.0 % less | 1759.5 cycles, 5.5 % more |
+| 416 (38400 baud) | 417 | 396.4 cycles, 4.9 % less | 440.1 cycles, 5.5 % more |
 
 These are the emulator's limits. A chip's own rest on where it takes its samples, and are not
 known. Real edges need time and real clocks waver, so stay well inside.

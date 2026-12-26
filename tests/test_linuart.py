@@ -387,14 +387,15 @@ def scr_of(bits, parity, stops):
 class ReceivingTest(unittest.TestCase):
     def test_when_rdrf_goes_up(self):
         """P. 209 and 226: at the first stop bit, with two as well. The counter begins with the
-        falling edge, p. 219, wherever it was. Middle of the bit and two cycles: entry 35."""
+        falling edge, p. 219, wherever it was. That is seen by the next cycle's edge; then it is the
+        middle of the bit and two cycles: entry 35."""
         for v, stops in ((1666, 1), (1666, 2), (416, 1), (99, 2), (4, 1)):
             with self.subTest(v=v, stops=stops):
                 bench = fast(v, scr_of(8, None, stops) | RXE)
                 bench.write("SSR", RIE)
                 bench.idle(v // 3)
                 put(bench, levels_of(0x5A), bench.time_ps, (v + 1) * CYCLE)
-                bench.idle(9 * (v + 1) + (v + 1) // 2 + 1)
+                bench.idle(1 + 9 * (v + 1) + (v + 1) // 2 + 1)
                 self.assertEqual((bench.read("SSR"), bench.requests), (TDRE | RIE, set()))
                 bench.idle(1)
                 self.assertEqual((bench.read("SSR"), bench.requests),
@@ -405,8 +406,9 @@ class ReceivingTest(unittest.TestCase):
                 self.assertEqual(bench.machine.assumed.get(SAMPLES, 0), 0)
 
     def test_an_edge_inside_a_cycle(self):
-        """The bit begins with the first cycle that begins at the edge or after it."""
-        for late, first in ((0, 0), (1, 1), (CYCLE - 1, 1), (CYCLE, 1)):
+        """The bit begins with the first cycle that begins after the edge. One that begins at the
+        same moment is too early to see it, as for any other sample: entry 35."""
+        for late, first in ((-1, 0), (0, 1), (1, 1), (CYCLE - 1, 1), (CYCLE, 2)):
             bench = fast(99)
             put(bench, levels_of(0xFF), bench.time_ps + 10 * CYCLE + late, 100 * CYCLE)
             bench.idle(10 + first + 951)
@@ -415,15 +417,16 @@ class ReceivingTest(unittest.TestCase):
             self.assertTrue(bench.read("SSR") & RDRF)
 
     def test_five_samples(self):
-        """P. 202: the majority of five. Bit 0 begins at 100, so they are at 148 to 152."""
-        for high_from in range(145, 156):
+        """P. 202: the majority of five. The falling edge is seen at 1, so bit 0 begins at 101,
+        and they are at 149 to 153. A level that changes at such a moment is too late for it."""
+        for high_from in range(145, 157):
             for high_to in (high_from + 1, high_from + 2, high_from + 3, 400):
                 bench = fast(99)
                 start = bench.time_ps
                 for cycle, level in ((0, 0), (high_from, 1), (high_to, 0), (900, 1)):
                     bench.pin("P04").drive(level, at=start + cycle * CYCLE)
                 bench.idle(1000)
-                highs = sum(high_from <= at < high_to for at in range(148, 153))
+                highs = sum(high_from < at <= high_to for at in range(149, 154))
                 with self.subTest(high_from=high_from, high_to=high_to):
                     self.assertEqual(bench.read("RDR") & 1, highs >= 3)
                     self.assertEqual(bench.machine.assumed.get(SAMPLES, 0),
@@ -431,7 +434,7 @@ class ReceivingTest(unittest.TestCase):
 
     def test_no_start_bit(self):
         """P. 260: a start bit is one if the line is low when it is sampled. RBI is 1 then."""
-        for length, begun in ((50, False), (51, True)):  # the third sample is at 50
+        for length, begun in ((50, False), (51, True)):  # the third sample is at 51
             bench = fast(99)
             start = bench.time_ps
             put(bench, [0], start, CYCLE)
@@ -439,7 +442,7 @@ class ReceivingTest(unittest.TestCase):
             self.assertEqual(bench.read("ECCR"), RBI | TBI if bench.pin("P04").level else TBI)
             bench.idle(1)
             self.assertEqual(bench.read("ECCR"), TBI)
-            bench.idle(51)
+            bench.idle(52)
             self.assertEqual(bench.read("ECCR"), TBI if begun else TBI | RBI)
             bench.idle(1000)
             self.assertEqual(bench.read("SSR"), TDRE | (RDRF if begun else 0))
@@ -471,7 +474,7 @@ class ReceivingTest(unittest.TestCase):
         bench = fast(99)
         bench.write("SSR", RIE)
         put(bench, levels_of(0x11) + levels_of(0x22), bench.time_ps, 100 * CYCLE)
-        bench.idle(1951)
+        bench.idle(1952)
         self.assertEqual(bench.read("SSR"), TDRE | RIE | RDRF)
         bench.idle(1)
         self.assertEqual(bench.read("SSR"), TDRE | RIE | RDRF | ORE)
@@ -488,7 +491,7 @@ class ReceivingTest(unittest.TestCase):
         """Two without a gap. The first can be read until the second is there."""
         bench = fast(99)
         put(bench, levels_of(0x11) + levels_of(0x22), bench.time_ps, 100 * CYCLE)
-        bench.idle(1951)
+        bench.idle(1952)
         self.assertEqual(bench.read("RDR"), 0x11)
         bench.idle(1)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x22))
@@ -500,7 +503,7 @@ class ReceivingTest(unittest.TestCase):
         bench.write("SSR", RIE)
         put(bench, [*levels_of(0x47, stop_level=0), 1, *levels_of(0x48)], bench.time_ps,
             100 * CYCLE)
-        bench.idle(952)
+        bench.idle(953)
         self.assertEqual((bench.read("SSR"), bench.requests),
                          (TDRE | RIE | RDRF | FRE, {RECEPTION}))
         bench.write("SCR", EIGHT | RXE | CRE)  # p. 245: of the flags, only the three errors
@@ -523,7 +526,7 @@ class ReceivingTest(unittest.TestCase):
                 times.append((bench.time_ps - start) // CYCLE)
                 self.assertEqual(bench.read("RDR"), 0)
                 bench.write("SCR", EIGHT | RXE | TXE | CRE)
-        self.assertEqual(times, [952, 1952, 2952])
+        self.assertEqual(times, [953, 1953, 2953])
         self.assertEqual(bench.machine.assumed[AFTER_STOP], 3)
         # Up again: what had begun ends, and then the line is idle. An edge begins the next byte.
         bench.pin("P04").drive(1)
@@ -531,7 +534,7 @@ class ReceivingTest(unittest.TestCase):
         bench.read("RDR")
         self.assertEqual(bench.read("ECCR"), RBI | TBI)
         put(bench, levels_of(0x99), bench.time_ps, 100 * CYCLE)
-        bench.idle(952)
+        bench.idle(953)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x99))
 
     def test_the_way_out_of_a_low_line(self):
@@ -547,7 +550,7 @@ class ReceivingTest(unittest.TestCase):
         self.assertEqual(bench.read("SSR"), TDRE)
         bench.pin("P04").drive(1)
         put(bench, levels_of(0x3C), bench.time_ps + 100 * CYCLE, 100 * CYCLE)
-        bench.idle(1052)
+        bench.idle(1053)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x3C))
         self.assertGreater(bench.time_ps, start)
         self.assertNotIn(DISTURBED, bench.machine.assumed)
@@ -562,7 +565,7 @@ class ReceivingTest(unittest.TestCase):
         bench.idle(953)
         bench.read("RDR")
         bench.write("SCR", EIGHT | RXE | CRE)
-        bench.idle(1030 + 951 - 953)
+        bench.idle(1030 + 952 - 953)
         self.assertEqual(bench.read("SSR"), TDRE)
         bench.idle(1)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0xFF))
@@ -572,7 +575,7 @@ class ReceivingTest(unittest.TestCase):
         for first, second in ((1, 1), (1, 0), (0, 1), (0, 0)):
             bench = fast(99, scr_of(8, None, 2) | RXE)
             put(bench, [*levels_of(0xC3)[:-1], first, second, 1], bench.time_ps, 100 * CYCLE)
-            bench.idle(952)
+            bench.idle(953)
             with self.subTest(first=first, second=second):
                 self.assertEqual(bench.read("SSR"), TDRE | RDRF | (0 if first else FRE))
                 self.assertEqual(bench.read("ECCR") & RBI, 0)
@@ -603,7 +606,7 @@ class ReceivingTest(unittest.TestCase):
         """P. 85: until its bit is 1, the pin is low for the receiver: assumption 26."""
         bench = fast(99)
         bench.write("AIDRL", 0)  # to the receiver, that is a falling edge
-        bench.idle(952)
+        bench.idle(953)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF | FRE, 0))
         self.assertGreater(bench.machine.assumed[26], 0)
         bench = fast(99)
@@ -626,7 +629,7 @@ class ReceivingTest(unittest.TestCase):
                          ("pin-floating", "P04"))
         start = bench.time_ps
         pin.drive(0)
-        for cycle, level in ((100, 1), (149, None), (150, 1), (200, None), (247, 0), (251, None)):
+        for cycle, level in ((100, 1), (148, None), (150, 1), (200, None), (247, 0), (251, None)):
             if level is None:
                 pin.release(at=start + cycle * CYCLE)
             else:
@@ -638,8 +641,9 @@ class ReceivingTest(unittest.TestCase):
             except StopError as error:
                 self.assertEqual(error.stop.pin, "P04")
                 stops.append((bench.time_ps - start) // CYCLE)
-        # Bit 0 is sampled at 148 to 152, bit 1 at 248 to 252, bit 2 at 348 to 352.
-        self.assertEqual(stops, [149, 251, 252, 348, 349, 350, 351, 352])
+        # Bit 0 is sampled at 149 to 153, bit 1 at 249 to 253, bit 2 at 349 to 353. The sample at
+        # 251 still sees the low level, as the pin is let go at that very moment.
+        self.assertEqual(stops, [149, 252, 253, 349, 350, 351, 352, 353])
 
     def test_a_v_below_4(self):
         """P. 215 asks for at least 4. A single sample does then: entry 35."""
@@ -658,43 +662,103 @@ class ReceivingTest(unittest.TestCase):
             bench.idle(12 * (v + 1))
             self.assertEqual(bench.machine.assumed.get(SAMPLES, 0), marked)
 
+    def test_a_level_that_changes_at_the_moment_of_a_sample(self):
+        """Entry 35: such a sample sees the level before, whether the change was queued for that
+        time or is made when the bench has got there. 1 ps earlier it sees the new one."""
+        # The falling edge is seen at 1. Bit 0 is sampled at 149 to 153, and is 1 until the change.
+        for early, there, bit in ((1, False, 0), (0, False, 1), (0, True, 1), (-1, False, 1)):
+            bench = fast(99)
+            start = bench.time_ps
+            pin = bench.pin("P04")
+            pin.drive(0, at=start)
+            pin.drive(1, at=start + 100 * CYCLE)
+            change = start + 151 * CYCLE - early
+            if there:
+                bench.run_to(change)
+                pin.drive(0)
+            else:
+                pin.drive(0, at=change)
+            pin.drive(1, at=start + 900 * CYCLE)
+            bench.idle(960 - (bench.time_ps - start) // CYCLE)
+            with self.subTest(early=early, there=there):
+                self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, bit))
+                self.assertEqual(bench.machine.assumed[SAMPLES], 1)
+
+    def test_a_start_bit_at_the_moment_of_the_last_sample(self):
+        """The next byte may begin when the stop bit is sampled for the last time, at 953: that
+        sample is still high. 1 ps earlier it isn't, and the edge is lost."""
+        for early, there, comes in ((1, False, False), (0, False, True), (0, True, True),
+                                    (-1, False, True)):
+            bench = fast(99)
+            start = bench.time_ps
+            put(bench, levels_of(0x11), start, 100 * CYCLE)
+            second = edges_of(levels_of(0xFF), start + 953 * CYCLE - early, 100 * CYCLE)
+            if there:
+                bench.run_to(second[0][0])
+                bench.pin("P04").drive(0)
+                del second[0]
+            for time_ps, level in second:
+                bench.pin("P04").drive(level, at=time_ps)
+            bench.run_to(start + 1905 * CYCLE)
+            with self.subTest(early=early, there=there):
+                self.assertEqual(bench.read("RDR"), 0x11)
+                self.assertEqual(bench.read("SSR"), TDRE)
+                bench.idle(2)
+                self.assertEqual(bench.read("SSR"), TDRE | (RDRF if comes else 0))
+
+    def test_a_wire_between_two_bits(self):
+        """With v = 4 the five samples fill the bit, and the last one comes at the very moment at
+        which SOT begins the next bit. It is too early to see that: no sample is odd."""
+        for byte in range(256):
+            bench = fast(4)
+            bench.wire("P03", "P04")
+            bench.write("TDR", byte)
+            bench.idle(70)
+            self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, byte))
+            self.assertNotIn(SAMPLES, bench.machine.assumed)
+
     def test_how_far_the_rates_may_differ(self):
         """docs/lin-uart.md, "How far the two rates may differ". Our bits have L cycles; c is
         L // 2. Two bytes follow each other, and the first ends with a 0 before its stop bit.
 
-        Slower: the third sample of our stop bit, 9 L + c, comes after the other side's has
-        begun, 9 of its bits after the start. For L = 1667 that is 1759.555... cycles.
-        Faster: its second start bit, after 10 of its bits, comes when we are through with the stop
-        bit, at 9 L + c + 2. For L = 1667 that is 1583.8 cycles.
+        The start edge is seen d cycles later, more than 0 and at most 1. Slower: the third sample
+        of our stop bit, 9 L + c + d, comes after the other side's has begun, 9 of its bits after
+        the start. So 9 bits may take 9 L + c, whatever d is; for L = 1667 a bit has 1759.555...
+        Faster: the second start bit, after 10 of its bits, may not come before our last sample, at
+        9 L + c + 2 + d. So 10 bits need 9 L + c + 3; for L = 1667 a bit has 1583.9 cycles.
         """
         for v in (1666, 416):
             length = v + 1
             middle = length // 2
             longest = Fraction(9 * length + middle, 9)
-            shortest = Fraction(9 * length + middle + 2, 10)
-            nothing_wrong = (0x35, TDRE | RDRF)
-            for bit, good in ((longest, True), (longest + Fraction(1, 1000), False),
-                              (shortest + Fraction(1, 1000), True), (shortest, False)):
+            shortest = Fraction(9 * length + middle + 3, 10)
+            little = Fraction(1, 1000)
+            for bit, late, good in (
+                *((bit, late, True) for bit in (longest, shortest)
+                  for late in (0, 1, CYCLE // 2, CYCLE - 1)),
+                (longest + little, CYCLE - 1, False), (shortest - little, 0, False),
+            ):
                 bench = fast(v)
                 start = bench.time_ps
-                put(bench, levels_of(0x35) + levels_of(0x2A), start, bit * CYCLE)
-                bench.run_to(start + int((9 * length + middle + 2) * CYCLE))
+                put(bench, levels_of(0x35) + levels_of(0x2A), start + late, bit * CYCLE)
+                bench.run_to(start + (1 + 9 * length + middle + 2) * CYCLE)
                 flags = bench.read("SSR")
                 first = bench.read("RDR"), flags
                 bench.idle(11 * length)
                 second = bench.read("RDR"), bench.read("SSR")
-                with self.subTest(v=v, bit=float(bit)):
-                    self.assertEqual((first, second) == (nothing_wrong, (0x2A, TDRE)), good)
+                with self.subTest(v=v, bit=float(bit), late=late):
+                    self.assertEqual((first, second) == ((0x35, TDRE | RDRF), (0x2A, TDRE)), good)
             # In percent, as the page has them
             self.assertEqual([round(float(100 * (bit / length - 1)), 1)
-                              for bit in (shortest, longest)], [-5.0, 5.6 if v == 1666 else 5.5])
+                              for bit in (shortest, longest)],
+                             [-5.0, 5.6] if v == 1666 else [-4.9, 5.5])
 
     def test_the_page(self):
         text = (Path(__file__).parent.parent / "docs/lin-uart.md").read_text(encoding="utf-8")
         for v in (1666, 416):
             length = v + 1
             row, = re.findall(rf"^\| {v} .*", text, re.M)
-            self.assertIn(f"| {length} | {(9 * length + length // 2 + 2) / 10:.1f} cycles", row)
+            self.assertIn(f"| {length} | {(9 * length + length // 2 + 3) / 10:.1f} cycles", row)
             tenths = (9 * length + length // 2) * 10 // 9
             self.assertIn(f"| {tenths / 10} cycles", row)
 
@@ -823,7 +887,7 @@ class DisturbedTest(unittest.TestCase):
         put(bench, levels_of(0xF0), bench.time_ps, 100 * CYCLE)
         bench.idle(300)
         bench.write("SCR", EIGHT | PEN | TWO_STOPS | RXE)
-        bench.idle(652)
+        bench.idle(653)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0xF0))
         self.assertEqual(bench.machine.assumed[DISTURBED], 1)
 
@@ -865,7 +929,7 @@ class DisturbedTest(unittest.TestCase):
             level = new
         bench.idle(330)
         bench.write("BGR0", 49)
-        bench.idle(400 + 5 * 50 + 25 + 2 - 330 - 1)
+        bench.idle(400 + 5 * 50 + 25 + 3 - 330 - 1)
         self.assertEqual(bench.read("SSR"), TDRE)
         bench.idle(1)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x35))
@@ -920,10 +984,23 @@ class ClockTest(unittest.TestCase):
             bench.pin("P04").drive(level, at=at(time))
         bench.idle(330)
         bench.write("SYCC", 0x1D)
-        bench.idle(621)
+        bench.idle(622)
         self.assertEqual(bench.read("SSR"), TDRE)
         bench.idle(1)
-        self.assertEqual(bench.time_ps, at(952))
+        self.assertEqual(bench.time_ps, at(953))
+        self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x35))
+
+    def test_another_divider_in_the_stop_bit(self):
+        """The time of the last sample moves with the clock: 53 cycles are four times as long."""
+        bench = fast(99)
+        start = bench.time_ps
+        put(bench, levels_of(0x35), start, 100 * CYCLE)
+        bench.idle(900)
+        bench.write("SYCC", 0x1D)
+        bench.idle(52)
+        self.assertEqual(bench.read("SSR"), TDRE)
+        bench.idle(1)
+        self.assertEqual(bench.time_ps, start + (900 + 4 * 53) * CYCLE)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x35))
 
     def test_the_trim_in_the_middle_of_a_byte(self):
@@ -939,7 +1016,7 @@ class ClockTest(unittest.TestCase):
         bench.idle(1500)
         bench.write("CRTL", trim + 1)
         changed = bench.time_ps
-        rdrf = int(changed + (9 * 417 + 208 + 2 - 1500) * cycle)
+        rdrf = int(changed + (9 * 417 + 208 + 3 - 1500) * cycle)
         bench.run_to(rdrf - 1)
         while bench.time_ps < rdrf:
             self.assertFalse(bench.read("SSR") & RDRF)
@@ -1132,8 +1209,13 @@ class Line:
     def received(self, edges, until):
         """[(cycle, byte, flags)] for the changes [(time, level)] of a line that was high, if every
         byte is read before the next is there. until: the last cycle that counts."""
+        # A change at the very moment at which a cycle begins comes too late for it.
+        def seen_at(time):
+            cycle = int(time / self.cycle)
+            return next(n for n in (cycle, cycle + 1, cycle + 2) if int(n * self.cycle) > time)
+
         def level(cycle):
-            seen = [new for time, new in edges if time <= cycle * self.cycle]
+            seen = [new for time, new in edges if time < int(cycle * self.cycle)]
             return seen[-1] if seen else 1
 
         def bit(start):
@@ -1142,10 +1224,10 @@ class Line:
         falls = [time for (time, new) in edges if new == 0]
         found, ready, chained = [], Fraction(-1), None
         while True:
-            later = [time for time in falls if time > ready * self.cycle]
-            fall = -(-later[0] / self.cycle // 1) if later else None
+            later = [time for time in falls if time >= int(ready * self.cycle)]
+            fall = seen_at(later[0]) if later else None
             if chained is not None and not (
-                later and later[0] <= (chained + self.length // 2 + 2) * self.cycle
+                later and later[0] < int((chained + self.length // 2 + 2) * self.cycle)
             ):
                 start = chained
             elif fall is None:

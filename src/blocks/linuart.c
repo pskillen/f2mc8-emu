@@ -80,6 +80,7 @@ struct state {
     uint8_t shifted, ones;
     uint8_t taken, highs;          /* samples of the present bit, and how many were high */
     uint8_t level;                 /* of SIN, as f2mc8_sample and pin have it */
+    uint8_t fell;                  /* at the very moment of a bit's last sample */
 };
 
 /* ---- The counters ---- */
@@ -141,14 +142,6 @@ static void set_reload(struct counter *c, uint16_t old, uint16_t new, uint64_t l
 static uint64_t edge_now(const f2mc8 *m)
 {
     return f2mc8_edges(m, MCLK, f2mc8_now(m));
-}
-
-/* What happens to SIN now is seen by this edge, and by no earlier one. */
-static uint64_t edge_from_now(const f2mc8 *m)
-{
-    const uint64_t edge = edge_now(m);
-
-    return f2mc8_edge_time(m, MCLK, edge) == f2mc8_now(m) ? edge : edge + 1;
 }
 
 static void book(f2mc8 *m, const struct use *u, struct state *s, uint32_t slot, uint64_t edge)
@@ -277,16 +270,18 @@ static uint64_t sample_edge(const struct state *s, uint32_t n)
  */
 static void plan_receiving(f2mc8 *m, const struct use *u, struct state *s)
 {
+    const uint32_t last = samples_of(s) - 1;
     uint64_t edge = NOTHING;
 
     if (s->place != 0 && s->receive.from != 0)
-        edge = sample_edge(s, s->level == F2MC8_FLOATING ? s->taken : samples_of(s) - 1);
+        edge = sample_edge(s, s->level == F2MC8_FLOATING && s->taken < last ? s->taken : last);
     book(m, u, s, RECEIVE, edge);
 }
 
 static void begin_bit(struct state *s)
 {
     s->taken = s->highs = 0;
+    s->fell = 0;
 }
 
 static void await_edge(struct state *s)
@@ -355,24 +350,44 @@ static void receive(f2mc8 *m, struct state *s, bool high)
     begin_bit(s);
 }
 
-/* The samples before that edge have seen the level that SIN had until now. */
+/*
+ * SIN changes now. The samples until now have seen the level before, and so has one at this very
+ * moment: a clocked circuit is too late for the change. So what comes from a wire, whose other
+ * end may move with the same edge, doesn't hang on which of the two is asked first.
+ */
 static void take_samples(struct state *s, uint64_t edge)
 {
     while (s->receive.from != 0 && s->taken < samples_of(s) &&
-           sample_edge(s, s->taken) < edge) {
+           sample_edge(s, s->taken) <= edge) {
         s->taken++;
         s->highs += s->level == F2MC8_HIGH;
+    }
+}
+
+/*
+ * p. 219: a falling edge loads the counter, while it waits for one. It is seen as a sample sees
+ * a level, so by the first edge of the machine clock after it.
+ */
+static void fall(struct state *s, uint64_t edge)
+{
+    if (s->place == 0 || (s->place == 1 && s->chained)) {
+        load(&s->receive, s->reload, edge);
+        begin_reception(s, false);
     }
 }
 
 static void sample(f2mc8 *m, const struct use *u, struct state *s, uint64_t edge)
 {
     const uint32_t samples = samples_of(s);
-    const bool high = f2mc8_sample(m, u, LINUART_SIN);
+    const bool fell = s->fell;
 
-    while (s->taken < samples && sample_edge(s, s->taken) <= edge) {
-        s->taken++;
-        s->highs += high;
+    if (s->taken < samples) {
+        const bool high = f2mc8_sample(m, u, LINUART_SIN);
+
+        while (s->taken < samples && sample_edge(s, s->taken) <= edge) {
+            s->taken++;
+            s->highs += high;
+        }
     }
     if (s->taken == samples) {
         const bool majority = 2 * s->highs > samples;
@@ -382,6 +397,8 @@ static void sample(f2mc8 *m, const struct use *u, struct state *s, uint64_t edge
         /* The next bit begins when the counter is loaded, which may be with a new value. */
         load(&s->receive, s->reload, s->receive.loaded + s->receive.from + 1);
         receive(m, s, majority);
+        if (fell)
+            fall(s, edge + 1);
         tell(m, u, s);
     }
     plan_receiving(m, u, s);
@@ -390,22 +407,18 @@ static void sample(f2mc8 *m, const struct use *u, struct state *s, uint64_t edge
 static void pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level, uint64_t time_ps)
 {
     struct state *s = f2mc8_state(m, u);
-    const uint64_t edge = edge_from_now(m);
 
     (void)role;
-    if (s->place != 0)
-        take_samples(s, edge);
+    (void)time_ps;
+    /* A sample that found nothing on the line is trouble if that is still so. */
+    if (s->place != 0 && s->level != F2MC8_FLOATING)
+        take_samples(s, edge_now(m));
     s->level = (uint8_t)level;
-    if (level == F2MC8_LOW && (s->place == 0 || (s->place == 1 && s->chained))) {
-        load(&s->receive, s->reload, edge);            /* p. 219 */
-        begin_reception(s, false);
-    }
-    /* Nothing can be booked for now. The last sample is booked already. */
-    if (level == F2MC8_FLOATING && s->place != 0 && s->receive.from != 0 &&
-        s->taken + 1u < samples_of(s) && sample_edge(s, s->taken) == edge &&
-        f2mc8_edge_time(m, MCLK, edge) == time_ps) {
-        s->highs += f2mc8_sample(m, u, LINUART_SIN);
-        s->taken++;
+    if (level == F2MC8_LOW) {
+        if (s->place != 0 && s->taken == samples_of(s))
+            s->fell = 1;               /* that sample comes first, in a moment */
+        else
+            fall(s, edge_now(m) + 1);
     }
     plan_receiving(m, u, s);
 }
