@@ -35,7 +35,7 @@ is where MN702-00009 starts to describe the registers.
 | 8/16-bit composite timers | stops | T01CR1, T00CR1, T11CR1, T10CR1, T01CR0, T00CR0, T01DR, T00DR, TMCR0, T11CR0, T10CR0, T11DR, T10DR, TMCR1 | 160 |
 | External interrupts | stops | EIC00, EIC10, EIC20, EIC30, EIC01 | 184 |
 | Interrupt pin selection | stops | WICR | 193 |
-| LIN-UART | **built** for operating mode 0; the other modes, the external clock, the clock output and direct access to the pins stop with `unbuilt-mode`: [lin-uart.md](lin-uart.md) | SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1, BGR0 | 244 |
+| LIN-UART | **built** for operating mode 0; the other modes, the external clock, the clock output and direct access to SOT stop with `unbuilt-mode`: [lin-uart.md](lin-uart.md) | SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1, BGR0 | 244 |
 | A/D converter | stops | ADC1, ADC2, ADDH, ADDL | 273 |
 | Low-voltage detection | stops | LVDR | 287 |
 | Clock supervisor | stops | CMCR, CMDR | 299 |

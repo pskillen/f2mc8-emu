@@ -1,7 +1,7 @@
 /*
  * The LIN-UART in operating mode 0, which is an asynchronous serial port: MN702-00009
- * p. 197-262. The other modes, the external clock, the clock output and direct access to the
- * two pins aren't built and stop: docs/lin-uart.md has the bits.
+ * p. 197-262. The other modes, the external clock, the clock output and direct access to SOT
+ * aren't built and stop: docs/lin-uart.md has the bits.
  *
  * Two counters divide the machine clock, one for each direction. Each counts from the reload
  * value v down to 0, so a bit takes v + 1 cycles: p. 214 and 215. (The drawing on p. 218 goes
@@ -439,12 +439,11 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
         if (reg == LINUART_ECCR)
             forbidden = value & ECCR_ZERO;
     } else {
-        if (reg == LINUART_ESCR && !access->rmw)
-            unbuilt = SIOP;                            /* it shows SIN: p. 253 */
         if (reg == LINUART_DATA && access->rmw)
             forbidden = 0xFF;                          /* p. 251 */
-        /* RBI is about the level of SIN, unless a byte is coming in. */
-        if (reg == LINUART_ECCR && (s->place == 0 || s->chained) &&
+        /* SIOP is the level of SIN, p. 234 and 253, and so is RBI unless a byte is coming in. */
+        if (((reg == LINUART_ESCR && !access->rmw) ||
+             (reg == LINUART_ECCR && (s->place == 0 || s->chained))) &&
             !f2mc8_admit_pin(m, w, u->pins[LINUART_SIN]))
             return false;
     }

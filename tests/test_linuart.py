@@ -116,9 +116,24 @@ class RegisterTest(unittest.TestCase):
                         before = value & kept[name] | always.get(name, 0)
                     self.assertEqual(bench.read(name, rmw=True), before)
 
+    def test_a_plain_read_of_escr_shows_the_line(self):
+        """P. 234 and 253: SIOP is the level of SIN, whatever was written, and nothing changes."""
+        bench = fast(99)
+        for held in (0x00, 0x04, 0xB0):
+            bench.write("ESCR", held)
+            for level in (0, 1):
+                bench.pin("P04").drive(level)
+                self.assertEqual(bench.read("ESCR"), held & 0xB0 | level << 2)
+                self.assertEqual(bench.read("ESCR", rmw=True), held | 0x40)
+        bench.pin("P04").release()
+        bench.pin("P04").pull(None)
+        self.assertStops(lambda: bench.read("ESCR"), "pin-floating")
+        self.assertEqual(bench.read("ESCR", rmw=True), 0xF0)
+        bench.write("AIDRL", 0)  # switched off, it is low whatever is on the pin
+        self.assertEqual(bench.read("ESCR"), 0xB0)
+
     def test_reads_that_stop(self):
         bench = Bench()
-        self.assertStops(lambda: bench.read("ESCR"), "unbuilt-mode", 0x04)
         for name in ("RDR", "TDR"):  # p. 251
             self.assertStops(lambda: bench.read(name, rmw=True), "reserved-setting", 0xFF)
 

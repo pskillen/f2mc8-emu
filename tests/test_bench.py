@@ -388,9 +388,6 @@ class PageTest(unittest.TestCase):
             try:
                 bench.read(name, allow="pin-floating")
             except StopError as error:
-                if name == "ESCR":  # modelled, but for the bit that shows a pin
-                    self.assertEqual(error.stop.reason, "unbuilt-mode")
-                    continue
                 self.assertEqual(error.stop.reason, "unbuilt")
                 stopped.add(name)
         self.assertEqual(set(re.findall(r"[A-Z]+\d?", listed)), stopped)

@@ -118,9 +118,7 @@ known. Real edges need time and real clocks waver, so stay well inside.
 | SMR | 5, OTO, without EXT | has to be 0 in mode 0 (p. 235) | `reserved-setting` |
 | SMR | 1, SCKE | clock output | `unbuilt-mode` |
 | ESCR | 3, SOPE | direct access to SOT | `unbuilt-mode` |
-| ESCR | 2, SIOP | direct access to SIN: a plain read of ESCR shows it, and stops whatever else the program wants to see there. A bit instruction doesn't show it, and is allowed | `unbuilt-mode` |
-| ESCR | 1, CCO | continuous clock output | `unbuilt-mode` |
-| ESCR | 0, SCES | clock edge: has to be 0 in mode 0 (p. 254) | `reserved-setting` |
+| ESCR | 1 and 0, CCO and SCES | continuous clock output and clock edge: have to be 0 in mode 0 (p. 235 and 254) | `reserved-setting` |
 | ECCR | 7 and 2 | always to be 0 (p. 255 and 256) | `reserved-setting` |
 | ECCR | 6, LBR | send a LIN break: has to be 0 in mode 0 (p. 255) | `reserved-setting` |
 | RDR/TDR | all | a bit instruction, such as SETB (p. 251) | `reserved-setting` |
