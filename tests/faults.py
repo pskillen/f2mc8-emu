@@ -997,7 +997,8 @@ IN_SYSC = [
           "    if (!m->crystal_pins)\n        s->ready &=",
           "    if (!m && !m->crystal_pins)\n        s->ready &="),
     Fault("a write of SYSC doesn't start the crystal", CLOCKS,
-          "    if (what & CLOCK_CRYSTAL_PINS)\n", "    if (what & CLOCK_CRYSTAL_PINS & 1)\n"),
+          "    if (what & CLOCK_CRYSTAL_PINS) {\n",
+          "    if (what & CLOCK_CRYSTAL_PINS & 1) {\n"),
     Fault("the crystal's pins go by PGSEL", PORT,
           "f2mc8_give_crystal_pins(m, !(value & SYSC_PFSEL));",
           "f2mc8_give_crystal_pins(m, !(value & 0x80));"),
@@ -1013,6 +1014,8 @@ IN_SYSC = [
           "        look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);", "        (void)value;"),
     Fault("MOSCE without the pins isn't marked", CLOCKS,
           "        look_at_crystal_pins(m, s, value & MOSCE);", "        (void)value;"),
+    Fault("taking the pins back while MOSCE is on isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, true);\n", ""),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

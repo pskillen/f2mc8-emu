@@ -40,9 +40,9 @@ times 4, and no divider.
   is 0 and the old clock runs on, for ever if need be. The report has
   [assumption 46](assumptions.md) if main clock mode or MOSCE was asked for with the bit still 1.
   While the crystal has no pins, the wait in WATR can still be changed.
-- Setting that bit again while MOSCE is on stops the crystal, and MRDY goes to 0. In main clock
-  mode it would leave the chip without a clock, so there it stops with `unbuilt-mode`, from the
-  moment at which that mode is selected.
+- Setting that bit again while MOSCE is on stops the crystal, and MRDY goes to 0 and stays there:
+  that is assumption 46 too. In main clock mode it would leave the chip without a clock, so there it
+  stops with `unbuilt-mode`, from the moment at which that mode is selected.
 - The subclock stops with `unbuilt-mode`. The codes of SCS that p. 28 forbids stop with
   `reserved-setting`. So does another multiplier while the PLL is on (p. 29), and another wait
   for the main clock while that is waited for (p. 31).

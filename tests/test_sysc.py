@@ -127,6 +127,8 @@ wait:   MOV A,0x0d
         self.assertEqual(marks(("SYCC", MAIN | BY_16), ("SYCC", MAIN | BY_1)), 2)
         self.assertEqual(marks(("SYSC", CRYSTAL), ("SYCC2", 0x07), ("SYCC", MAIN | BY_1)), 0)
         self.assertEqual(marks(("SYSC", CRYSTAL), ("SYSC", RUNS_PORTS)), 0)
+        self.assertEqual(marks(("SYSC", CRYSTAL), ("SYCC2", 0x07), ("SYSC", RUNS_PORTS)), 1)
+        self.assertEqual(marks(("SYCC2", 0x07), ("SYSC", RUNS_PORTS)), 1)  # no change
         self.assertEqual(marks(("SYCC2", 0x03), ("SYCC", PLL | BY_1), ("PLLC", 0x80)), 0)
         # p. 35: MOSCE has no effect in sub-CR clock mode.
         self.assertEqual(marks(("SYCC", SUB_CR | BY_1), ("SYCC2", 0x07)), 0)
@@ -148,6 +150,21 @@ wait:   MOV A,0x0d
         bench.write("SYSC", CRYSTAL)  # no change
         bench.idle(1)
         self.assertEqual(bench.read("SYCC2"), 0x77)
+        self.assertEqual(bench.machine.assumed[PINS], 3)  # once each time they were taken
+
+    def test_a_program_that_takes_the_pins_back_hangs_and_the_report_says_why(self):
+        m = Machine(crystal_hz=HZ, image=program("""
+        MOV A,#0x83
+        MOV 0x0fe8,A
+        MOV 0x0d,#0x07
+        MOV A,#0xc3
+        MOV 0x0fe8,A
+wait:   MOV A,0x0d
+        AND A,#0x40
+        BEQ wait
+"""))
+        self.assertEqual(m.run(max_ms=50).reason, "time")
+        self.assertEqual([item.what for item in m.report().unusual], [PINS])
 
     def test_other_waits_go_on_without_it(self):
         # p. 26: the PLL would be before the crystal, but a wait that has begun is finished.

@@ -218,7 +218,7 @@ static void update(f2mc8 *m, const struct use *u, struct state *s)
     f2mc8_set_source(m, source_of(oscillator_of(s->mode)), halves_of(s), dividers[s->divider]);
 }
 
-/* A program has just asked for the main clock. Without the pins it never gets ready. */
+/* A program has just asked for the main clock, or taken its pins. Without them it isn't ready. */
 static void look_at_crystal_pins(f2mc8 *m, const struct state *s, bool asked)
 {
     if (asked && !m->crystal_pins && (s->enabled & BIT(MAIN_CLOCK)))
@@ -426,8 +426,10 @@ static void clock_changed(f2mc8 *m, const struct use *u, uint32_t what)
     struct state *s = f2mc8_state(m, u);
     const uint64_t now = f2mc8_now(m);
 
-    if (what & CLOCK_CRYSTAL_PINS)
+    if (what & CLOCK_CRYSTAL_PINS) {
+        look_at_crystal_pins(m, s, true);
         update(m, u, s);
+    }
     if (!(what & CLOCK_MAIN_CR) || s->waited == NOBODY)
         return;
     s->left -= (now - s->from) * s->twice_hz;
