@@ -413,6 +413,14 @@ class PeerTest(unittest.TestCase):
         bench.idle(20)
         self.assertTrue(peer.done, peer.waiting)
 
+    def test_it_plays_only_once(self):
+        m, peer = self.play([Send(b"a"), Expect(b"a")])
+        for machine in (echo(), m):
+            with self.assertRaisesRegex(ValueError, "has begun its script already"):
+                peer.attach(machine)
+        with self.assertRaisesRegex(ValueError, "isn't attached to that machine"):
+            peer.finish(echo())
+
     def test_over_a_reset(self):
         m = echo()
         peer = Peer("sio", [Send(b"a"), Expect(b"a"), Pause(5), Send(b"b"), Expect(b"b")], BAUD)

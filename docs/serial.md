@@ -195,6 +195,10 @@ b'ABCcba\xd8'
 - `within_ms=None` waits for as long as the machine runs.
 - A mistake in the script itself, such as a byte that doesn't fit the format, raises an error when
   the `Peer` is made.
+- **A `Peer` plays its script once.** A second `attach` is a `ValueError`, so make a new one for each
+  machine.
+- Have only one at a port: a second one would hear the chip's answers to the first, and take them for
+  its own.
 
 `peer.finish(m, ms=1000, *, allow=())` runs the machine until the script is over and its last bit is
 out. If that takes longer it raises `SerialError`, with what the script waits for. As in

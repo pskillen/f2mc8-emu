@@ -569,6 +569,7 @@ class Peer(_Follower):
     The script begins when the peer is attached. Each step starts at the exact time at which the
     one before ended: for bytes from the chip the end of their last stop bit. `received` has all
     frames from the chip, `done` says whether the script is over, and `waiting` what it waits for.
+    A Peer plays its script once, so each machine needs its own.
     """
 
     def __init__(self, port, script, baud):
@@ -587,6 +588,7 @@ class Peer(_Follower):
         self._read = 0  # how many of `received` the steps have taken
         self._clock = 0  # when the last step ended or will end
         self._since = None  # when the wait of this step began
+        self._begun = False
         # What the chip has done to its output, (time_ps, level), for a Rate to begin with
         self._seen = []
 
@@ -618,7 +620,10 @@ class Peer(_Follower):
                 raise
 
     def attach(self, machine):
+        if self._begun:
+            raise ValueError("this Peer has begun its script already: make a new one")
         self._follow(machine, self.format)
+        self._begun = True
         self._clock = machine.time_ps
         self._seen.append((machine.time_ps, machine.pin(PORTS[self.port][1]).output))
         self._go_on(machine, [], settled=True)
