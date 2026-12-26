@@ -95,7 +95,7 @@ def turns(began):
 
 
 class Holder(Device):
-    """Holds P15, or another pin, low as long as the chip does, and lets it go when it hears of a high level."""
+    """Holds a pin low as long as the chip does, and lets it go when it hears of a high level."""
 
     def __init__(self, lets_go=True, pin="P15"):
         self.lets_go, self.pin = lets_go, pin
