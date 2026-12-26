@@ -596,6 +596,11 @@ class Peer(_Follower):
         self._begun = False
         # What the chip has done to its output, (time_ps, level), for a Rate to begin with
         self._seen = []
+        self._begin = 0  # the time from which the present format counts,
+        self._reread = 0  # and how many of `received` are older
+        self._last_rate = max(
+            (number for number, step in enumerate(self.script) if isinstance(step, Rate)),
+            default=-1)
         steps = ", ".join(map(_describe, self.script))
         self.about = f"a script for port {port} in {self.format}: [{steps}]"
 
@@ -632,11 +637,12 @@ class Peer(_Follower):
         self._follow(machine, self.format)
         self._begun = True
         self._clock = machine.time_ps
+        self._begin = machine.time_ps
         self._seen.append((machine.time_ps, machine.pin(PORTS[self.port][1]).output))
         self._go_on(machine, [], settled=True)
 
     def on_pin(self, machine, change):
-        if any(isinstance(step, Rate) for step in self.script[self._step:]):
+        if self._step <= self._last_rate:
             self._seen.append((change.time_ps, change.level))
         super().on_pin(machine, change)
 
@@ -750,16 +756,19 @@ class Peer(_Follower):
         """From now on in this format, and with it what the chip has sent since its last whole byte.
 
         The step's end may be over by an instruction, and a chip whose rate is a bit higher begins
-        its next byte before that end. So it is from the middle of that byte's last stop bit.
+        its next byte before that end. So it is from the middle of that byte's first stop bit, or
+        of the start bit after a glitch: from there on another byte can begin.
         """
-        half_a_bit = floor(self.format.bit_ps / 2)
-        self.format = format
-        end = self._clock - half_a_bit
-        while len(self.received) > self._read and self.received[-1].time_ps >= end:
+        old, self.format = self.format, format
+        end = self._clock - old.bit_ps / 2
+        while (len(self.received) > max(self._read, self._reread)
+               and self.received[-1].time_ps >= end):
             self.received.pop()
-        begin = self._seen[0][0]
-        if self.received:
-            begin = max(begin, self.received[-1].end_ps - half_a_bit)
+        if len(self.received) > self._reread:
+            last = self.received[-1]
+            bits = 0 if last.error == "glitch" else old.length - old.stops
+            self._begin = last.time_ps + ceil((bits + Fraction(1, 2)) * old.bit_ps)
+        self._reread, begin = len(self.received), self._begin
         first = bisect.bisect_left(self._seen, begin, key=lambda change: change[0])
         self._decoder = Decoder(self.format, self._seen[max(first - 1, 0)][1])
         self._decoder.until(begin)

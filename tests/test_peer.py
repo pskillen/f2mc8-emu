@@ -5,6 +5,7 @@ machine clock is the one after a reset, 4 µs a cycle, and a bit is 100 cycles a
 """
 
 import unittest
+from fractions import Fraction
 
 from f2mc8emu import (
     Answer,
@@ -419,6 +420,55 @@ class PeerTest(unittest.TestCase):
         chip_sends(bench, b"a", Gap(10))
         chip_sends(bench, b"b", format=fast)
         bench.idle(20)
+        self.assertTrue(peer.done, peer.waiting)
+
+    def test_another_rate_after_a_frame_that_was_over_early(self):
+        for pieces, stops, error in (
+            ([Cut(0xFF, 0.3)], 1, "glitch"),
+            ([BadStop(0x55)], 2, "framing"),
+            ([Break(9.8)], 2, "break"),
+        ):
+            for bits in (10, 60, 300, 700, 1100):  # in hundredths, from the end of the frame's lows
+                with self.subTest(error, bits=bits):
+                    bench, format = quiet_bench(), Format(BAUD, stops=stops)
+                    late = Format(BAUD).duration_ps(pieces) + bits * CYCLE
+                    peer = Peer("sio", [Pause(Fraction(late, MS)), Rate(format)], format)
+                    peer.attach(bench.machine)
+                    chip_sends(bench, *pieces)
+                    bench.idle(80)
+                    chip_sends(bench, b"b", format=format)
+                    bench.idle(2_000)
+                    self.assertTrue(peer.done, peer.waiting)
+                    self.assertEqual([frame.error for frame in peer.received], [error, None])
+                    self.assertEqual(peer.received[1].value, ord("b"))
+
+    def test_two_rates_in_a_row(self):
+        bench = quiet_bench()
+        peer = Peer("sio", [
+            Expect(b"a"), Rate(1_250), Rate(Format(5_000, bits=5)), Rate(BAUD), Expect(b"b"),
+        ], BAUD)
+        peer.attach(bench.machine)
+        chip_sends(bench, b"ab")
+        bench.idle(200)
+        self.assertTrue(peer.done, peer.waiting)
+
+    def test_a_byte_from_before_two_rates_is_kept(self):
+        bench, fast = quiet_bench(), Format(10_000)
+        peer = Peer("sio", [Pause(1.2), Rate(400), Rate(fast), Expect(b"a")], fast)
+        peer.attach(bench.machine)
+        chip_sends(bench, b"a", format=fast)
+        bench.idle(200)
+        self.assertTrue(peer.done, peer.waiting)
+
+    def test_a_byte_at_the_new_rate_that_begins_half_an_old_bit_early(self):
+        """To the old rate its start bit is a glitch, which is over before the step is taken."""
+        bench, fast = quiet_bench(), Format(10_000)
+        pause = 750 * CYCLE - 3_000_000  # the step is taken at the next cycle
+        peer = Peer("sio", [Pause(Fraction(pause, MS)), Rate(fast), Expect(b"c")], BAUD)
+        peer.attach(bench.machine)
+        bench.idle(700)
+        chip_sends(bench, b"c", format=fast)
+        bench.idle(200)
         self.assertTrue(peer.done, peer.waiting)
 
     def test_an_answer_takes_its_time(self):

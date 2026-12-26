@@ -9,7 +9,7 @@ import itertools
 import unittest
 from fractions import Fraction
 
-from f2mc8emu import BadParity, BadStop, Break, Cut, Expect, Format, Machine, Peer
+from f2mc8emu import BadParity, BadStop, Break, Cut, Expect, Format, Machine, Peer, SerialError
 from f2mc8emu.asm import assemble
 from f2mc8emu.testing import Bench
 
@@ -222,11 +222,9 @@ class UartTests:
 class UartSioTest(UartTests, unittest.TestCase):
     port = UartSio
 
-    def test_bits_that_are_shorter_than_an_instruction(self):
-        """DIVU takes 17 cycles, and here a bit has 8 and more."""
-        for reload in (2, 3, 4, 5):
-            with self.subTest(reload):
-                m = Machine(image=assemble(f"""
+    def fast(self, reload):
+        """A chip that sends 0x55 all the time, with a bit of 4 * reload cycles. DIVU takes 17."""
+        return Machine(image=assemble(f"""
         .org 0x9000
 start:  MOV 0x56, #0x0C         ; SMC10: 8 bits, no parity, 1 stop bit
         MOV A, #{reload}
@@ -244,9 +242,34 @@ loop:   MOVW A, #1000
         .db 0
         .dw start
 """))
+
+    def test_bits_that_are_shorter_than_an_instruction(self):
+        for reload in (2, 3, 4, 5):
+            with self.subTest(reload):
+                m = self.fast(reload)
                 peer = Peer("sio", [Expect(b"\x55" * 20)], Fraction(250_000, 4 * reload))
                 peer.attach(m)
                 peer.finish(m, 100)
+
+    def test_the_shortest_wait_that_is_enough(self):
+        """To the middle of the last stop bit, also if all of that is in one instruction."""
+        baud = Fraction(250_000, 8)
+        m = self.fast(2)
+        start = m.time_ps
+        m.serial("sio")
+        m.run_for(ms=10)
+        for count, frame in enumerate(m.serial("sio").frames(baud)[:20], 1):
+            over = frame.end_ps - 4 * 4_000_000 - start
+            for wait, enough in ((over, True), (over - 40 * 4_000_000, False)):
+                with self.subTest(count, enough=enough):
+                    m = self.fast(2)
+                    peer = Peer("sio", [Expect(b"\x55" * count, Fraction(wait, 10**9))], baud)
+                    peer.attach(m)
+                    if enough:
+                        peer.finish(m)
+                    else:
+                        with self.assertRaisesRegex(SerialError, "waits for"):
+                            peer.finish(m)
 
 
 class LinUartTest(UartTests, unittest.TestCase):
