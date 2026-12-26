@@ -3,6 +3,7 @@
 No library is built here: small modules of tests in a folder of their own stand in for ours.
 """
 
+import argparse
 import contextlib
 import io
 import tempfile
@@ -80,6 +81,24 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(printed, "")
         self.assertIn("neither in METHODS nor in LEFT_OUT", end)
         self.assertTrue(end.endswith(": tests.test_b"), end)
+
+    def test_a_choice_by_number_or_by_file(self):
+        pins = faults.numbers_of("src/pins.c")
+        self.assertTrue(pins)
+        for number, (fault, _) in enumerate(faults.FAULTS, 1):
+            self.assertEqual(number in pins, fault.file == "src/pins.c")
+        self.assertEqual(faults.numbers_of("7"), [7])
+        self.assertEqual(faults.numbers_of("9,3-5,4"), [3, 4, 5, 9])
+        self.assertEqual(faults.numbers_of("1,src/pins.c"), sorted({1, *pins}))
+        for wrong in ("", "0", "5-3", "9999", "src/none.c", "-4", "3-x"):
+            with self.subTest(wrong), self.assertRaises(argparse.ArgumentTypeError):
+                faults.numbers_of(wrong)
+
+    def test_each_place_is_there_once(self):
+        for fault, _ in faults.FAULTS:
+            with self.subTest(fault.what):
+                text = (faults.ROOT / fault.file).read_text(encoding="utf-8")
+                self.assertEqual(text.count(fault.old), 1)
 
     def test_ours_are_all_there(self):
         faults.check_modules()

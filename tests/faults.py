@@ -3,6 +3,9 @@
     python3 -m tests.faults                 all of them
     python3 -m tests.faults --part 1/2      one of 2 equal parts, on its own
     python3 -m tests.faults --only 7        one of them, with what it was caught by
+    python3 -m tests.faults --only 7,20-31,src/pins.c   some, by number or by file
+
+With make: make -j2 ONLY=src/pins.c faults. Only the tests that the chosen faults need are run.
 
 A fault in the processor must be caught by the instruction cases in tests/cases or by
 the comparison with the second model (tests/compare.py). Both run on a processor
@@ -34,6 +37,7 @@ CLOCKS, RESETS, NVR = "src/blocks/clock.c", "src/blocks/reset.c", "src/blocks/nv
 TBT, WDT = "src/blocks/tbt.c", "src/blocks/wdt.c"
 CTIMER = "src/blocks/ctimer.c"
 UARTSIO = "src/blocks/uartsio.c"
+FLASH = "src/blocks/flash.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
@@ -52,6 +56,7 @@ METHODS = {
     "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
                    "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart",
                    "tests.test_serial_and_uarts", "tests.test_terminal"],
+    "flash tests": ["-m", "unittest", "-f", "tests.test_flash", "tests.test_sweep"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -59,6 +64,7 @@ AROUND = ("other tests",)
 INSIDE = ("C tests",)
 TIMERS = ("timer tests",)
 UART = ("UART tests",)
+IN_FLASH = ("flash tests",)
 LIN_UART = ("LIN-UART tests",)
 
 # The tests most likely to catch a fault in a file, or the quickest of them. Each runs alone
@@ -97,10 +103,12 @@ LEFT_OUT = {
     "tests.test_images": "the reading of images, which is in Python",
     "tests.test_instructions": "the processor, against the table in which faults are planted",
     "tests.test_library": "the version and which library is loaded",
+    "tests.test_pair": "two machines side by side, which is in Python",
     "tests.test_peer": "the scripted other side, which is in Python",
     "tests.test_report": "the report, which is in Python",
     "tests.test_second_model": "the comparison, which is a method itself",
     "tests.test_serial": "bytes as levels, which is in Python",
+    "tests.test_update": "an example, and the search for cuts, which is in Python",
 }
 
 
@@ -286,7 +294,7 @@ IN_THE_PROCESSOR = [
           "    m->pc = read_word(m, w, 0xFFFE, 0xFFFF);",
           "    m->step_pc = m->pc;\n    m->pc = read_word(m, w, 0xFFFE, 0xFFFF);\n"
           "    m->mode = read_byte(m, w, MODE_ADDRESS, false);"),
-    Fault("mode bytes 01 to FE start", CPU, "if (m->mode != 0) {", "if (m->mode == 0xFF) {"),
+    Fault("mode bytes 01 to FE start", CPU, "if (m->mode != 0 || is_ch", "if (m->mode == 0xFF || is_ch"),
     Fault("the I/O area ends at 1000", CPU, "addr >= 0x0F80 && addr < 0x1000",
           "addr >= 0x0F80 && addr <= 0x1000"),
     Fault("the total of cycles forgets resets and entries", CPU, "    m->cycles += cycles;",
@@ -716,12 +724,11 @@ IN_THE_CLOCKS = [
           "        return BIT(SUB_CR_CLOCK) | BIT(MAIN_CR_CLOCK);\n    case MODE_PLL",
           "        return BIT(SUB_CR_CLOCK) | BIT(MAIN_CR_CLOCK) | BIT(PLL_CLOCK);\n"
           "    case MODE_PLL"),
-    Fault("a higher trim makes the clock faster", NVR,
-          "    return (int32_t)s->stored[reg - NVR_CRTH] - trim;",
-          "    return trim - (int32_t)s->stored[reg - NVR_CRTH];"),
+    Fault("a higher trim makes the clock faster", HEADER,
+          "return (m->factory[reg] & TRIM) - (trim & TRIM);",
+          "return (trim & TRIM) - (int32_t)(m->factory[reg] & TRIM);"),
     Fault("a software reset leaves the trim alone", NVR,
-          "    s->stored[0] = s->trim[0] = coarse;",
-          "    s->stored[0] = coarse;\n"
+          "    s->trim[0] = coarse;",
           "    if (cause != F2MC8_RESET_SOFTWARE)\n"
           "        s->trim[0] = coarse;"),
     Fault("the codes of the time-base timer are in order", TBT,
@@ -1491,6 +1498,105 @@ IN_THE_LIN_UART = [
           "f2mc8_listen(m, u, LINUART_SIN, value & RXE);", "f2mc8_listen(m, u, LINUART_SIN, true);"),
 ]
 
+FOR_FLASH = [
+    # Jobs
+    Fault("a byte replaces the old one", FLASH, "m->mem[addr] &= s->value;",
+          "m->mem[addr] = s->value;"),
+    Fault("a byte is programmed at once", FLASH, "possible ? program_time(m) : LONGEST_PROGRAM);",
+          "possible ? 1 : LONGEST_PROGRAM);"),
+    Fault("a 1 over a 0 ends like any other", FLASH, "if (!possible) {  ", "if (false) {  "),
+    Fault("a byte that is given up sets PGMEND", FLASH, "(s->fsr2 & ~PGMEND) | PGMTO",
+          "s->fsr2 | PGMEND | PGMTO"),
+    Fault("sectors take the time of one", FLASH, "time += (area.last", "time = (area.last"),
+    Fault("the bytes before an erase take no time", FLASH,
+          "time += (area.last - area.first + 1) * program_time(m);", ""),
+    Fault("the big sector takes as long as a small one", FLASH, "time += n == 2 ?", "time += n == 3 ?"),
+    Fault("seeded times are the slowest", FLASH, "m->flash_time == F2MC8_FLASH_SLOWEST",
+          "m->flash_time != F2MC8_FLASH_TYPICAL"),
+    Fault("RDY is late by an edge", FLASH, "f2mc8_now(m)) + 2));", "f2mc8_now(m)) + 3));"),
+    Fault("no time to name more sectors", FLASH, "(35u * US)", "(1u * US)"),
+    Fault("another sector doesn't begin the time again", FLASH,
+          "if (s->job == A_WINDOW)\n            s->ends = f2mc8_now(m) + WINDOW;",
+          "if (s->job == A_WINDOW)\n            ;"),
+    Fault("an erased sector counts as written", FLASH,
+          "m->info[at] &= (uint8_t)~F2MC8_MEM_WRITTEN;", ""),
+    Fault("an erased sector stays unknown", FLASH,
+          "f2mc8_know(m, at);", ""),
+    Fault("erasing all sets ERSEND", FLASH, "if (job == A_CHIP_ERASE)", "if (false)"),
+    Fault("the end of a job isn't RDYIRQ", FLASH, "s->fsr |= RDYIRQ;", ""),
+    Fault("the end of a job asks for nothing", FLASH,
+          "leave_job(m, s);\n    look_at_requests(m, u, s);", "leave_job(m, s);"),
+    Fault("the bank goes on showing its status", FLASH, "    s->job = NO_JOB;\n    s->hung = 0;",
+          "    s->job = NO_JOB;\n    s->hung = 0;\n    s->shows = 0;"),
+    # Commands
+    Fault("any address will do for the first byte", FLASH,
+          "if (at_aaa && value == 0xAA)\n            return does(w, GO_ON, UNLOCKING);",
+          "if (value == 0xAA)\n            return does(w, GO_ON, UNLOCKING);"),
+    Fault("a sequence can change the bank", FLASH, "step != BYPASS && side != s->side", "false"),
+    Fault("no lock of the sectors", FLASH, "s->enabled & ~s->locked & needed", "s->enabled & needed"),
+    Fault("SA0 needs no SA1", FLASH, "needed |= SA(0) | SA(1);", ";"),
+    Fault("a swap needs only its own sector", FLASH, "    if (m->swapped)\n        needed = SECTORS;",
+          "    if (false)\n        needed = SECTORS;"),
+    Fault("no protection", FLASH, "== PROTECTED;", "== 256;"),
+    Fault("protection stops the chip erase", FLASH, "if (act != ERASE_CHIP && is_protected(m))",
+          "if (is_protected(m))"),
+    Fault("WRE is ignored", FLASH, "if (!(s->fsr & WRE))", "if (false)"),
+    Fault("two bytes at once are taken", FLASH, "if (w->flash_act != NOTHING)", "if (false)"),
+    Fault("a reset command ends any job", FLASH, "if (s->hung && value == 0xF0)",
+          "if (value == 0xF0)"),
+    Fault("a reset command leaves the bypass", FLASH,
+          "        s->step = s->bypass ? BYPASS : READY;\n        s->cleared", "        s->step = READY;\n        s->cleared"),
+    Fault("suspending is ignored", FLASH, "return refuse(w, F2MC8_STOP_UNBUILT, 0);\n    return ignore",
+          "return ignore(m, w, F2MC8_FLASH_IS_BUSY, s->step);\n    return ignore"),
+    # Status
+    Fault("DQ7 isn't inverted", FLASH, "~s->value & DQ7", "s->value & DQ7"),
+    Fault("DQ6 stands still", FLASH, "s->toggles ^= DQ6 | DQ2;", "s->toggles ^= DQ2;"),
+    Fault("DQ2 toggles in every sector", FLASH, "erases_it ? s->toggles : m->mem[addr]", "s->toggles"),
+    Fault("DQ5 is never 1", FLASH, "value |= DQ5;", ";"),
+    Fault("DQ3 is 1 in the window", FLASH, "if (s->job == AN_ERASE || s->job == A_CHIP_ERASE)",
+          "if (s->job != A_PROGRAM)"),
+    Fault("code in the busy bank runs", FLASH, "return !code || refuse(w, F2MC8_STOP_FLASH_BUSY, 0);",
+          "return true;"),
+    # The swap
+    Fault("a swap leaves the marks behind", FLASH,
+          "exchange(m->info, SWAPPED_FIRST, TOP_FIRST, SWAPPED_SIZE);", ""),
+    Fault("a swap leaves the unknown bytes behind", FLASH,
+          "exchange(m->is_unknown, SWAPPED_FIRST / 8, TOP_FIRST / 8, SWAPPED_SIZE / 8);", ""),
+    Fault("a reset leaves the swap", FLASH, "        f2mc8_assume(m, ASSUME_CUT);\n    }\n    swap(m, false);",
+          "        f2mc8_assume(m, ASSUME_CUT);\n    }"),
+    # Cuts
+    Fault("a cut leaves the byte as it was meant", FLASH,
+          "    const uint32_t kind = m->unknown_kind;", "    const uint32_t kind = F2MC8_UNKNOWN_INTENDED;"),
+    Fault("a cut leaves an erased byte written", FLASH,
+          "        m->mem[addr] = 0xFF;\n        written = 0;", "        m->mem[addr] = 0xFF;"),
+    Fault("a cut reaches all sectors", FLASH, "(s->sectors & SA(n)) && addr <= area.last;",
+          "addr <= area.last;"),
+    Fault("a changing byte stays the same", FLASH,
+          "return f2mc8_is_changing(m, addr) ? by_chance(m, addr) : m->mem[addr];",
+          "return m->mem[addr];"),
+    Fault("nobody asks about an unknown byte", FLASH,
+          "return !f2mc8_is_unknown(m, addr) || !f2mc8_stops(m, w, F2MC8_STOP_FLASH_UNKNOWN);",
+          "return true;"),
+    Fault("a cut isn't recorded", FLASH, "tell_log(m, F2MC8_FLASH_CUT, job",
+          "if (false) tell_log(m, F2MC8_FLASH_CUT, job"),
+    # Registers
+    Fault("flags can be set", FLASH, "(old & value & flags)", "(value & flags)"),
+    Fault("a read-modify-write clears the flags of FSR2", FLASH, "s->fsr2 | (rmw ? FSR2_FLAGS : 0)",
+          "s->fsr2"),
+    Fault("a 0 in SWRE0 holds nothing", FLASH, "s->locked |= (uint8_t)(~value & SECTORS);", ""),
+    Fault("PGMS is 1 with a slow machine clock", FLASH, "m->whole > US ? 0 : PGMS", "PGMS"),
+    Fault("CERS and SERS are swapped", FLASH, "? CERS : SERS", "? SERS : CERS"),
+    # Around it
+    Fault("a changing start is started", CPU,
+          "    if (m->mode != 0 || is_changing_start(m)) {", "    if (m->mode != 0) {"),
+    Fault("a lost trim starts", CPU, "    } else if (!has_trim) {", "    } else if (false) {"),
+    Fault("a vector may be a status", CPU, "(!is_flash(m, addr) || f2mc8_admit_flash_read(m, w, addr, true))",
+          "true"),
+    Fault("cancel takes the changes of all pins", PINS, "if (p->queue[p->queue_first + i].pin != pin)",
+          "if (false)"),
+    Fault("cancel forgets nothing", PINS, "    p->queue_count = kept;\n", ""),
+]
+
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
@@ -1500,6 +1606,7 @@ FAULTS += [(fault, TIMERS) for fault in IN_THE_TIMERS + WITH_A_DEVICE]
 FAULTS += [(fault, AROUND) for fault in IN_SYSC]
 FAULTS += [(fault, UART) for fault in IN_THE_UART_SIO]
 FAULTS += [(fault, LIN_UART) for fault in IN_THE_LIN_UART]
+FAULTS += [(fault, IN_FLASH) for fault in FOR_FLASH]
 
 
 class Broken(Exception):
@@ -1615,11 +1722,12 @@ def check_without_a_fault(chosen, library):
     A run that fails anyway, such as that of a module which needs another one before it,
     would seem to catch each fault.
     """
-    needed = list(METHODS.items())
+    needed = []
     for number in chosen:
         fault, methods = FAULTS[number - 1]
         for method in methods:
             if method in METHODS:
+                needed.append((method, METHODS[method]))
                 needed += [(method, arguments) for arguments in runs(method, fault.file)]
     for n, (method, arguments) in enumerate(needed):
         if (method, arguments) in needed[:n]:
@@ -1633,20 +1741,36 @@ def check_without_a_fault(chosen, library):
             sys.exit(f"{method} fails without a fault:\n{said}")
 
 
+def numbers_of(text):
+    """The faults that text such as "7,20-31,src/pins.c" names, for the option --only."""
+    found = set()
+    for name in text.split(","):
+        first, _, last = name.partition("-")
+        if first.isdecimal() and (last or first).isdecimal():
+            found.update(range(int(first), int(last or first) + 1))
+        else:
+            in_it = [n for n, (fault, _) in enumerate(FAULTS, 1) if fault.file == name]
+            if not in_it:
+                raise argparse.ArgumentTypeError(f"no fault is planted in {name!r}")
+            found.update(in_it)
+    if not found or min(found) < 1 or max(found) > len(FAULTS):
+        raise argparse.ArgumentTypeError(f"the faults have the numbers 1 to {len(FAULTS)}")
+    return sorted(found)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m tests.faults")
     parser.add_argument("--part", type=part_of, default=(1, 1), help="such as 1/2")
-    parser.add_argument("--only", type=int, help="the number of one fault")
+    parser.add_argument("--only", type=numbers_of, help="such as 7, 20-31 or src/pins.c, or several")
     options = parser.parse_args()
 
     part, parts = options.part
-    chosen = [number for number in range(1, len(FAULTS) + 1) if number % parts == part % parts]
-    if options.only is not None:
-        chosen = [options.only]
+    wanted = options.only or range(1, len(FAULTS) + 1)
+    chosen = [number for number in wanted if number % parts == part % parts]
 
     check_modules()
     with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-        try_all(chosen, Path(folder), options.only is not None)
+        try_all(chosen, Path(folder), len(wanted) == 1)
 
 
 def try_all(chosen, folder, in_full):
