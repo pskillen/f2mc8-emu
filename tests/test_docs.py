@@ -11,8 +11,9 @@ import unittest
 from pathlib import Path
 
 from examples import call_routine
+from examples.terminal import program
 
-from f2mc8emu import Machine, library_path
+from f2mc8emu import Expect, Machine, Peer, SerialError, library_path
 from f2mc8emu.asm import AssemblyError, assemble
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -103,6 +104,23 @@ class DocsTest(unittest.TestCase):
             inverted.run_for(cycles=1)
             self.assertEqual(inverted.pin("P01").level, output)
         self.assertEqual(names["m"].pin("P05").level, 1)
+
+    def test_the_page_about_serial_lines(self):
+        text = (ROOT / "docs/serial.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^```(\w+)\n(.*?)^```", text, re.M | re.S)
+        output, names = io.StringIO(), {}
+        with contextlib.redirect_stdout(output):
+            for kind, code in blocks:
+                if kind == "python":
+                    exec(code, names)
+        self.assertEqual(output.getvalue(), "".join(b[1] for b in blocks if b[0] == "text"))
+        shown, = re.findall(r"^      (the script .*)", text, re.M)
+        m = Machine(image=program(["sio"]))
+        peer = Peer("sio", [Expect(b"a", within_ms=20)], 38_400)
+        peer.attach(m)
+        with self.assertRaises(SerialError) as caught:
+            peer.finish(m)
+        self.assertEqual(str(caught.exception), shown)
 
     def test_every_register_is_in_the_list_of_blocks(self):
         table = re.findall(r"^\|.*?\|.*?\|(.*?)\|", (ROOT / "docs/blocks.md").read_text(), re.M)
