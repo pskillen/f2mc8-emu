@@ -186,6 +186,10 @@ class ProgrammingTest(unittest.TestCase):
         self.assertEqual(bench.peek(0x9000, 3), b"\x00\x01\x02")
         with self.assertRaisesRegex(StopError, "flash-command"):
             bench.write(0x8AAA, 0xAA)
+        bench.give((0x8000, 0xF0), (0x8000, 0xA0), (0x9002, 0))  # F0 doesn't leave it
+        bench.wait()
+        bench.write("FSR", WRE)
+        self.assertEqual(bench.peek(0x9002), b"\x00")
         bench.give((0x8000, 0x90), (0x8000, 0x00))
         with self.assertRaisesRegex(StopError, "flash-command"):
             bench.write(0x8000, 0xA0)
@@ -498,7 +502,7 @@ class RegistersTest(unittest.TestCase):
 
 class SwapTest(unittest.TestCase):
     def image(self):
-        return {**START, 0x1800: b"\x11", 0x1FFE: b"\x90\x00", 0xF800: b"\x22"}
+        return {**START, 0x1800: b"\x11\x12", 0x1FFE: b"\x90\x00", 0xF800: b"\x22"}
 
     def test_two_kilobytes_change_places(self):
         """p. 559 and 568"""
@@ -509,7 +513,8 @@ class SwapTest(unittest.TestCase):
         self.assertEqual((bench.peek(0xF800, 0x800), bench.peek(0x1800, 0x800)), before)
         self.assertEqual(bench.peek(0x1000, 0x800) + bench.peek(0x8000, 0x7800), rest)
         self.assertEqual((bench.m.ram[0xF800], bench.m.ram[0x1800]), (0x11, 0x22))
-        self.assertRaises(UnwrittenError, lambda: bench.m.ram[0xF801])
+        self.assertEqual(bench.m.ram[0xF801], 0x12)
+        self.assertRaises(UnwrittenError, lambda: bench.m.ram[0x1801])
         with self.assertRaisesRegex(ImageError, "swapped"):
             bench.m.load({0x9000: b"\0"})
         bench.write("FSR", WRE)
@@ -570,6 +575,10 @@ class UnknownTest(unittest.TestCase):
                     self.assertEqual(bench.m.assumed[52], 1)
                     self.assertEqual(bench.read("FSR"), RDY)
                     self.assertTrue(bench.m.started)
+                    if kind == "erased":
+                        self.assertRaises(UnwrittenError, lambda: bench.m.ram[0x9000])
+                    else:
+                        self.assertEqual({bench.m.ram[0x9000]}, left)
 
     def test_a_random_byte_stays_the_same_and_a_changing_one_doesnt(self):
         found = set()
@@ -674,6 +683,14 @@ class UnknownTest(unittest.TestCase):
         bench.program(0xF900, 0x12)
         bench.m.power_cut(unknown="intended")
         self.assertEqual(bench.peek(0x1900) + bench.peek(0xF900), b"\x12\xff")
+
+    def test_an_unknown_byte_moves_with_the_swap(self):
+        bench = FlashBench()
+        bench.program(0x1900, 0x12)
+        bench.m.power_cut(unknown="intended")
+        bench.give(("FSR", WRE | SSEN))
+        self.assertEqual((bench.read(0x1900), bench.m.notes), (0xFF, {}))
+        self.assertEqual((bench.read(0xF900), bench.m.notes), (0x12, {"flash-unknown": 1}))
 
     def test_a_snapshot_in_the_middle(self):
         bench = FlashBench(image={**START, 0x9000: b"\xff\x77"}, flash_times="seeded")
@@ -888,6 +905,12 @@ class ProgramTest(unittest.TestCase):
         m.run_for(ms=1)
         self.assertEqual(m.ram[0x9000], 0x5A)
         self.assertEqual(m.report().unusual, ())
+
+    def test_two_bytes_at_once(self):
+        """p. 551: a command goes byte by byte."""
+        m = self.machine("MOVW A, #0x8aaa\n MOVW EP, A\n MOVW A, #0xaa55\n MOVW @EP, A\n")
+        stop = m.run(max_ms=1)
+        self.assertEqual((stop.reason, stop.detail), ("flash-command", 3))
 
     def test_code_in_the_busy_bank(self):
         m = self.machine(self.command(8, 0x9000, 0x5A) + "        NOP\n", at=0x8100)
