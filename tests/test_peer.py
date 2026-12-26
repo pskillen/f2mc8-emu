@@ -413,6 +413,19 @@ class PeerTest(unittest.TestCase):
         bench.idle(20)
         self.assertTrue(peer.done, peer.waiting)
 
+    def test_over_a_reset(self):
+        m = echo()
+        peer = Peer("sio", [Send(b"a"), Expect(b"a"), Pause(5), Send(b"b"), Expect(b"b")], BAUD)
+        peer.attach(m)
+        m.run_for(ms=6)
+        # At the next turn of the loop: STBC, bit 4, is the software reset.
+        m.load({m.reg.pc: bytes((0x85, 0x08, 0x10))})
+        with self.assertRaises(StopError):
+            peer.finish(m)
+        m.load(ECHO)
+        peer.finish(m, allow="reset")
+        self.assertEqual(m.serial("sio").sent(BAUD), b"ab")
+
     def test_trouble_that_the_script_makes(self):
         m, peer = echo(), Peer("sio", [Send([BadStop(0x41), Break(), Gap(5), 0x42])], BAUD)
         peer.attach(m)

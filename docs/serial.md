@@ -196,8 +196,10 @@ b'ABCcba\xd8'
 - A mistake in the script itself, such as a byte that doesn't fit the format, raises an error when
   the `Peer` is made.
 
-`peer.finish(m, ms=1000)` runs the machine until the script is over and its last bit is out. If
-that takes longer it raises `SerialError`, with what the script waits for. `peer.done` and
+`peer.finish(m, ms=1000, *, allow=())` runs the machine until the script is over and its last bit is
+out. If that takes longer it raises `SerialError`, with what the script waits for. As in
+`run_for`, anything else that ends the run is a `StopError`, unless `allow` has its reason: with
+`allow="reset"` a script goes on over a reset that the program makes. `peer.done` and
 `peer.waiting` say the same at any time, and `peer.received` has all frames so far. With a
 [`Bench`](bench.md) let time pass with `idle` instead, and look at `peer.done`.
 

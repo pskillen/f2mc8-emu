@@ -639,9 +639,14 @@ class Peer(_Follower):
     def load(self, state):
         vars(self).update(state)
 
-    def finish(self, machine, ms=1000) -> None:
+    def finish(self, machine, ms=1000, *, allow=()) -> None:
         """Run the machine until the script is over and its last bit is out, a millisecond at a
-        time. SerialError if that takes longer than ms, with what the script waits for."""
+        time. SerialError if that takes longer than ms, with what the script waits for.
+
+        allow: reasons to stop after which it goes on, such as "reset". Others raise StopError.
+        """
+        if not any(device is self for device, _, _ in machine._attached):
+            raise ValueError("this Peer isn't attached to that machine")
         end = machine.time_ps + _ps(ms)
         while not self.done:
             if self.failure:
@@ -649,7 +654,10 @@ class Peer(_Follower):
             left = end - machine.time_ps
             if left <= 0:
                 raise SerialError(f"the script isn't over after {ms} ms: {self.waiting}")
-            machine.run_for(ms=min(1, Fraction(left, 10**9)))
+            before = machine.time_ps
+            stop = machine.run_for(ms=min(1, Fraction(left, 10**9)), allow=allow)
+            if machine.time_ps == before:
+                raise SerialError(f"the machine doesn't go on, {stop.reason}: {self.waiting}")
 
     @property
     def waiting(self) -> str:
