@@ -101,7 +101,8 @@ Between two instructions, in this order:
    board makes to a pin [at a given time](board.md#times), the earliest first. At one time the
    board comes before the blocks, and their events have a fixed order, which doesn't depend on
    which was booked first. The receiver of a serial port keeps to that order too, but a level that
-   changes at the very moment of its sample is seen by the next sample only.
+   changes at the very moment of its sample is seen by the next sample only, unless the line
+   floated until then.
 4. The writes of that step to registers.
 5. The events that are due exactly at its end.
 
