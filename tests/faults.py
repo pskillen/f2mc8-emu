@@ -46,7 +46,7 @@ METHODS = {
     "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
                     "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
     "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
-                   "tests.test_timers_and_uart"],
+                   "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
