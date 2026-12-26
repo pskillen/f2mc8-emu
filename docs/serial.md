@@ -27,7 +27,7 @@ b'hELLO'
 ```
 
 `m.serial("sio")` has the lines of the UART/SIO, input P16 and output P15, and `m.serial("lin")`
-those of the LIN-UART, input P04 and output P03 (002-04627 p. 9 and 11).
+those of the LIN-UART, input P04 and output P03 (002-04627 p. 10 and 11).
 
 **Call it before the program sets the port up.** The first call for a port connects the other side:
 from then on the chip's input is high, as a line at rest is, and a resistor keeps the output high
@@ -135,7 +135,7 @@ A `Received` has `time_ps`, the beginning of its start bit, `end_ps`, `value`, `
 
 | | |
 |---|---|
-| `"parity"` | the parity bit is wrong |
+| `"parity"` | the parity bit is wrong, whether or not a second stop bit is |
 | `"framing"` | the first stop bit is low |
 | `"break"` | that bit is, and all before it |
 | `"stop"` | the next frame began before the middle of the second stop bit |
@@ -179,7 +179,7 @@ b'ABCcba\xd8'
 |---|---|
 | `Send(data, after_ms=0)` | sends |
 | `Expect(data, within_ms=1000)` | waits for just these bytes. Another one in their place, or a bad frame, is an error |
-| `Answer(count, function, after_ms=0, within_ms=1000)` | waits for so many bytes, calls `function` with them, and sends what it returns, if it isn't `None`. With 9 data bits it gets a list of numbers |
+| `Answer(count, function, after_ms=0, within_ms=1000)` | waits for so many bytes, calls `function` with them, and sends what it returns, if it isn't `None`. With 9 data bits it gets a list of numbers. If it raises an error, its bytes count as used |
 | `Pause(ms)` | lets time pass |
 | `Rate(baud)` | goes on at another rate or in another format, in both directions, also if the chip sends on without a gap. A byte from the chip that isn't complete at that time is read in the new format, from its beginning |
 
@@ -245,7 +245,8 @@ b'HEY\x11HEY\x11HEY\x11'
 - It may do what a function of `Machine.at` may. `port.sent` and `port.frames` raise `RuntimeError`
   in it, as the recording isn't complete before the run ends.
 - An error in it comes out of the run. That frame isn't told again, the later ones are.
-- It stays for as long as the machine, and several can be there, also for other rates.
+- **It can't be ended:** it stays for as long as the machine. Have the function do nothing instead.
+  Several can be there, also for other rates.
 
 ## Each change as it happens
 
@@ -282,7 +283,7 @@ for m, wire in zip(pair, wires):
     wire.attach(m, "P15")
 
 pair[0].serial("sio").rx(b"a", 38_400)
-for now in range(5_700_000_000, 8_000_000_000, STEP):
+for now in range(5_650_000_000, 8_000_000_000, STEP):
     for m in pair:
         if now > m.time_ps:
             m.run_for(ms=Fraction(now - m.time_ps, 10**9))

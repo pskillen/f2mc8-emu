@@ -87,6 +87,8 @@ class PortTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "'lin' and 'sio'"):
             Machine().serial("uart")
         with self.assertRaisesRegex(ValueError, "'lin' and 'sio'"):
+            Machine().serial(["sio"])
+        with self.assertRaisesRegex(ValueError, "'lin' and 'sio'"):
             Peer("uart", [], 9600)
 
     def test_what_is_sent_to_the_chip_moves_the_pin_at_its_times(self):

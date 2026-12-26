@@ -1230,7 +1230,7 @@ class Machine:
         line at rest is, and begins to record the output. So make it before the program sets the
         port up, and before the first snapshot. docs/serial.md has more.
         """
-        if name not in PORTS:
+        if type(name) is not str or name not in PORTS:
             raise ValueError(_no_port(name))
         for device, _, _ in self._attached:
             if isinstance(device, Line) and device.port == name:

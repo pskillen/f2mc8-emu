@@ -15,7 +15,7 @@ from math import ceil, floor
 from .board import Device
 from .report import in_ms
 
-# The chip's input and output, 002-04627 p. 9 and 11
+# The chip's input and output, 002-04627 p. 10 and 11
 PORTS = {"lin": ("P04", "P03"), "sio": ("P16", "P15")}
 
 _SECOND = 10**12  # in picoseconds
