@@ -1483,6 +1483,8 @@ IN_THE_LIN_UART = [
     Fault("REST keeps the samples that a bit already has", LINUART,
           "        load(&s->receive, s->reload, edge_now(m));\n        begin_bit(s);\n",
           "        load(&s->receive, s->reload, edge_now(m));\n"),
+    Fault("the receiver hears a byte with RXE at 0", LINUART,
+          "f2mc8_listen(m, u, LINUART_SIN, value & RXE);", "f2mc8_listen(m, u, LINUART_SIN, true);"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

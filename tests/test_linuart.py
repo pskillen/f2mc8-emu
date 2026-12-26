@@ -993,6 +993,14 @@ class DisturbedTest(unittest.TestCase):
         bench.idle(2000)
         self.assertEqual(log_of(bench.machine), [])
 
+    def test_a_byte_after_rxe_went_to_0(self):
+        """P. 245: with RXE at 0 nothing is received, also when the byte begins only then."""
+        bench = fast(99)
+        bench.write("SCR", EIGHT)
+        put(bench, levels_of(0x55), bench.time_ps, 100 * CYCLE)
+        bench.idle(1930)
+        self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE, 0))
+
     def test_the_byte_coming_in_is_gone(self):
         """P. 245 and 247: with RXE at 0, or after UPCL, nothing more comes of it."""
         for register, value in (("SCR", EIGHT), ("SMR", SOE | UPCL)):
