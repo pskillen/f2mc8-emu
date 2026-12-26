@@ -423,9 +423,11 @@ and titles below, and says which of them a test should worry about.
 - **Choice:** as in the drawing. The low sample that completes a start bit is the third pulse after
   the last high one; the first bit is sampled at the sixth pulse, halfway to the seventh, and at the
   seventh, and each later bit four pulses after the one before. A level that changes at the very
-  moment of a pulse comes too late for it.
+  moment of a pulse comes too late for it. The search for the next start bit begins inside the stop
+  bit: its first and its last sample count, so that a high one there and three low ones are enough.
 - **Why:** the drawing on p. 466 agrees: it has the error flags a little after the middle of the stop
-  bit.
+  bit. A search that began later would lose bytes without a gap from a side that is 3 % fast, which
+  p. 463 allows.
 - **Marked when:** the three samples of a bit aren't the same, so that a chip which looks somewhat
   earlier or later could see another bit.
 - **Chip test:** send bytes with one short pulse of the wrong level at different places of a bit, and
@@ -436,13 +438,15 @@ and titles below, and says which of them a test should worry about.
 - **Open:** what becomes of a byte that is being sent or received while the program writes SMC10,
   PSSR0 or BRSR0. MN702-00009 p. 465, 468 and 478 warn of unpredictable operation after a
   write to SMC10, and p. 491 wants the UART stopped before one to BRSR0.
-- **Choice:** the byte ends in the format in which it began. A new value in BRSR0 counts from the next
+- **Choice:** the byte ends in the format in which it began, which a receiver takes with the third low
+  sample of the start bit. A new value in BRSR0 counts from the next
   pulse of the baud rate clock on. A write to PSSR0 with BRGE at 1 starts the generator anew, and
   one with BRGE at 0 stops it: the byte then waits, and goes on where it was.
 - **Why:** some rule is needed, and with this one the mark tells more than a stop would: the byte
   can begin by itself just before the write.
 - **Marked when:** a program makes such a write while a byte is on its way. For SMC10 it is from
-  the moment on at which the byte leaves TDR0.
+  the moment on at which the byte leaves TDR0. A byte that comes in counts from the first low sample
+  of its start bit. Before that sample the UART/SIO can't know of it.
 - **Chip test:** none is worth it. A program shouldn't do this.
 
 ### 44. The first pulses of the UART/SIO's baud rate generator

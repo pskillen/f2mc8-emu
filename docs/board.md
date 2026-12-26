@@ -113,8 +113,8 @@ none.
 Without `at`, a change happens at once. With it, it happens at exactly that picosecond, also in
 the middle of an instruction. Changes for the same time are made in the order in which they
 were given. If a peripheral does something at that time too, the board comes first; only the
-UART/SIO's receiver still samples [the level before](uart-sio.md#in-a-test). Up to 1,024 changes
-can wait. A reset of the chip leaves the board's side and what waits alone.
+receiver of a serial port still samples [the level before](uart-sio.md#in-a-test). Up to 1,024
+changes can wait. A reset of the chip leaves the board's side and what waits alone.
 
 ## Devices
 

@@ -164,7 +164,7 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 40 and 44).
 | 40 When the UART/SIO begins to send | first | a byte leaves earlier or later by a part of a bit; every program that sends rests on it |
 | 41 Where the UART/SIO samples a bit | second | another byte could be received; only a disturbed line or a wrong rate leads there |
 | 42 Settings of the UART/SIO that change in the middle of a byte | second | the byte could be lost or become another one, and the manual forbids it |
-| 44 The first pulses of the UART/SIO's baud rate generator | first | only what is sent or received right after the setup can move, by less than 256 counts |
+| 44 The first pulses of the UART/SIO's baud rate generator | first | what is sent right after the setup can move, by less than 256 counts, and a byte that comes in then can be lost |
 
 Some of these were close:
 
@@ -185,6 +185,9 @@ Some of these were close:
   such an H, without harm, and so isn't marked. The doubt stays with the stacked byte and
   comes back with RETI: a DAA after it is marked, and so is a routine that reads the
   stacked PS.
+- **41 is marked by sound lines too**: when the other side's rate is a few percent off, or with a
+  small value in BRSR0, an edge falls between the samples of a bit at times. The bit is right then,
+  but a receiver that looks a little earlier or later might not have it.
 - **3, 12 and 16 can change a result** as well, but only through the moment at which an
   interrupt or an event comes. A sound program has to stand that in any case, since on a chip it
   can come one instruction earlier or later for many reasons. In the second half they would

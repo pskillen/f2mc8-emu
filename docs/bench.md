@@ -168,7 +168,9 @@ bench.idle(1)      # now it is up
 ```
 
 **Which comes first at one moment:** what the board does to a pin at a given time, then what the
-peripherals do by themselves, in an order that is always the same. A write with `cycles` that
+peripherals do by themselves, in an order that is always the same. Only the receiver of a serial
+port doesn't see a level that changes at the very moment of its sample; its next sample does. A write
+with `cycles` that
 ends at that moment comes before both; one without comes after them.
 
 The processor stands still all the time. It takes no request and never sleeps, and a write that

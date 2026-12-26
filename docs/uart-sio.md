@@ -34,7 +34,9 @@ It counts the machine clock, so another divider, another clock or another trim c
 once, also in the middle of a byte. The byte goes on with the bits that are left at the new rate.
 
 Set BRSR0 before BRGE in PSSR0. In the order of p. 462, PSSR0 first, the generator is in a count
-of 256 already when BRSR0 gets its value, and by assumption 44 that count runs off first.
+of 256 already when BRSR0 gets its value, and by assumption 44 that count runs off first. A byte
+that comes in meanwhile can be lost without a flag. At 16 MHz the count takes 16 µs with the
+prescaler at 1 and 128 µs with it at 8.
 
 ## Sending
 
@@ -44,10 +46,13 @@ waits in TDR0, with TDRE at 0, until the end of the last stop bit. It then follo
 
 - TCPL goes up at the end of the last stop bit if no byte waits (p. 468). Only a 0 written to it
   clears it.
-- A write to TDR0 while TDRE is 0 is ignored (p. 484).
+- A write to TDR0 while TDRE is 0 is ignored (p. 484). The register keeps its
+  byte after that has moved on, so a read shows it until the next one is written.
 - **TXE at 0 ends the byte at once**, and the line goes high. TDRE and TCPL go up (p. 480). Without
   a byte on its way only TDRE does (p. 484).
-- P15 belongs to the port while TXOE is 0. Sending goes on without it.
+- **A byte may wait in TDR0 for TXE**, but any write to SMC20 that leaves TXE at 0 drops it (p. 484).
+- P15 belongs to the port while TXOE is 0. Sending goes on without it. P14, the pin of the clock, is
+  always the port's, as SCKE can't be 1.
 
 ## Receiving
 
@@ -101,11 +106,11 @@ assert bench.read("RDR0") == 0x5A
 ```
 
 If a level changes at the very moment of a sample, the receiver still sees the old one, as a
-clocked circuit does. This is the one place where the board doesn't come first
+clocked circuit does. Serial ports are the one place where the board doesn't come first
 ([`board.md`](board.md#times)).
 
 ## Where the manual leaves something open
 
 Assumptions [40](assumptions.md), 41, 42 and 44 are about this block. 42 is the one to look for in a
 report: the program changed SMC10, PSSR0 or BRSR0 in the middle of a byte, which the manual forbids
-(p. 465, 468 and 491).
+(p. 465, 468 and 491). A byte that comes in counts from the first low sample of its start bit.
