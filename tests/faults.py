@@ -1083,6 +1083,7 @@ IN_THE_UART_SIO = [
           "s->changed_ps == f2mc8_now(m)"),
     Fault("a line that floats when RXE is set gets a level by chance", UARTSIO,
           "    s->level = (uint8_t)level;\n    wait_from",
+          "    (void)level;\n"
           "    s->level = f2mc8_peek_pin(m, u->pins[UARTSIO_UI]) ? F2MC8_HIGH : F2MC8_LOW;\n"
           "    wait_from"),
 ]
