@@ -587,7 +587,7 @@ class ReceivingTest(unittest.TestCase):
                 self.assertEqual(bench.read("RDR"), 0xC3)
 
     def test_a_program_can_read_the_line_meanwhile(self):
-        """P. 84, at every half bit of a byte and at both ends of each. Nothing is disturbed."""
+        """P. 84, at both ends of every half bit of a byte. Nothing is disturbed."""
         bench = fast(99)
         for n in (0, 1, 2, 5, 6, 7):
             bench.pin(f"P0{n}").pull(0)
@@ -598,8 +598,25 @@ class ReceivingTest(unittest.TestCase):
             bench.run_to(start + half * 50 * CYCLE)
             self.assertEqual(bench.read("PDR0") >> 4 & 1, levels[half // 2])
             self.assertEqual(bench.read("PDR0", rmw=True), 0)
-        for half in range(2):
-            bench.idle(1)
+            bench.run_to(start + (half + 1) * 50 * CYCLE - 1 * CYCLE)
+            self.assertEqual(bench.read("PDR0") >> 4 & 1, levels[half // 2])
+        self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x6A))
+
+    def test_the_port_can_drive_the_line_itself(self):
+        """With the direction bit at 1, P04 has the level of the latch, for the program as well as
+        for the receiver."""
+        bench = fast(99)
+        bench.pin("P04").pull(None)
+        bench.write("PDR0", 0x10)
+        bench.write("DDR0", 0x10)
+        for n in (0, 1, 2, 5, 6, 7):
+            bench.pin(f"P0{n}").pull(0)
+        for level in levels_of(0x6A):
+            bench.write("PDR0", level << 4)
+            for _ in range(2):
+                self.assertEqual(bench.read("PDR0") >> 4 & 1, level)
+                bench.idle(50)
+                self.assertEqual(bench.read("PDR0") >> 4 & 1, level)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x6A))
 
     def test_aidrl(self):
