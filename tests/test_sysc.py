@@ -130,6 +130,8 @@ wait:   MOV A,0x0d
         self.assertEqual(marks(("SYSC", CRYSTAL), ("SYCC2", 0x07), ("SYSC", RUNS_PORTS)), 1)
         self.assertEqual(marks(("SYCC2", 0x07), ("SYSC", RUNS_PORTS)), 1)  # no change
         self.assertEqual(marks(("SYCC2", 0x03), ("SYCC", PLL | BY_1), ("PLLC", 0x80)), 0)
+        # The main clock is still on, but this write doesn't ask for it.
+        self.assertEqual(marks(("SYCC2", 0x07), ("SYCC", MAIN_CR | BY_1)), 1)
         # p. 35: MOSCE has no effect in sub-CR clock mode.
         self.assertEqual(marks(("SYCC", SUB_CR | BY_1), ("SYCC2", 0x07)), 0)
 
@@ -178,6 +180,26 @@ wait:   MOV A,0x0d
         self.assertEqual(bench.read("PLLC"), 0xE0)
         bench.idle(1)
         self.assertEqual((bench.read("PLLC"), bench.read("SYCC2")), (0xF0, 0x37))
+
+    def test_the_pins_given_and_taken_in_pll_mode(self):
+        # It keeps MOSCE as the program set it, p. 29 and 35.
+        bench = self.fast()
+        bench.write("PLLC", 0x60)
+        bench.write("SYCC", PLL | BY_1)
+        bench.idle(1024)  # 4,096 cycles of 16 MHz
+        bench.write("SYCC2", 0x07)
+        bench.idle(10)
+        self.assertEqual((bench.read("SYCC"), bench.read("SYCC2")), (0xFC, 0x37))
+        for _ in range(2):
+            now = bench.time_ps
+            bench.write("SYSC", CRYSTAL)
+            self.assertEqual(bench.read("SYCC2"), 0x37)
+            bench.run_to(now + WAIT - 1000 * US)
+            self.assertEqual(bench.read("SYCC2"), 0x37)
+            bench.run_to(now + WAIT)
+            self.assertEqual((bench.read("SYCC"), bench.read("SYCC2")), (0xFC, 0x77))
+            bench.write("SYSC", RUNS_PORTS)
+            self.assertEqual((bench.read("SYCC"), bench.read("SYCC2")), (0xFC, 0x37))
 
     def test_no_wait_at_all(self):
         # p. 31: with 0000 in WATR it is 2^1 - 2 cycles, so the write of SYSC itself switches.

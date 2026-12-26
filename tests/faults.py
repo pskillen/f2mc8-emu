@@ -1023,6 +1023,12 @@ IN_SYSC = [
           "        look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);", "        (void)value;"),
     Fault("MOSCE without the pins isn't marked", CLOCKS,
           "        look_at_crystal_pins(m, s, value & MOSCE);", "        (void)value;"),
+    Fault("any write of SYCC while the crystal is on without its pins is marked", CLOCKS,
+          "look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);",
+          "look_at_crystal_pins(m, s, true);"),
+    Fault("the crystal's pins have no effect in PLL mode", CLOCKS,
+          "    if (what & CLOCK_CRYSTAL_PINS) {",
+          "    if ((what & CLOCK_CRYSTAL_PINS) && s->wanted != MODE_PLL) {"),
     Fault("taking the pins back while MOSCE is on isn't marked", CLOCKS,
           "        look_at_crystal_pins(m, s, true);\n", ""),
 ]
