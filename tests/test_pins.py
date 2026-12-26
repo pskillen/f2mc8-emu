@@ -739,6 +739,14 @@ class ChanceTest(unittest.TestCase):
 
         self.for_all_seeds(on_one_wire, [("pin-floating", "P06")])
 
+        def fought_on_one_wire(bench):
+            bench.write("DDR0", 0x40)
+            bench.pin("PA0").drive(1, at=bench.time_ps + 2 * CYCLE)
+            bench.pin("PA0").release(at=bench.time_ps + 9 * CYCLE)
+            return on_one_wire(bench)
+
+        self.for_all_seeds(fought_on_one_wire, [(CLASH, "P06")])
+
     def test_a_reset_by_the_caller_forgets_what_was_sampled(self):
         # The peripheral that got the bit has been reset too. An error in a device ends the call
         # before the trouble is told.
@@ -747,8 +755,9 @@ class ChanceTest(unittest.TestCase):
                 raise KeyError("broken")
 
         def story(bench, level, reset):
-            bench.wire("PA0", "P06")
-            bench.pin("P06").drive(level)
+            if level is not None:
+                bench.wire("PA0", "P06")
+                bench.pin("P06").drive(level)
             bench.machine.attach(Failing(), "PA0")
             bench.write("DLYLA", 3)
             bench.write("SLOT0A", TOGGLE)
@@ -756,7 +765,8 @@ class ChanceTest(unittest.TestCase):
             bench.write("SLOT1A", SAMPLE)
             with self.assertRaises(KeyError):
                 bench.write("HEARDA", 0, cycles=LONG)
-            bench.pin("P06").release()
+            if level is not None:
+                bench.pin("P06").release()
             if reset:
                 with self.assertRaises(KeyError):
                     bench.reset("pin")
@@ -765,6 +775,9 @@ class ChanceTest(unittest.TestCase):
         self.for_all_seeds(lambda bench: story(bench, 0, False), [(CLASH, "P06")])
         self.for_all_seeds(lambda bench: story(bench, 0, True), [])
         self.for_all_seeds(lambda bench: story(bench, 1, False), [])
+        floating = [("pin-floating", "P06")]
+        self.for_all_seeds(lambda bench: story(bench, None, False), floating)
+        self.for_all_seeds(lambda bench: story(bench, None, True), [])
 
     def test_the_mark_for_an_output_under_the_latch(self):
         # Assumption 25: with the direction at 1 a read gives the latch. What the pin has no
@@ -781,6 +794,23 @@ class ChanceTest(unittest.TestCase):
                     return value, bench.machine.assumed.get(25)
 
                 self.for_all_seeds(story, (data, 1))
+
+    def test_the_mark_for_an_output_with_a_closed_input(self):
+        # 002-04627 p. 34-36: a closed input is low inside, whatever the pin does. So only a
+        # latch of 1 differs from what the pin would have shown.
+        for data, marks in ((0x00, None), (0x80, 1)):
+            for level, drive in ((2, None), (0, None), (1, None), (1, 0)):
+                def story(bench, data=data, level=level, drive=drive):
+                    bench.write("AIDRL", 0x7F)
+                    bench.write("PDR0", data)
+                    bench.write("DDR0", 0xFF)
+                    bench.write("OUTA", 0x80 | level)
+                    if drive is not None:
+                        bench.pin("P07").drive(drive)
+                    value = bench.read("PDR0", allow=CLASH)
+                    return value, bench.machine.assumed.get(25)
+
+                self.for_all_seeds(story, (data, marks))
 
     # ---- Anything ----
 
