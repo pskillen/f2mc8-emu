@@ -293,7 +293,8 @@ typedef struct f2mc8_step_info {
    while a pin is in conflict, or the first one after a reset that a block caused or a change of a watched pin. The
    reasons are those of f2mc8_run. */
 int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop);
-/* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. */
+/* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. Resets log changes
+ * of pins too, and don't tell of a full log: take the log now and then if you reset many times without a run. */
 int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop);
 
 /* The request that would be taken before the next instruction, or F2MC8_NO_REQUEST. Changes nothing. */
