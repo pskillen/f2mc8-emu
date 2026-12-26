@@ -661,7 +661,8 @@ class Peer(_Follower):
         super().on_pin(machine, change)
 
     def _alarm(self, machine):
-        self._alarms = {time_ps for time_ps in self._alarms if time_ps > machine.time_ps}
+        now = machine.time_ps
+        self._alarms = {time_ps for time_ps in self._alarms if time_ps > now}
         self._go_on(machine, [], settled=True)
 
     def save(self):
