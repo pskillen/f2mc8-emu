@@ -47,7 +47,7 @@ METHODS = {
     "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
                     "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
     "LIN-UART tests": ["-m", "unittest", "-f", "tests.test_linuart",
-                       "tests.test_linuart_from_the_manual"],
+                       "tests.test_linuart_from_the_manual", "tests.test_two_uarts"],
     "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
                    "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart"],
 }
