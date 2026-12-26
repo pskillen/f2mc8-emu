@@ -100,6 +100,20 @@ class TerminalTest(unittest.TestCase):
             terminal.m.restore(there)
         self.assertEqual(found[0], found[1])
 
+    def test_a_byte_at_any_time_around_a_tick(self):
+        """A tick is 65,536 cycles of 62.5 ns. What it does must leave the ring alone."""
+        m = Machine(image=program(["sio"]))
+        port = m.serial("sio")
+        m.run_for(ms=12)
+        there, wrong = m.snapshot(), []
+        for number in range(512):
+            port.rx(b"he", RATES["sio"], at=m.time_ps + number * 8_000_000)
+            m.run_for(ms=number / 125 + 0.9)
+            if port.sent(RATES["sio"]) != b"HE":
+                wrong.append(number)
+            m.restore(there)
+        self.assertEqual(wrong, [])
+
     def test_the_watchdog_waits_for_its_food(self):
         """MN702-00009 p. 104 and 107: 2^16 to 2^17 cycles of 100 kHz, 655 to 1,311 ms."""
         m = Terminal(["sio"], []).m

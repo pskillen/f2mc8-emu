@@ -123,7 +123,7 @@ keys:   .db {keys}
 # What differs between the ports: addresses, bits and the set-up. MN702-00009 p. 215-257, 474-491
 PORTS = {
     "sio": {
-        "code": 0xA000, "vector": 0xFFF2, "status": 0x58, "sent": 0, "errors": 0x38, "ring": 0x0100,
+        "code": 0xA000, "vector": 0xFFF2, "status": 0x58, "sent": 0, "errors": 0x38, "ring": 0x0120,
         "read": 0x5A, "write": 0x59, "at": 0x94,
         "set_up": """
         MOV 0x56, #0x0C         ; SMC10: 8 bits, no parity, 1 stop bit
