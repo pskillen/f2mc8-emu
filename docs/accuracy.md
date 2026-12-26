@@ -156,13 +156,12 @@ moves an event through an instruction that changes the clock, one cycle at a tim
 Python's fractions. `tests/test_sysc.py` has what SYSC decides for the clocks and for resets: all
 256 values in each clock mode, and the pulse on PF2 for each cause and setting.
 
-`tests/test_clock_from_the_manual.py` has 53 more tests of the same. A model of another maker than
+`tests/test_clock_from_the_manual.py` has 54 more tests of the same. A model of another maker than
 the emulator's wrote them from the manuals alone, without sight of the code. They found one mistake
-in the emulator, which is corrected. They were changed since, in four ways that comments there
+in the emulator, which is corrected. They were changed since, in three ways that comments there
 explain. Where a page leaves a point open, or a time is rounded, some expected values are wider.
 What CRTH, CRTL and CRTDA hold without bytes in flash is now this emulator's own choice, so it
 isn't checked against anything. One test has another image, whose trim leaves the clock above 0 Hz.
-And the test of the reset output is left out until [that](blocks.md#pins) is modelled.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.

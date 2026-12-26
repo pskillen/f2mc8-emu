@@ -386,6 +386,19 @@ class ResetAndTrim(ClockCase):
                 self.assertEqual(bench.read("RSRR"), 1)
                 self.assertEqual(bench.read("RSRR"), 0)
 
+    def test_reset_output(self):
+        """P. 33, 63, 65, 606-607 and 002-04627 p. 11, 29, 57. PF2 is the reset pin."""
+        bench = Bench()
+        pin = bench.pin("PF2")
+        pin.pull(1)
+        bench.machine.record_pins("PF2")
+        bench.reset("pin")
+        self.assertEqual(bench.machine.log, [])
+        self.software_reset(bench)
+        self.assertEqual([change.level for change in bench.machine.log], [0, None])
+        self.assertIsNone(pin.output)
+        self.assertEqual(pin.level, 1)
+
     def test_reset_with_sub_cr_stopped(self):
         """P. 25, 35, 39, 63-64. Both waits are needed when SCRDY is clear."""
         bench = Bench()
