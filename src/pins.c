@@ -90,7 +90,7 @@ static uint32_t output_of(const f2mc8 *m, uint32_t pin)
 
 static void review(struct pins *p)
 {
-    p->trouble = p->clashed != 0 || p->doubled != 0 || p->floated != NO_PIN;
+    p->trouble = (p->clashed | p->fought_over | p->doubled | p->floated) != 0;
 }
 
 /* It has begun or is over. It counts if it lasts, not if it begins and ends at one moment. */
@@ -129,7 +129,7 @@ static void renew_conflicts(f2mc8 *m)
 
 void f2mc8_forget_pin_trouble(f2mc8 *m)
 {
-    m->pins.floated = NO_PIN;
+    m->pins.floated = m->pins.fought_over = 0;
     renew_conflicts(m);
 }
 
@@ -160,7 +160,20 @@ uint32_t f2mc8_pin_in_trouble(const f2mc8 *m)
 {
     const struct pins *p = &m->pins;
 
-    return p->clashed != 0 ? lowest(p->clashed) : p->doubled != 0 ? lowest(p->doubled) : p->floated;
+    return p->clashed | p->fought_over ? lowest(p->clashed | p->fought_over)
+           : p->doubled                ? lowest(p->doubled)
+                                       : lowest(p->floated);
+}
+
+/* The other pins of a wire have the same trouble. */
+static uint64_t wire_of(const struct pins *p, uint32_t pin)
+{
+    uint64_t wire = MARK(pin);
+    uint32_t at;
+
+    for (at = p->wired[pin]; at != pin; at = p->wired[at])
+        wire |= MARK(at);
+    return wire;
 }
 
 uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w)
@@ -168,14 +181,15 @@ uint32_t f2mc8_tell_pin_trouble(f2mc8 *m, struct work *w)
     struct pins *p = &m->pins;
 
     w->detail = f2mc8_pin_in_trouble(m);
-    if (p->clashed != 0) {
+    if ((p->clashed | p->fought_over) != 0) {
         w->reason = F2MC8_STOP_PIN_CONFLICT;
+        p->fought_over &= ~wire_of(p, w->detail);
         renew_conflicts(m);
     } else if (p->doubled != 0) {
         w->reason = F2MC8_STOP_RESERVED_SETTING;
     } else {
         w->reason = F2MC8_STOP_PIN_FLOATING;
-        p->floated = NO_PIN;
+        p->floated &= ~wire_of(p, w->detail);
         review(p);
     }
     return w->reason;
@@ -464,6 +478,15 @@ uint8_t f2mc8_peek_pins(const f2mc8 *m, uint32_t port, uint8_t pins)
     return value & pins;
 }
 
+bool f2mc8_pins_are(const f2mc8 *m, uint32_t port, uint8_t pins, uint8_t bits)
+{
+    const uint8_t open = (uint8_t)~m->pins.closed[port];
+    uint8_t undecided;
+    const uint8_t high = high_pins(m, port, &undecided);
+
+    return ((((high & open) ^ bits) | (undecided & open)) & pins) == 0;
+}
+
 bool f2mc8_admit_pins(const f2mc8 *m, struct work *w, uint32_t port, uint8_t pins)
 {
     const uint8_t closed = m->pins.closed[port];
@@ -503,8 +526,11 @@ bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role)
     } else if (level_of(m, pin) == F2MC8_FLOATING) {
         if (m->policy[F2MC8_STOP_PIN_FLOATING] == F2MC8_POLICY_NOTE)
             m->notes[F2MC8_STOP_PIN_FLOATING]++;
-        else if (m->pins.floated == NO_PIN)
-            m->pins.floated = (uint8_t)pin;
+        else
+            m->pins.floated |= MARK(pin);
+        review(&m->pins);
+    } else if (level_of(m, pin) == F2MC8_CONFLICT) {
+        m->pins.fought_over |= MARK(pin);      /* whoever ends it now comes too late for this */
         review(&m->pins);
     }
     return f2mc8_peek_pin(m, pin);
