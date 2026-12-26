@@ -688,6 +688,27 @@ class ReceiveTest(unittest.TestCase):
         bench.idle(1)
         self.assertEqual((status(bench), bench.read("RDR0")), (TDRE | RDRF, 0xFF))
 
+    def test_a_line_that_floats_until_the_first_pulse(self):
+        """The same before the first sample of all, whatever the seed.
+
+        A high one there lets the start bit right after it count, and a low one doesn't begin one.
+        """
+        for seed in range(8):
+            for level, wanted in ((1, (TDRE | RDRF, 0x3A)), (0, (TDRE, 0))):
+                with self.subTest(seed=seed, level=level):
+                    bench = Bench(seed=seed)
+                    bench.write("SMC10", BITS[8])
+                    bench.write("BRSR0", 10)
+                    bench.write("PSSR0", BRGE)
+                    pulse = bench.time_ps + 10 * CYCLE
+                    bench.write("SMC20", RXE | RERC)
+                    bench.pin("P16").drive(level, at=pulse)
+                    if level:
+                        drive(bench, frame(0x3A), pulse + 1, self.BIT)
+                    bench.run_to(pulse + 11 * self.BIT)
+                    self.assertEqual((status(bench), bench.read("RDR0")), wanted)
+                    self.assertEqual(bench.machine.notes, {})
+
     def test_disturbances_between_the_samples(self):
         """What no pulse sees does nothing: pulses 4 and 5 of a bit aren't samples."""
         bench, pulse = self.receiver()

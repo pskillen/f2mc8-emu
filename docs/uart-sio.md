@@ -106,8 +106,8 @@ assert bench.read("RDR0") == 0x5A
 ```
 
 If a level changes at the very moment of a sample, the receiver still sees the old one, as a
-clocked circuit does. Serial ports are the one place where the board doesn't come first
-([`board.md`](board.md#times)).
+clocked circuit does. A line that floated until then had no old one, so the new one counts. Serial
+ports are the one place where the board doesn't come first ([`board.md`](board.md#times)).
 
 ## Where the manual leaves something open
 

@@ -576,6 +576,9 @@ SEEN_FROM_C = [
           "    } else if (m->pins.moved_first != NO_PIN) {\n"),
     Fault("a full log hides a reset", CPU, "    if (m->reset_untold != NO_RESET) {",
           "    if (m->reset_untold != NO_RESET && !f2mc8_log_is_full(m)) {"),
+    Fault("a listener begins with a conflict, or with the level behind a closed input", PINS,
+          "    return heard(m->pins.level[pin], is_set(m->pins.closed, pin));",
+          "    return m->pins.level[pin];"),
     Fault("a pin's change makes a value refused that was allowed", TEST_BLOCK,
           "    if (s->in & ANSWERS) {\n",
           "    if (s->in & ANSWERS) {\n        s->setting[SLOTS - 1] |= BOOKED;\n"),
@@ -1075,6 +1078,10 @@ IN_THE_UART_SIO = [
     Fault("a line that floated a moment ago is low", UARTSIO,
           "s->changed_ps == f2mc8_now(m) && s->before != F2MC8_FLOATING",
           "s->changed_ps == f2mc8_now(m)"),
+    Fault("a line that floats when RXE is set gets a level by chance", UARTSIO,
+          "    s->level = (uint8_t)level;\n    wait_from",
+          "    s->level = f2mc8_peek_pin(m, u->pins[UARTSIO_UI]) ? F2MC8_HIGH : F2MC8_LOW;\n"
+          "    wait_from"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

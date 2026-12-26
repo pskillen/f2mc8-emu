@@ -249,7 +249,8 @@ static void set_brs(f2mc8 *m, const struct use *u, struct state *s, uint8_t valu
 /*
  * The line just before this moment. A level that changes together with the pulse comes too late
  * for it, as in any clocked circuit: otherwise what the receiver sees of a sender with the same
- * pulses would hang on which of the two is asked first.
+ * pulses would hang on which of the two is asked first. A line that floated until now had no
+ * level before, so there the new one counts.
  */
 static bool look(f2mc8 *m, const struct use *u, const struct state *s)
 {
@@ -343,14 +344,15 @@ static void receive(f2mc8 *m, const struct use *u, struct state *s)
 
 static void enable_receiver(f2mc8 *m, const struct use *u, struct state *s, bool on)
 {
-    f2mc8_listen(m, u, UARTSIO_UI, on);
+    const uint32_t level = f2mc8_listen(m, u, UARTSIO_UI, on);
+
     if (!on) {
         stay_still(m, u, s, RECEIVER);
         return;
     }
     s->searched = NO_HIGH;
     s->changed_ps = NEVER;
-    s->level = f2mc8_peek_pin(m, u->pins[UARTSIO_UI]) ? F2MC8_HIGH : F2MC8_LOW;
+    s->level = (uint8_t)level;
     wait_from(m, u, s, RECEIVER, SEARCH, f2mc8_next_edge(m, MCLK));
 }
 

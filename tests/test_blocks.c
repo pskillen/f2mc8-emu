@@ -307,6 +307,7 @@ static void try_services(const char *chip, f2mc8 *m)
 {
     static f2mc8 one, before;
     const struct use *use = m->chip->uses;
+    uint32_t level;
 
     while (use->block->slots == 0)
         use++;
@@ -335,6 +336,32 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
     NOTHING(f2mc8_sample(&one, use, TEST_PIN_IN));
+
+    /* What a listener begins with is what it would be told, and the same in a rehearsal. */
+    for (level = 0; level < 5; level++) {
+        static const uint8_t wanted[] = {F2MC8_LOW, F2MC8_HIGH, F2MC8_FLOATING, F2MC8_FLOATING,
+                                         F2MC8_LOW};
+        const uint32_t pin = use->pins[TEST_PIN_IN], port = pin / 8;
+        const uint8_t bit = (uint8_t)(1u << pin % 8);
+
+        /* Low, high, floating, in conflict; and high with the input switched off. */
+        one.pins.closed[port] = 0;
+        one.pins.pull_up[port] = one.pins.board_up[port] = one.pins.board_down[port] = 0;
+        one.pins.board_low[port] = level == 0 || level == 3 ? bit : 0;
+        one.pins.board_high[port] = level == 1 || level >= 3 ? bit : 0;
+        one.pins.low[port] = 0;
+        one.pins.high[port] = level == 3 ? bit : 0;
+        one.pins.wired[pin] = (uint8_t)pin;
+        one.pins.on_wires[port] = 0;
+        one.pins.attended[port] = 0;
+        one.pins.listeners[pin] = 0;
+        one.pins.closed[port] = level == 4 ? bit : 0;
+        one.rehearsal = true;
+        CHECK(f2mc8_listen(&one, use, TEST_PIN_IN, true) == wanted[level], "listen", level);
+        one.rehearsal = false;
+        CHECK(f2mc8_listen(&one, use, TEST_PIN_IN, true) == wanted[level], "listen", level + 10);
+        copy(&one, &before);
+    }
 
     /* This one only answers, and the same in a rehearsal. */
     f2mc8_claim(&one, use, TEST_PIN_0 + 1, true);

@@ -653,8 +653,11 @@ void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins);
 void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on);
 void f2mc8_claim_at(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
-/* Whether pin is called for each change. A reset ends that, and all claims. */
-void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
+/*
+ * Whether pin is called for each change. A reset ends that, and all claims. It returns the level
+ * from which the changes go on, as pin would be told it: F2MC8_LOW, _HIGH or _FLOATING.
+ */
+uint32_t f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
 
 /*
  * The level that a block sees at f2mc8_now, true for high. If the pin floats, the run ends

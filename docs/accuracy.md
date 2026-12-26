@@ -99,8 +99,8 @@ memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, th
 the clocks and the watchdog, which have 45. The other tests must catch these.
 Another 61 are in the composite timers and in how a device answers them, and only the tests of the
 timers run against them.
-Another 46 are in the UART/SIO, and only its own tests run against them.
-Another 12 are about the order of stops in C, a rule for blocks or a table of the chip, which only
+Another 47 are in the UART/SIO, and only its own tests run against them.
+Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
 ```sh
