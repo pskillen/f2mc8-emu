@@ -95,18 +95,18 @@ def turns(began):
 
 
 class Holder(Device):
-    """Holds P15 low as long as the chip does, and lets it go when it hears of a high level."""
+    """Holds a pin low as long as the chip does, and lets it go when it hears of a high level."""
 
-    def __init__(self, lets_go=True):
-        self.lets_go = lets_go
+    def __init__(self, lets_go=True, pin="P15"):
+        self.lets_go, self.pin = lets_go, pin
         self.late = set()
 
     def on_pin(self, machine, change):
         self.late.add((machine.time_ps - change.time_ps) // CYCLE)
         if change.level == 0:
-            machine.pin("P15").drive(0)
+            machine.pin(self.pin).drive(0)
         elif self.lets_go:
-            machine.pin("P15").release()
+            machine.pin(self.pin).release()
 
 
 class ProgramTest(unittest.TestCase):

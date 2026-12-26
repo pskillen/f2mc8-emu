@@ -49,6 +49,9 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
 - A reset holds PF2 low until its waits are over, if SYSC has the reset output on, as after a
   power-on. A crystal runs only once SYSC has given it PF0 and PF1. Assumptions 45 to 47 belong to
   these two. In C, a block can have the new function `begin_reset`.
+- The LIN-UART works as an asynchronous serial port, operating mode 0, with both its interrupts.
+  [`docs/lin-uart.md`](docs/lin-uart.md) has what it does and which bits still stop. Its five
+  [assumptions](docs/assumptions.md) are 35 to 39.
 
 What changes for users of 0.1.0:
 
@@ -72,6 +75,7 @@ What changes for users of 0.1.0:
   Without `crystal_hz`, asking for that clock stops with `unbuilt-mode`. Without the write to SYSC,
   MRDY stays 0, and a loop that waits for it never ends. Setting bit 6 again stops with
   `unbuilt-mode` too while main clock mode is selected or in use.
+- SCR, SMR, SSR, RDR/TDR, ESCR, ECCR, BGR1 and BGR0 work. `log_register` takes no `reads` for them.
 - An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
   gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
   1.31 s with the usual sub-CR clock. An image without these bytes gets none.
