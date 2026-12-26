@@ -22,7 +22,26 @@ _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1
 _ACCESS = {lib.READ: "read", lib.WRITE: "write", lib.FETCH: "fetch"}
 _CAUSES = {lib.RESET_WATCHDOG: "the watchdog", lib.RESET_SOFTWARE: "the program"}
 _TIME_FROM = {"table": lib.TIME_TABLE, "extras": lib.TIME_EXTRAS}
-_RESETS = {"power-on": lib.RESET_POWER_ON, "pin": lib.RESET_PIN}
+_RESETS = {
+    "power-on": lib.RESET_POWER_ON,
+    "pin": lib.RESET_PIN,
+    "watchdog": lib.RESET_WATCHDOG,
+    "software": lib.RESET_SOFTWARE,
+    "low-voltage": lib.RESET_LOW_VOLTAGE,
+}
+UNKNOWN = ("old", "erased", "intended", "random", "changing")  # as the C library numbers them
+_FLASH_TIMES = ("typical", "slowest", "seeded")
+_FLASH_EVENTS = {
+    lib.FLASH_PROGRAMS: "programs",
+    lib.FLASH_PROGRAMMED: "programmed",
+    lib.FLASH_GAVE_UP: "gave up",
+    lib.FLASH_ERASES: "erases",
+    lib.FLASH_ERASED: "erased",
+    lib.FLASH_CUT: "cut",
+}
+_TRIM = 0xFFBB  # CRTDA, CRTH and CRTL
+_SECTORS = ("SA0", "SA1", "SA2")
+_PROTECTION = 0xFFFC
 _BANK_POINTERS = 0x0078
 _MODE_BYTE = 0xFFFD
 _WATCHDOG_ID = 0xFFBE
@@ -132,6 +151,26 @@ class PinChange:
 
 
 @dataclass(frozen=True)
+class FlashEvent:
+    """What became of a command to program or erase flash, for a machine with record_flash.
+
+    what: "programs" or "erases" when it begins, "programmed" or "erased" when it is done,
+    "gave up" for a 1 over a 0, and "cut" for a reset in the middle. addr is the byte's address
+    without a swap of sectors, and value the byte; for an erase `sectors` has the names, and
+    "erases" comes again for each that is added.
+    """
+
+    cycles: int
+    cycles_with_extras: int
+    time_ps: int | None
+    pc: int
+    what: str
+    addr: int | None
+    value: int | None
+    sectors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """What `Machine.snapshot` gives and `Machine.restore` takes. It never changes."""
 
@@ -174,7 +213,36 @@ def _explain(stop):
                 f"m.log has reached its limit of {stop.detail} entries; "
                 "go on after m.log.clear() or with a higher m.log_limit"
             )
-        case "not-started" if stop.detail == 1:
+        case "not-started" if stop.detail > lib.START_MODE:
+            return (
+                "it would not start: the mode byte or the reset vector was being written or erased "
+                "when a reset came, and is another one at each reading"
+            )
+        case "trim-lost":
+            return (
+                "the program has erased the main CR clock's trim at ffbc and ffbd, and nothing "
+                'sensible is there; count it with m.note("trim-lost")'
+            )
+        case "flash-unknown":
+            return f"{did}, which a reset has interrupted while it was being written or erased"
+        case "flash-busy":
+            return f"{did}, in a bank of flash that is being programmed or erased"
+        case "flash-ignored":
+            why = {
+                1: "FSR:WRE is 0",
+                2: "SWRE0 doesn't enable that sector, or has been written 0 there since the reset",
+                3: "the last command isn't done",
+                4: "01 at fffc protects the chip",
+            }[stop.detail]
+            return f'{did}, which the chip ignores as {why}; m.note("flash-ignored") counts those'
+        case "flash-command":
+            why = {
+                1: "is no command to flash, or no part of the one that has begun",
+                2: "is in another bank of flash than the writes before it",
+                3: "is the second byte of flash that this instruction writes",
+            }[stop.detail]
+            return f"{did}, which {why}"
+        case "not-started" if stop.detail == lib.START_MODE:
             return f"the mode byte at fffd is {stop.value:02x}, and must be 00"
         case "not-started":
             return "there was no reset yet"
@@ -194,7 +262,7 @@ def _explain(stop):
         case "no-memory":
             return f"{did}, where this chip has nothing; are SP and the pointers right?"
         case "unbuilt" if is_flash:
-            return f"{did}, which is flash; programs can't write flash in this version"
+            return f"{did}, which is flash; suspending an erase isn't modelled"
         case "unbuilt" if stop.access == "read":
             return f"{did}, which isn't modelled; log_register({stop.addr:#06x}, reads=...) decides"
         case "unbuilt":
@@ -233,7 +301,14 @@ _OWN_STATE = (
     "_ending",
     "_lowest_sp",
     "_started",
+    "_filled_trim",
 )
+
+
+def _number(name, word, words):
+    if type(word) is not str or word not in words:
+        raise ValueError(f"{name} must be one of {', '.join(words)}, not {word!r}")
+    return words.index(word)
 
 
 def _is_stateless(device):
@@ -343,7 +418,7 @@ class Memory:
         start, count = _span(key)
         data = self.peek(start, count)
         for addr, info in enumerate(self._machine._mem_info(start, count), start):
-            if not info & lib.MEM_WRITTEN:
+            if not info & (lib.MEM_WRITTEN | lib.MEM_ERASED):
                 raise UnwrittenError(addr)
         return data if isinstance(key, slice) else data[0]
 
@@ -393,6 +468,10 @@ class Machine:
     docs/time.md is about time_from, "table" or "extras", and docs/clocks.md about the settings
     in Hz: the two oscillators in the chip, a crystal, and the steps by which a program trims the
     main CR clock. Chip "cpu" keeps no time and takes none of them.
+
+    docs/flash.md has the others: flash_times is "typical", "slowest" or "seeded"; unknown_flash
+    says what a reset leaves where flash is being written or erased, "old", "erased", "intended",
+    "random" or "changing"; factory_trim has CRTDA, CRTH and CRTL for an image without them.
     """
 
     def __init__(
@@ -409,6 +488,9 @@ class Machine:
         crystal_hz=None,
         coarse_step_hz=None,
         fine_step_hz=None,
+        flash_times=None,
+        unknown_flash=None,
+        factory_trim=None,
     ):
         if type(seed) is not int or not 0 <= seed < 1 << 64:
             raise ValueError(f"seed must be 0 to 2**64 - 1, not {seed!r}")
@@ -434,6 +516,19 @@ class Machine:
         self._set_clock("crystal_hz", lib.OPT_CRYSTAL_HZ, crystal_hz)
         self._set_clock("coarse_step_hz", lib.OPT_COARSE_STEP_HZ, coarse_step_hz)
         self._set_clock("fine_step_hz", lib.OPT_FINE_STEP_HZ, fine_step_hz)
+        if flash_times is not None:
+            number = _number("flash_times", flash_times, _FLASH_TIMES)
+            self._set_clock("flash_times", lib.OPT_FLASH_TIME, number)
+        if unknown_flash is not None:
+            number = _number("unknown_flash", unknown_flash, UNKNOWN)
+            self._set_clock("unknown_flash", lib.OPT_UNKNOWN_FLASH, number)
+        if factory_trim is not None:
+            values = tuple(factory_trim)
+            if len(values) != 3 or any(type(n) is not int or not 0 <= n < 32 for n in values):
+                raise ValueError(f"factory_trim must be three numbers below 32, not {values}")
+            number = int.from_bytes(bytes(values))
+            self._set_clock("factory_trim", lib.OPT_FACTORY_TRIM, number)
+        self._filled_trim = False  # whether the first image left the trim out
         self._planned = []  # (time, order, function) of `at`, the earliest first
         self._plans = 0  # how many there have been
         self._attached = []  # (device, names of its pins, names of its recorded pins)
@@ -445,7 +540,7 @@ class Machine:
         self._logged = {}  # address: what reads give, or None
         self._ending = None  # the last run's Stop and its text, if it ended badly
         self._endings = {}  # place: [text, count], of the bad ones that no error was raised for
-        self.log: list[RegisterWrite | PinChange] = []
+        self.log: list[RegisterWrite | PinChange | FlashEvent] = []
         self._entries = (lib.LogEntry * _LOG_ROOM)()  # the last ones that the core handed over
         self._taken = ctypes.c_size_t()  # how many of them aren't in self.log yet
         self._records = None  # the same as records, once they are made: two iterators
@@ -461,6 +556,10 @@ class Machine:
         self._reasons[_LOG_LIMIT] = lib.STOP_NONE
         if image is not None:
             self.load(image, base=base)
+        if self._keeps_time and chip != "test":
+            self._filled_trim = not any(
+                info & lib.MEM_WRITTEN for info in self._mem_info(_TRIM + 1, 2)
+            )
         self.reset()
 
     def __deepcopy__(self, memo):
@@ -499,21 +598,52 @@ class Machine:
                         f"{addr:#06x} is in the image, but isn't flash on {self.chip}{hint}"
                     )
         for address, data in pieces.items():
-            self._library.f2mc8_load(self._handle, address, data, len(data))
+            try:
+                self._library.f2mc8_load(self._handle, address, data, len(data))
+            except lib.LibraryError as error:
+                if error.code != lib.E_UNSUPPORTED:
+                    raise
+                raise ImageError(
+                    "the program is writing or erasing flash, or has swapped its sectors; "
+                    "reset the machine first"
+                ) from None
             if address <= _MODE_BYTE < address + len(data) and data[_MODE_BYTE - address]:
                 self._wrong_mode = True
 
-    def reset(self, cause="power-on") -> None:
-        """Reset the chip: "power-on" loses RAM, "pin" keeps it. Counts and the log go on."""
+    def reset(self, cause="power-on", *, unknown=None) -> None:
+        """Reset the chip, at this very moment. Counts and the log go on.
+
+        cause: "power-on" and "low-voltage" lose RAM, "pin", "watchdog" and "software" keep it.
+
+        unknown: what this reset leaves in the byte or the sectors of flash that are being
+        written or erased, one of the words for `Machine(unknown_flash=...)`. If the chip can't
+        start with that, `started` is False, and a run ends with "not-started" or "trim-lost".
+        """
         if cause not in _RESETS:
-            raise ValueError(f"cause must be 'power-on' or 'pin', not {cause!r}")
+            raise ValueError(f"cause must be one of {', '.join(_RESETS)}, not {cause!r}")
+        if unknown is not None:
+            self._needs_time()
+            unknown = _number("unknown", unknown, UNKNOWN)
         self._refuse_in_function()
+        usual = None if unknown is None else self._option(lib.OPT_UNKNOWN_FLASH)
+        if unknown is not None:
+            self._library.f2mc8_set_option(self._handle, lib.OPT_UNKNOWN_FLASH, unknown)
         stop = lib.Stop()
         self._library.f2mc8_reset(self._handle, _RESETS[cause], None, stop)
+        if unknown is not None:
+            self._library.f2mc8_set_option(self._handle, lib.OPT_UNKNOWN_FLASH, usual)
         self._started = stop.reason == lib.STOP_NONE
         self._lowest_sp = None
         self._take_log()
         self._tell_devices()
+
+    def power_cut(self, *, unknown=None) -> None:
+        """Take the power away at this very moment, and give it back: a power-on reset.
+
+        RAM is lost, and what flash holds where it was being written or erased is unknown; see
+        `reset`. How long the power is off makes no difference.
+        """
+        self.reset("power-on", unknown=unknown)
 
     @property
     def started(self) -> bool:
@@ -564,6 +694,24 @@ class Machine:
             return self._expect(stop, ("cycle-limit", *allow), f"running {cycles} cycles")
         stop = self._run_checked(max_ms=ms)
         return self._expect(stop, ("time", *allow), f"running {ms} ms")
+
+    def run_to(self, time_ps, *, allow=()) -> Stop | None:
+        """Run until that time. None if it is over already.
+
+        As with `run_for`, the run ends with the first instruction that ends then or later. It goes
+        on after the reasons in `allow`, such as "reset"; others raise StopError.
+        """
+        self._needs_time()
+        if type(time_ps) is not int or time_ps >= lib.NO_TIME:
+            raise ValueError(f"time_ps must be a whole number of picoseconds, not {time_ps!r}")
+        allow, stop = self._allowed(allow), None
+        while self.time_ps < time_ps:
+            before = self.time_ps, self.instructions
+            stop = self._expect(self._run(None, None, None, None, time_ps), ("time", *allow),
+                                f"running to {in_ms(time_ps)}")
+            if (self.time_ps, self.instructions) == before:
+                raise StopError(stop, f"running to {in_ms(time_ps)}")
+        return stop
 
     def at(self, time_ps, function) -> None:
         """Have `function` called with the machine once its time is time_ps or a little later.
@@ -879,7 +1027,7 @@ class Machine:
     def _take_in(self, stop):
         """What the C library has done, up to this stop: the log, a reset, news for devices."""
         self._take_log()
-        if stop.reason in (lib.STOP_RESET, lib.STOP_NOT_STARTED):
+        if stop.reason in (lib.STOP_RESET, lib.STOP_NOT_STARTED, lib.STOP_TRIM_LOST):
             self._lowest_sp = None
             self._started = stop.reason == lib.STOP_RESET
         try:
@@ -941,7 +1089,7 @@ class Machine:
         after = trouble and not stop.access and stop.reason in _ALSO_AFTER
         has_addr = trouble and stop.reason != lib.STOP_DIVIDE_BY_ZERO and not after
         has_value = stop.access == lib.WRITE or (
-            stop.reason == lib.STOP_NOT_STARTED and stop.detail == 1
+            stop.reason == lib.STOP_NOT_STARTED and stop.detail == lib.START_MODE
         )
         return Stop(
             reason=reason or f"reason-{stop.reason}",
@@ -1032,7 +1180,10 @@ class Machine:
         self._policies[reason] = "counted"
 
     def stop_on(self, reason) -> None:
-        """Stop at this kind of trouble from now on. By default all but "unbuilt-read" do."""
+        """Stop at this kind of trouble from now on.
+
+        By default all but "unbuilt-read" and "flash-unknown" do.
+        """
         number = self._reason(reason)
         if number < lib.STOP_UNDEFINED_OPCODE:
             raise ValueError(f"{reason} isn't trouble, so it can't be set")
@@ -1112,7 +1263,15 @@ class Machine:
                     f"trim steps {self._option(lib.OPT_COARSE_STEP_HZ):,} Hz "
                     f"and {self._option(lib.OPT_FINE_STEP_HZ):,} Hz",
                     self._watchdog(),
+                    f"{_FLASH_TIMES[self._option(lib.OPT_FLASH_TIME)]} times for flash",
+                    f"flash cut while it is written: {self._unknown_flash()}",
                 ]
+                if self._filled_trim:
+                    found.append(
+                        "main CR trim filled in, as the image has no bytes at ffbc and ffbd"
+                    )
+                if self.ram.peek(_PROTECTION) == b"\x01":
+                    found.append("flash protected by 01 at fffc")
         found += [f"{reason} {policy}" for reason, policy in self._policies.items()]
         for addr, reads in self._logged.items():
             gives = "" if reads is None else f", reads give {reads:02x}"
@@ -1121,9 +1280,13 @@ class Machine:
             found.append("this member of the series is untested")
         return tuple(found)
 
+    def _unknown_flash(self):
+        return UNKNOWN[self._option(lib.OPT_UNKNOWN_FLASH)]
+
     def _watchdog(self):
         """Which watchdog the two bytes in flash choose, MN702-00009 p. 588."""
-        if not any(info & lib.MEM_WRITTEN for info in self._mem_info(_WATCHDOG_ID, 2)):
+        known = lib.MEM_WRITTEN | lib.MEM_ERASED
+        if not any(info & known for info in self._mem_info(_WATCHDOG_ID, 2)):
             return "no hardware watchdog, as the image has no bytes at ffbe and ffbf"
         chosen = self.ram.peek(_WATCHDOG_ID, 2)
         if chosen == b"\xa5\x96":
@@ -1170,6 +1333,11 @@ class Machine:
                 raise ValueError(f"{name} is modelled, so reads can't be given") from None
             raise
         self._logged[addr] = reads
+
+    def record_flash(self) -> None:
+        """Log what becomes of each command to program or erase flash, as a FlashEvent."""
+        self._needs_time()
+        self._library.f2mc8_log_flash(self._handle, 1)
 
     # ---- Pins ----
 
@@ -1291,20 +1459,21 @@ class Machine:
         """Go back to a snapshot of this machine, or make this one the same as another was.
 
         The same chip and devices of the same classes, on the same pins and in the same order,
-        have to be there. Another machine can't take over functions given to `at`. ValueError
-        says what doesn't fit, and nothing has changed then. Each device gets what it saved with
-        `load(state)`, at the very end; if one raises an error, it and those after it are as
-        they were before.
+        have to be there; those attached to this machine since its snapshot are taken off. Another
+        machine can't take over functions given to `at`. ValueError says what doesn't fit, and
+        nothing has changed then. Each device gets what it saved with `load(state)`, at the very
+        end; if one raises an error, it and those after it are as they were before.
         """
         self._refuse_in_function()
         if not isinstance(snapshot, Snapshot):
             raise TypeError(f"restore needs a Snapshot, not {type(snapshot).__name__}")
         if snapshot.chip != self.chip:
             raise ValueError(f"the snapshot is of {snapshot.chip}, not of {self.chip}")
-        if snapshot.attached != self._attachments():
+        state, attached = snapshot.state, self._attachments()
+        is_own = state["_maker"]() is self
+        if snapshot.attached != (attached[: len(snapshot.attached)] if is_own else attached):
             raise ValueError("other devices were attached when the snapshot was made")
-        state = snapshot.state
-        if state["_maker"]() is not self and state["_planned"]:
+        if state["_planned"] and not is_own:
             raise ValueError("functions given to `at` wait in the snapshot, for another machine")
         try:
             self._library.f2mc8_restore(self._handle, snapshot.core, len(snapshot.core))
@@ -1313,6 +1482,7 @@ class Machine:
         # What the core has handed over but not everyone has got belongs to the time before.
         self._taken.value = 0
         self._records = None
+        del self._attached[len(snapshot.attached):]
         self.log[:] = snapshot.log
         devices = [device for device, _, _ in self._attached]
         for name in _OWN_STATE:
@@ -1377,6 +1547,12 @@ class Machine:
         if entry.kind == lib.LOG_PIN:
             level = None if entry.value == lib.RELEASED else entry.value
             return PinChange(*stamps, self._pin_name(entry.id), level)
+        if entry.kind == lib.LOG_FLASH:
+            what = _FLASH_EVENTS[entry.id]
+            if entry.addr:
+                return FlashEvent(*stamps, what, entry.addr, entry.value, ())
+            sectors = tuple(name for n, name in enumerate(_SECTORS) if entry.value >> n & 1)
+            return FlashEvent(*stamps, what, None, None, sectors)
         return RegisterWrite(*stamps, entry.addr, self._name(entry.addr), entry.value)
 
     # ---- Below ----

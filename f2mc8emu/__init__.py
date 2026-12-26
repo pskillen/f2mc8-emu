@@ -5,6 +5,7 @@ from .board import Device, Pin
 from .images import ImageError
 from .machine import (
     CallResult,
+    FlashEvent,
     Machine,
     Memory,
     PinChange,
@@ -45,6 +46,7 @@ __all__ = [
     "Decoder",
     "Device",
     "Expect",
+    "FlashEvent",
     "Format",
     "Gap",
     "ImageError",

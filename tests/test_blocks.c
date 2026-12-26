@@ -544,6 +544,7 @@ static void try_pin_table(void)
         {"composite timer", {22, 14}, {"P62", "P63"}},      /* channel 1 */
         {"LIN-UART", {7, 8}, {"P04", "P03"}},               /* reception, transmission */
         {"UART/SIO", {4, NO_LINE}, {"P16", "P15"}},
+        {"flash", {23, NO_LINE}, {NULL, NULL}},
     };
     const char *chip = "mb95f636k";
     f2mc8 *m = made(chip);

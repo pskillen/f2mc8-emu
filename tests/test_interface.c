@@ -144,7 +144,7 @@ static void test_errors(void)
     CHECK(f2mc8_set_irq(m, 1u << 24, levels) == F2MC8_E_ARG);
     CHECK(f2mc8_step(m, 3, 0, NULL, NULL) == F2MC8_E_ARG);
     CHECK(f2mc8_step(m, F2MC8_DO_INTERRUPT, 24, NULL, NULL) == F2MC8_E_ARG);
-    CHECK(f2mc8_reset(m, 2, NULL, NULL) == F2MC8_E_ARG);
+    CHECK(f2mc8_reset(m, 5, NULL, NULL) == F2MC8_E_ARG);
 
     CHECK(f2mc8_set_option(m, F2MC8_OPT_STACK_FLOOR, -1) == F2MC8_E_ARG);
     CHECK(f2mc8_set_option(m, 99, 0) == F2MC8_E_ARG);
@@ -791,6 +791,10 @@ static void test_pin_and_bench_arguments(void)
     CHECK(f2mc8_pin_drive(m, 40, F2MC8_LOW, 0) == F2MC8_E_ARG);
     CHECK(f2mc8_pin_drive(m, pin, F2MC8_LOW, 1) == F2MC8_E_ARG);
     CHECK(f2mc8_pin_drive(m, pin, F2MC8_LOW, UINT64_MAX) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_cancel(NULL, pin) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_cancel(cpu, pin) == F2MC8_E_UNSUPPORTED);
+    CHECK(f2mc8_pin_cancel(m, 12) == F2MC8_E_ARG);
+    CHECK(f2mc8_pin_cancel(m, pin) == F2MC8_OK);
     CHECK(f2mc8_pin_pull(cpu, pin, F2MC8_LOW, 0) == F2MC8_E_UNSUPPORTED);
     CHECK(f2mc8_pin_wire(m, pin, pin) == F2MC8_E_ARG);
     CHECK(f2mc8_pin_wire(m, pin, 12) == F2MC8_E_ARG);

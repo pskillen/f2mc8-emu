@@ -26,7 +26,9 @@ COMPARE_PARTS = 1 2 3 4 5 6 7 8
 COMPARE = $(COMPARE_PARTS:%=compare-%)
 # In how many parts the planted faults go: make -j4 FAULT_PARTS=4 faults. Each part uses one
 # processor and first runs all its tests without a fault, so more parts than that gain nothing.
+# With ONLY=src/pins.c, or numbers of faults, only those are planted.
 FAULT_PARTS = 2
+ONLY =
 FAULTS := $(addprefix faults-,$(shell seq "$(FAULT_PARTS)" 2>/dev/null))
 
 # The command that runs f2mc8dasm, which isn't part of this project.
@@ -100,7 +102,7 @@ faults: $(FAULTS)
 	@test -n "$(FAULTS)" || { echo "FAULT_PARTS must be a number, such as 4" >&2; exit 1; }
 
 $(FAULTS): faults-%: $(LIBRARY)
-	$(PYTHON) -m tests.faults --part $*/$(words $(FAULTS))
+	$(PYTHON) -m tests.faults --part $*/$(words $(FAULTS)) $(if $(ONLY),--only $(ONLY))
 
 # Emulated seconds per second at 16 MHz. The limit is low because CI's computers vary.
 speed: $(LIBRARY)

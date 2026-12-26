@@ -663,6 +663,101 @@ In 35 to 39, on the LIN-UART, v is the reload value: a bit takes v + 1 cycles.
 - **Chip test:** follow the order on p. 462, send a byte at once, and measure from the write
   of BRSR0 to the start bit: up to 256 counts, if this is right.
 
+## Flash
+
+Page numbers are those of MN702-00009 here.
+
+### 50. The toggle bit, read by code that runs in flash
+
+- **Open:** what DQ6 shows then. P. 545 warns that such code reads the flash all the time, and so
+  toggles the bit as well, but not how often between two reads of its own.
+- **Choice:** the bit is 0 or 1 by chance, from the seed.
+- **Why:** a loop that waits for DQ6 to stand still can then end too soon, as it may on a chip.
+- **Marked when:** a program reads a bank's status while PC is in flash.
+- **Chip test:** from a routine in the other bank, store 100 reads of DQ6 in RAM and look at them.
+
+### 51. How long erasing takes
+
+- **Open:** 002-04627 p. 89 gives the time for a sector without the writing of 00 to all bytes that
+  the chip does first. It has a time for a sector of 2 KB and one for 32 KB; smaller chips have
+  an SA2 of another size. For erasing the whole chip it has none.
+- **Choice:** each byte of the sector takes the time of programming one byte, and the time in the
+  table is added. SA2 takes that of 32 KB on every chip. The whole chip takes as long as its
+  three sectors one after the other.
+- **Why:** the datasheet's note says that writing 00 comes on top. MN702-00009 p. 553 says of an
+  erase of the whole chip that it clears all bytes first. That it does so for a sector too, and at the
+  speed of single bytes, is inferred: no page gives a time for it.
+- **Marked when:** an erase begins.
+- **Chip test:** measure each sector with a timer, once full of 00 and once blank.
+
+### 52. What a reset leaves in flash that is being written or erased
+
+- **Open:** nearly everything. P. 551 and 554 only say that the data can't be relied on.
+- **Choice:** the byte, or every byte of the sectors, is unknown. What a read gives is a setting:
+  the old byte, FF, the byte that was meant, one by chance, or another at every read. No other byte
+  is harmed.
+- **Why:** no single answer would be right. The five are the extremes between which a chip can be, and
+  a program that is safe with all of them doesn't depend on the answer. See
+  [Power cuts](flash.md#power-cuts-and-resets).
+- **Against it:** bytes nearby may suffer on a chip, and a byte can be so weak that it reads well now
+  and not tomorrow. Nothing here shows that.
+- **Marked when:** a reset or a power cut ends a write or an erase.
+- **Chip test:** cut the supply at many points of an erase, and read the sector several times.
+
+### 53. How a chip gives up on programming a 1 over a 0
+
+- **Open:** p. 546, 551 and 574 say that DQ5 then becomes 1 and that the job hangs until a reset
+  command. They don't say when, or what is in the byte afterwards. The tables on p. 542 and 545 let
+  DQ6 toggle on, the notes on p. 551 don't.
+- **Choice:** after 272 us, the slowest time for a byte. The bits that could be cleared are cleared.
+  DQ6 toggles on.
+- **Why:** a chip can't give up on a byte that may still succeed. For DQ6, there are two tables against
+  one sentence.
+- **Marked when:** it gives up.
+- **Chip test:** write 0F over F0, measure until DQ5 is 1, and read the byte after F0.
+
+### 54. A command to flash after a flag was cleared
+
+- **Open:** p. 563, 566 and 572 say that clearing the flag of a job that has ended disables further
+  commands. The flow on p. 578 clears no flag between two bytes, and nothing says what enables
+  commands again.
+- **Choice:** a command works all the same.
+- **Why:** otherwise a program could write once per reset, or would need a step that no page describes.
+- **Marked when:** a job begins after RDYIRQ, PGMEND, ERSEND or CEREND was cleared, and no reset command
+  came in between. A program that sends F0 first doesn't rest on it.
+- **Chip test:** write a byte, clear PGMEND, write the next one without F0, and read both.
+
+### 55. Addresses in commands while two sectors are swapped
+
+- **Open:** whether the address in a command for a byte or a sector is the one that the program sees, or
+  the one without the swap.
+- **Choice:** the one that the program sees. A write to 1800 changes what a read of 1800 shows.
+- **Why:** p. 567 describes the swap as one of addresses, and has no exception for commands.
+- **Marked when:** a program writes a byte in one of the two swapped areas, or erases a sector there.
+- **Chip test:** swap, write a byte at 1800, and read 1800 and F800 before and after swapping back.
+
+### 56. What the protection byte does to a program's own commands
+
+- **Open:** p. 561 forbids reads and writes "from any external pin". Whether a program on the chip can
+  still write isn't said.
+- **Choice:** with 01 in FFFC, a byte can't be programmed and a sector not be erased: the command
+  is ignored. Erasing the whole chip works. Reads work.
+- **Why:** it is the choice that hurts. A program that relies on writing to a protected chip is told.
+- **Against it:** the words of the page allow the opposite as well.
+- **Marked when:** such a command is ignored.
+- **Chip test:** protect a chip that has a program to write a byte in SA0, run it, and read the byte.
+
+### 57. A trim of the main CR clock other than the factory's
+
+- **Open:** 002-04627 has only a typical step for the coarse and the fine trim, and nothing about how
+  even they are.
+- **Choice:** the clock is at its nominal rate with the factory's trim (`factory_trim`), and moves by
+  one typical step for each step of an image's trim away from it. A temperature trim other than the
+  factory's changes nothing.
+- **Why:** nothing better is known.
+- **Marked when:** a reset loads another trim than the factory's.
+- **Chip test:** measure the main CR clock with several trims, from the pin of a timer.
+
 ## Slips in the documents
 
 These differ from other pages in a way that leaves no real doubt. They aren't

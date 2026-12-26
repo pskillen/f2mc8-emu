@@ -6,8 +6,8 @@ answers what the chip does.
 
 Programs read pins through their ports. Of the peripherals with pins only the
 [UART/SIO](uart-sio.md), the [LIN-UART](lin-uart.md) and the outputs of the
-[composite timers](composite-timer.md) are modelled yet ([`blocks.md`](blocks.md)). The chip `test`, which nobody makes, has blocks that stand in for the
-others, and `tests/test_pins.py` describes them.
+[composite timers](composite-timer.md) are modelled ([`blocks.md`](blocks.md)). The chip `test`, which
+nobody makes, has blocks that stand in for the others, and `tests/test_pins.py` describes them.
 
 ## The level of a pin
 
@@ -259,6 +259,7 @@ for level in (0, 1):
 - A device keeps its state with two methods: `save()` returns it, and `load(state)` takes it
   back. The machine makes a deep copy each way. A subclass of `Device` has both. A device that
   has nothing to keep says `stateless = True`. If one has neither, `snapshot` raises `TypeError`.
+- A device that was attached to the machine after the snapshot is taken off by `restore`.
 - Another machine can take a snapshot too. It has to be the same chip, with devices of the same
   classes on the same pins, attached in the same order; and no function given to `at` may be
   waiting.

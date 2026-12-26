@@ -102,6 +102,8 @@ Another 61 are in the composite timers and in how a device answers them, and onl
 timers run against them.
 Another 48 are in the UART/SIO, and only its own tests run against them.
 Another 68 are in the LIN-UART, and only its own tests run against them.
+Another 54 are in flash that a program writes, and only its own tests and those of the sweep run
+against them.
 Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -112,6 +114,7 @@ first fault, each run of tests that the faults will go through must pass without
 ```sh
 make -j2 faults                             # all, in two halves
 make -j4 FAULT_PARTS=4 faults               # in as many parts as there are processors to use
+make -j2 ONLY=src/pins.c faults             # those in one file; or numbers, such as 7,20-31
 python3 -m tests.faults --only 7            # one, with what it was caught by
 ```
 
@@ -223,8 +226,23 @@ during a transfer: [assumptions](assumptions.md) 35 and 38 mark these instead.
 both directions at once at 9600 and 38400 baud, rates that don't match, their lines read through the
 ports, and a reset in the middle of it.
 
-`make speed` measures how fast four programs run. It fails if one of them runs slower than
-a chip at 16 MHz would.
+`tests/test_flash.py` has [flash that a program writes](flash.md): commands and status bits from the
+manual's pages, times to the cycle, the swap, and what each kind of reset leaves of a byte and of a
+sector, for all five kinds of unknown byte. `tests/test_sweep.py` wants the
+[sweep](sweep.md) to cut each write of a small program at its beginning and in its middle, and to refuse an
+update with nothing to cut. `tests/test_update.py` sweeps the loader in `examples/update.py` into each of
+its slots, and wants two loaders with a mistake to be found. All of these were written by the author of the
+code.
+
+`tests/test_flash_from_the_manual.py` has 31 more about flash. They were written from the manual's pages by
+an AI model that hadn't seen the code, but is of the same family as the one that wrote it. All passed.
+
+`tests/test_pair.py` has [two chips side by side](pair.md): edges that must come at their exact distances,
+clocks 2 % too slow and too fast, how late an edge can be after a stop, resets and
+power cuts of both, and an object that isn't a chip.
+
+`make speed` measures how fast four programs run, one with a serial port at work, and two chips
+together. It fails if one of the programs runs slower than a chip at 16 MHz would.
 
 ## The chip around the processor
 

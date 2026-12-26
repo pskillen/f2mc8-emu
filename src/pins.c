@@ -704,6 +704,23 @@ int f2mc8_pin_pull(f2mc8 *m, uint32_t pin, uint32_t level, uint64_t at_ps)
     return change_side(m, pin, level, at_ps, true);
 }
 
+int f2mc8_pin_cancel(f2mc8 *m, uint32_t pin)
+{
+    const int error = check_pin(m, pin);
+    struct pins *p;
+    uint32_t i, kept = 0;
+
+    if (error != F2MC8_OK)
+        return error;
+    p = &m->pins;
+    for (i = 0; i < p->queue_count; i++)
+        if (p->queue[p->queue_first + i].pin != pin)
+            p->queue[p->queue_first + kept++] = p->queue[p->queue_first + i];
+    p->queue_count = kept;
+    f2mc8_find_next(m);
+    return F2MC8_OK;
+}
+
 int f2mc8_pin_wire(f2mc8 *m, uint32_t pin, uint32_t other)
 {
     int error = check_pin(m, pin);

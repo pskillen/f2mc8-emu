@@ -46,19 +46,17 @@ is where MN702-00009 starts to describe the registers.
 | UART/SIO | **built** in asynchronous mode; clocked mode (MD) and the clock output (SCKE) stop with `unbuilt-mode`, the external clock (CKS) with `reserved-setting`; [uart-sio.md](uart-sio.md) | SMC10, SMC20, SSR0, TDR0, RDR0 | 477 |
 | UART/SIO baud rate | **built** | PSSR0, BRSR0 | 490 |
 | I2C | stops | IBCR00, IBCR10, IBSR0, IDDR0, IAAR0, ICCR0 | 514 |
-| Flash control | stops | FSR2, FSR, SWRE0, FSR3, FSR4 | 563 |
-| Stored settings | **built**, but for a change of CRTDA, which stops with `unbuilt-mode` | CRTH, CRTL, CRTDA, WDTH, WDTL | 585 |
+| Flash control | **built**, but for a pause in an erase, which stops with `unbuilt`; [flash.md](flash.md) | FSR2, FSR, SWRE0, FSR3, FSR4 | 563 |
+| Stored settings | **built**, but for a change of CRTDA by the program, which stops with `unbuilt-mode` | CRTH, CRTL, CRTDA, WDTH, WDTL | 585 |
 | Comparator | stops | CMR0C | 601 |
 
 Also missing:
 
-- **interrupts from peripherals**: only the time-base timer, the composite timers, the LIN-UART
-  and the UART/SIO raise requests yet;
+- **interrupts from peripherals**: only the time-base timer, the composite timers, the LIN-UART,
+  the UART/SIO and the flash raise requests;
 - **the reset pin**: the board can drive PF2, but that doesn't reset the chip. Use
   `Machine.reset("pin")`;
-- **stop and watch mode**, and with them what pins do in these;
-- **flash writes by the program**: they stop with `unbuilt`. `Machine.load` is the
-  way in.
+- **stop and watch mode**, and with them what pins do in these.
 
 An address in the I/O areas without a register stops with `no-memory`, whether it is
 read or written: 002-04627 p. 30 forbids writing it and leaves the value read open.
@@ -78,7 +76,7 @@ Without it the change is made too, and counts as [assumption 29](assumptions.md)
 with a 1 in bit 5 or 4 stops with `reserved-setting`.
 
 **PF0 and PF1 are where a crystal is connected.** So a program that uses `crystal_hz` has to clear
-bit 6 as well as set MOSCE or select main clock mode; [clocks.md](clocks.md#clocks) has what happens
+bit 6 as well as set MOSCE or select main clock mode; [clocks.md](clocks.md#the-machine-clock) has what happens
 if it doesn't. While bit 6 is 0, PDRF and DDRF take what is written and keep it, and it reaches the
 pins once they belong to the port again. A plain read of their two bits in PDRF gives the pin while
 the direction is 0, and as the oscillator has switched that input off (002-04627 p. 12) it gives 0

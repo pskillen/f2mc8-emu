@@ -75,7 +75,8 @@ the checkout on Python's path: `PYTHONPATH=/path/to/f2mc8-emu python3 test_examp
 ## Making a bench
 
 `Bench(chip="mb95f636k", *, image=None, seed=1, main_cr_hz=None, sub_cr_hz=None, crystal_hz=None,
-coarse_step_hz=None, fine_step_hz=None)` gives a chip right after a power-on reset.
+coarse_step_hz=None, fine_step_hz=None, flash_times=None, unknown_flash=None,
+factory_trim=None)` gives a chip right after a power-on reset.
 
 - `time_ps` is 604,000,000 then. The reset has waited 320 µs and 256 µs for the two oscillators
   (MN702-00009 p. 24, 25 and 64) and has taken 7 cycles.
@@ -90,6 +91,8 @@ coarse_step_hz=None, fine_step_hz=None)` gives a chip right after a power-on res
   there first. `coarse_step_hz` and `fine_step_hz` are what one step of CRTH and CRTL takes off
   the main CR clock: 260,000 and 17,000 Hz by default. [`clocks.md`](clocks.md) has more on all
   of them.
+- `flash_times`, `unknown_flash` and `factory_trim` are about [flash](flash.md): `"typical"`, `"random"` and
+  10, 14, 10 hex if you give none.
 - If a cycle isn't a whole number of picoseconds, its end is rounded down, and the remainder isn't
   lost: cycle n ends `n * 16 * 10**12 // main_cr_hz` after the waits, as long as nothing has changed
   the clock. A change drops the remainder, and counting starts anew from there. The edges of the
@@ -185,8 +188,8 @@ already gone past that.
 
 ## Flash
 
-A write to flash stops with `unbuilt`, as programming isn't modelled. Bytes get there from
-outside, in one of two ways:
+The bench writes to flash as a program does, with the [commands](flash.md) that a chip
+wants. To put bytes there without them, there are two ways:
 
 ```python
 bench = Bench(image={0xFFBE: bytes([0xA5, 0x96])})     # before the power-on
@@ -202,7 +205,7 @@ value, and without a byte at FFBE or FFBF no hardware watchdog is started, thoug
 would start one. Loading FF counts as a byte. A `load` does nothing else, and
 takes no time. What a peripheral takes from flash after a reset (MN702-00009 p. 585-588) is what
 is there at that reset. Every kind of reset counts for that: the power-on when the bench is
-made, `bench.reset` with either cause, and one that a peripheral or a program's write makes.
+made, `bench.reset` with any cause, and one that a peripheral or a program's write makes.
 
 ## What there is to see
 
@@ -232,7 +235,8 @@ made, `bench.reset` with either cause, and one that a peripheral or a program's 
 - **`bench.wire(name, other)`** connects two pins for good. A wire takes no time: both pins
   always have one level. If nothing drives or pulls it, as when a wired output is released
   whose pull-up in the chip is off, it floats: give it a resistor with `pull`.
-- **`bench.reset(cause)`** resets the chip, by `"power-on"` or by `"pin"`, the reset pin. Time
+- **`bench.reset(cause)`** resets the chip, by `"power-on"`, `"low-voltage"`, `"pin"`, the
+  reset pin, `"watchdog"` or `"software"`. Time
   goes on, through the oscillator's wait of 256 µs, or 576 µs after a power-on or if the sub-CR
   clock was off, and 7 cycles.
   What the board does to the pins stays.
@@ -299,7 +303,7 @@ self.assertEqual((stop.reason, stop.register), ("unbuilt", "WPCR"))
 
 A register that isn't modelled can still be read as long as nothing has written it: it gives its
 reset value. Those with bits that no document gives a reset value for can't, and stop with
-`unbuilt`: FSR, FSR3, OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
+`unbuilt`: OPDUR, OPDLR, CPCUR, CPCLR, TMBUR and TMBLR. For the others, the
 dictionary `bench.machine.notes` counts that under `"unbuilt-read"`. So a test of a register's reset
 value passes even without a peripheral behind it. To exclude that, assert
 `bench.machine.notes == {}`.

@@ -122,6 +122,35 @@ class DocsTest(unittest.TestCase):
             peer.finish(m)
         self.assertEqual(str(caught.exception), shown)
 
+    def test_the_pages_about_flash_sweeps_and_pairs(self):
+        for page in ("flash", "sweep", "pair"):
+            with self.subTest(page):
+                text = (ROOT / f"docs/{page}.md").read_text(encoding="utf-8")
+                blocks = re.findall(r"^```(\w+)\n(.*?)^```", text, re.M | re.S)
+                output, names = io.StringIO(), {}
+                with contextlib.redirect_stdout(output):
+                    exec(blocks[0][1], names)
+                    if page == "sweep":
+                        print(re.sub(r"\d+ cuts at \d+ points",
+                                     "148 cuts at 40 points", str(names["found"])))
+                self.assertEqual(blocks[1:], [("text", output.getvalue())])
+
+    def test_every_link_goes_somewhere(self):
+        def anchor(title):
+            return re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+
+        pages = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md")]
+        for page in pages:
+            text = page.read_text(encoding="utf-8")
+            for target in re.findall(r"\]\((?!https?:)([^)\s]+)\)", text):
+                path, _, part = target.partition("#")
+                there = (page.parent / path) if path else page
+                with self.subTest(page=page.name, target=target):
+                    self.assertTrue(there.exists())
+                    if part and there.suffix == ".md":
+                        titles = re.findall(r"^#+ (.*)", there.read_text(encoding="utf-8"), re.M)
+                        self.assertIn(part, map(anchor, titles))
+
     def test_every_register_is_in_the_list_of_blocks(self):
         table = re.findall(r"^\|.*?\|.*?\|(.*?)\|", (ROOT / "docs/blocks.md").read_text(), re.M)
         listed = [name.strip() for cell in table for name in cell.split(",")]

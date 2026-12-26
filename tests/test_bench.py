@@ -163,7 +163,7 @@ class BenchTest(unittest.TestCase):
 
     def test_a_refused_read_of_a_bit_instruction(self):
         bench = Bench()
-        for register, reason in (("FSR", "unbuilt"), (0x0100, "read-unwritten")):
+        for register, reason in (("OPDUR", "unbuilt"), (0x0100, "read-unwritten")):
             with self.assertRaises(StopError) as caught:
                 bench.read(register, rmw=True)
             stop = caught.exception.stop
@@ -399,7 +399,7 @@ class PageTest(unittest.TestCase):
     def test_open_drain_pins(self):
         listed = self.section("These are P12,", "(002").replace("and", ",")
         bench = Bench(image={0xFFBE: b"\x12\x34"})
-        self.assertEqual((bench.read(0xFFBE), bench.read(0xFFBD)), (0x12, 0xFF))
+        self.assertEqual((bench.read(0xFFBE), bench.read(0xFFBA)), (0x12, 0xFF))
         for port, letter in enumerate("016"):
             bench.write(f"PDR{letter}", 0xFF)
             bench.write(f"DDR{letter}", 0xFF)

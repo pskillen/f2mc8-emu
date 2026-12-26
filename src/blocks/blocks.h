@@ -18,10 +18,6 @@ enum {
     PORT_SYSC
 };
 
-/*
- * Blocks that are still to be written. Until then each refuses everything, as
- * f2mc8_unmodelled does.
- */
 extern const struct block f2mc8_clock;
 enum { CLOCK_WATR, CLOCK_PLLC, CLOCK_SYCC, CLOCK_STBC, CLOCK_SYCC2, CLOCK_STBC2 };
 
@@ -59,6 +55,9 @@ enum {
     UARTSIO_REGISTERS
 };
 enum { UARTSIO_UI, UARTSIO_UO, UARTSIO_ROLES };
+
+extern const struct block f2mc8_flash;
+enum { FLASH_FSR2, FLASH_FSR, FLASH_SWRE0, FLASH_FSR3, FLASH_FSR4 };
 
 /* On chip "test" only. */
 extern const struct block f2mc8_test;

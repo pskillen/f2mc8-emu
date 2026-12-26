@@ -8,7 +8,7 @@ It was written to test firmware for an MB95F636K-based handset.
 
 ## Status
 
-**Single routines and small programs can be tested; whole firmware can't yet.** Every F2MC-8FX
+**Single routines and small programs can be tested; whole firmware can't.** Every F2MC-8FX
 instruction works, with its cycle count, flags and memory accesses, and so do
 interrupt entry and reset. The chip has its memory map, all its registers by name,
 and its ports. You can load an image, call a routine in it, and see its result,
@@ -23,7 +23,10 @@ and so do the [composite timers](docs/composite-timer.md) as interval timers, an
 [UART/SIO](docs/uart-sio.md) and the [LIN-UART](docs/lin-uart.md) in asynchronous mode. A test talks
 to them [in bytes, or by a script](docs/serial.md) that plays the other side;
 [`examples/terminal.py`](examples/terminal.py) is a small program with all of this, from its reset on.
-There are no other timers or serial ports, and no interrupts from pins yet. A
+A program can write its own [flash](docs/flash.md), and a test can [cut the power](docs/sweep.md) at many
+points of that: [`examples/update.py`](examples/update.py) has a boot loader that survives it, and one
+that doesn't. [Two chips](docs/pair.md) can be connected to each other.
+There are no other timers or serial ports, and no interrupts from pins. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`
 counts it; `stop_on("unbuilt-read")` makes it stop as well.
@@ -45,7 +48,7 @@ the standard library.
 
 A passing test shows that your code behaves as expected on this model of the
 chip. That is good for catching mistakes in logic and sequence, and in the use of
-the peripherals once they are modelled.
+the peripherals that are modelled.
 
 It won't prove that the firmware works on a real chip. The model is written from
 published documents, which have gaps and errors, and no real chip has been
@@ -121,7 +124,7 @@ PYTHONPATH=/path/to/f2mc8-emu python3 my_test.py
 ```
 
 The Python package finds the library in the checkout's `build/` directory, or
-at the path in the `F2MC8_LIBRARY` environment variable. For now it is meant to
+at the path in the `F2MC8_LIBRARY` environment variable. It is meant to
 be used from a checkout: an installed package would not include the library.
 
 ## Layout
@@ -136,7 +139,7 @@ be used from a checkout: an installed package would not include the library.
 | `ref/` | a second model of the processor, for [comparison](docs/accuracy.md) only |
 | `tests/` | the tests |
 | `examples/` | small programs that use the package |
-| `docs/` | documentation; [the index](docs/README.md) says what is planned |
+| `docs/` | documentation; [the index](docs/README.md) lists the pages |
 
 ## Contributing
 

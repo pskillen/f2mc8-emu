@@ -32,6 +32,9 @@ Always true of this emulator:
   setting        no crystal
   setting        trim steps 260,000 Hz and 17,000 Hz
   setting        no hardware watchdog, as the image has no bytes at ffbe and ffbf
+  setting        typical times for flash
+  setting        flash cut while it is written: random
+  setting        main CR trim filled in, as the image has no bytes at ffbc and ffbd
   cycles         19 by the manual's tables, 24 with extras
   time           0.652 ms
   instructions   5
@@ -182,6 +185,14 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31, 37, 40, 44 
 | 45 How long a reset holds the reset pin low | first | what the board sees ends earlier or later; the program starts at the same time |
 | 46 A crystal without its pins | second | a program that waits for the main clock hangs, and most likely SYSC was forgotten |
 | 47 The reset output of a member whose pin can't be a port pin | second | the rest of the board could be reset with the chip, or not |
+| 50 The toggle bit, read by code that runs in flash | second | the program could take a write for finished that isn't |
+| 51 How long erasing takes | second | the program waits longer or shorter, by seconds with a full sector |
+| 52 What a reset leaves in flash that is being written or erased | second | the program finds other bytes there; the test has cut it on purpose, and expects this |
+| 53 How a chip gives up on programming a 1 over a 0 | second | a sound program erases first, so it never comes here |
+| 54 A command to flash after a flag was cleared | second | the chip might not do it; F0 before the command removes the doubt |
+| 55 Addresses in commands while two sectors are swapped | second | another byte or sector could be written |
+| 56 What the protection byte does to a program's own commands | second | whether the byte is written at all |
+| 57 A trim of the main CR clock other than the factory's | second | as 22: everything runs at a speed that a chip hardly has exactly |
 
 Some of these were close:
 

@@ -69,6 +69,20 @@ void f2mc8_destroy(f2mc8 *m);              /* null is allowed */
 /* What one step of CRTH and of CRTL takes off the main CR clock: 0 to 1,000,000. */
 #define F2MC8_OPT_COARSE_STEP_HZ  6u       /* 260,000 by default */
 #define F2MC8_OPT_FINE_STEP_HZ    7u       /* 17,000 by default */
+/* From here on they can be set at any time. */
+#define F2MC8_OPT_UNKNOWN_FLASH   8u       /* what a reset leaves where it interrupts a program or erase command: */
+#define F2MC8_UNKNOWN_OLD       0          /* the byte that was there, */
+#define F2MC8_UNKNOWN_ERASED    1          /* 0xFF, */
+#define F2MC8_UNKNOWN_INTENDED  2          /* what the command was to leave, */
+#define F2MC8_UNKNOWN_RANDOM    3          /* a value from the seed: the default, */
+#define F2MC8_UNKNOWN_CHANGING  4          /* or another such value at each reading */
+#define F2MC8_OPT_FLASH_TIME      9u       /* how long commands take, 002-04627 p. 89: */
+#define F2MC8_FLASH_TYPICAL     0          /* the default */
+#define F2MC8_FLASH_SLOWEST     1
+#define F2MC8_FLASH_SEEDED      2          /* anything between the two */
+/* This one only before the first reset or run, and before an image is loaded: CRTDA, CRTH and CRTL, 8 bits each from the
+   top, of a chip for which the image has none. 0x101410 by default. */
+#define F2MC8_OPT_FACTORY_TRIM   10u
 int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value);
 int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value);
 
@@ -115,7 +129,9 @@ int f2mc8_restart_lowest_sp(f2mc8 *m);
 /* ---- Memory, from outside --------------------------------------------------------------------------------------- */
 
 /* The chip's address space. A range must not pass 0xFFFF. */
-int f2mc8_load(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /* an image: flash only */
+int f2mc8_load(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /* an image: flash only. Not while a
+                                                                                  program erases or writes it, or has
+                                                                                  swapped sectors: E_UNSUPPORTED */
 int f2mc8_peek(const f2mc8 *m, uint32_t addr, uint8_t *data, size_t n);        /* RAM, flash and 0x0078 */
 int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /* RAM and 0x0078 */
 
@@ -126,6 +142,8 @@ int f2mc8_poke(f2mc8 *m, uint32_t addr, const uint8_t *data, size_t n);        /
 #define F2MC8_MEM_FLASH    0x03u
 #define F2MC8_MEM_WRITTEN  0x08u           /* loaded, poked, or written by the program */
 #define F2MC8_MEM_RUN      0x10u           /* has been executed, as opcode or operand */
+#define F2MC8_MEM_UNKNOWN  0x20u           /* flash where a reset has interrupted a program or erase command */
+#define F2MC8_MEM_ERASED   0x40u           /* flash that a program has erased, and nothing has written since */
 int f2mc8_mem_info(const f2mc8 *m, uint32_t addr, uint8_t *info, size_t n);
 
 /* Chip "cpu" only: its 65,536 bytes, to read and write directly between calls; null for other chips.
@@ -163,6 +181,24 @@ uint8_t *f2mc8_memory(f2mc8 *m);
 #define F2MC8_STOP_STACK_FLOOR      42u
 #define F2MC8_STOP_PIN_CONFLICT     43u    /* a pin, the detail, is driven low and high at once */
 #define F2MC8_STOP_PIN_FLOATING     44u    /* the level of a pin, the detail, was needed, and nothing decides it */
+#define F2MC8_STOP_FLASH_UNKNOWN    45u    /* a byte with F2MC8_MEM_UNKNOWN was read or run; noted by default */
+#define F2MC8_STOP_FLASH_BUSY       46u    /* code or a vector in a bank that is being programmed or erased */
+#define F2MC8_STOP_FLASH_IGNORED    47u    /* a write to flash that the chip ignores: detail says why. If noted, it does */
+#define F2MC8_STOP_FLASH_COMMAND    48u    /* a write to flash that is no command, or no part of the one begun */
+#define F2MC8_STOP_TRIM_LOST        49u    /* a reset found the trim of the main CR clock erased by a program */
+
+/* Details of FLASH_IGNORED */
+#define F2MC8_FLASH_NO_WRE       1u        /* FSR:WRE is 0 */
+#define F2MC8_FLASH_NOT_ENABLED  2u        /* by SWRE0, or not any more */
+#define F2MC8_FLASH_IS_BUSY      3u
+#define F2MC8_FLASH_PROTECTED    4u        /* 0x01 at 0xFFFC: only a chip erase is left */
+/* and of FLASH_COMMAND */
+#define F2MC8_FLASH_NO_COMMAND   1u
+#define F2MC8_FLASH_OTHER_BANK   2u        /* than the writes before it */
+#define F2MC8_FLASH_TWO_BYTES    3u        /* by one instruction */
+/* and of NOT_STARTED after a reset. 0: there was none */
+#define F2MC8_START_MODE         1u        /* value is the mode byte, which isn't 0 */
+#define F2MC8_START_CHANGING     2u        /* the mode byte or the reset vector is another one at each reading */
 
 /*
  * Trouble normally means that a step didn't happen, and `access` says which access was at fault. If that is 0, the
@@ -206,8 +242,9 @@ int f2mc8_assumed_count(const f2mc8 *m, uint32_t number, uint64_t *count);
 
 #define F2MC8_RESET_POWER_ON  0u
 #define F2MC8_RESET_PIN       1u
-#define F2MC8_RESET_WATCHDOG  2u           /* these two only as the detail of F2MC8_STOP_RESET */
+#define F2MC8_RESET_WATCHDOG  2u           /* these two are also the detail of F2MC8_STOP_RESET */
 #define F2MC8_RESET_SOFTWARE  3u
+#define F2MC8_RESET_LOW_VOLTAGE 4u         /* as POWER_ON */
 
 typedef struct f2mc8_run_args {
     uint32_t size;
@@ -319,6 +356,16 @@ typedef struct f2mc8_log_entry {
     uint32_t value;
 } f2mc8_log_entry;
 
+/* A command to flash that a program has given: see f2mc8_log_flash. id is one of these, addr as without a swap. */
+#define F2MC8_LOG_FLASH     3u
+#define F2MC8_FLASH_PROGRAMS   1u          /* it began: addr, and the byte in value */
+#define F2MC8_FLASH_PROGRAMMED 2u          /* it is over */
+#define F2MC8_FLASH_GAVE_UP    3u          /* the byte had 0 where 1 was wanted */
+#define F2MC8_FLASH_ERASES     4u          /* value: bit n for SAn; again when a sector is added */
+#define F2MC8_FLASH_ERASED     5u
+#define F2MC8_FLASH_CUT        6u          /* a reset came in between: addr and the byte, or addr 0 and the sectors */
+int f2mc8_log_flash(f2mc8 *m, uint32_t on);
+
 #define F2MC8_READS_STOP  (-1)
 
 /*
@@ -356,6 +403,7 @@ int f2mc8_pin_level(const f2mc8 *m, uint32_t pin, uint32_t *level);
  * time: at once. Up to 1,024 changes can wait, then F2MC8_E_FULL. A reset leaves the board's side alone.
  */
 int f2mc8_pin_drive(f2mc8 *m, uint32_t pin, uint32_t level, uint64_t at_ps);
+int f2mc8_pin_cancel(f2mc8 *m, uint32_t pin);                                  /* all of this pin that still wait */
 int f2mc8_pin_pull(f2mc8 *m, uint32_t pin, uint32_t level, uint64_t at_ps);
 /* A wire on the board between two pins: from now on both have one level, made from all sides of both. */
 int f2mc8_pin_wire(f2mc8 *m, uint32_t pin, uint32_t other);

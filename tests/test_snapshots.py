@@ -149,6 +149,24 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "Echo needs save and load"):
             m.snapshot()
 
+    def test_devices_attached_since_are_taken_off(self):
+        m, early, late = busy(), Counting(), Counting()
+        m.attach(early, "P00")
+        m.run_for(cycles=300)
+        there = m.snapshot()
+        m.run_for(cycles=300)
+        expected = everything(m), list(early.levels)
+        m.restore(there)
+        m.attach(late, "P01", "P00")
+        m.run_for(cycles=300)
+        self.assertTrue(late.levels)
+        m.restore(there)
+        heard = list(late.levels)
+        m.run_for(cycles=300)
+        self.assertEqual((everything(m), early.levels), expected)
+        self.assertEqual(late.levels, heard)
+        m.attach(late, "P01")
+
     def test_nothing_changes_if_one_is_refused(self):
         m, device = busy(), Counting()
         m.attach(device, "P00")

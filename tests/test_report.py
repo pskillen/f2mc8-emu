@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parent.parent
 CODE = 0x9000
 CLOCKS = ("time from table", "main CR clock 4,000,000 Hz", "sub-CR clock 100,000 Hz")
 MORE_CLOCKS = ("no crystal", "trim steps 260,000 Hz and 17,000 Hz",
-               "no hardware watchdog, as the image has no bytes at ffbe and ffbf")
+               "no hardware watchdog, as the image has no bytes at ffbe and ffbf",
+               "typical times for flash", "flash cut while it is written: random",
+               "main CR trim filled in, as the image has no bytes at ffbc and ffbd")
 START = "\n.org 0xFFFD\n.db 0\n.dw 0x9000"
 
 

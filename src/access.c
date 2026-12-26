@@ -129,6 +129,8 @@ bool f2mc8_admit_read(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
         return (m->info[addr] & F2MC8_MEM_WRITTEN) || !f2mc8_stops(m, w, F2MC8_STOP_READ_UNWRITTEN);
     case F2MC8_MEM_IO:
         break;
+    case F2MC8_MEM_FLASH:
+        return f2mc8_admit_flash_read(m, w, addr, false);
     default:
         w->reason = F2MC8_STOP_NO_MEMORY;
         return false;
@@ -164,8 +166,7 @@ bool f2mc8_admit_write(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
     case F2MC8_MEM_RAM:            /* a byte of f2mc8_stack_doubt */
         return true;
     case F2MC8_MEM_FLASH:
-        w->reason = F2MC8_STOP_UNBUILT;
-        return false;
+        return f2mc8_admit_flash_write(m, w, addr, value);
     default:
         w->reason = F2MC8_STOP_NO_MEMORY;
         return false;
@@ -251,6 +252,16 @@ int f2mc8_unlog_register(f2mc8 *m, uint32_t addr)
     return F2MC8_OK;
 }
 
+int f2mc8_log_flash(f2mc8 *m, uint32_t on)
+{
+    if (m == NULL || on > 1)
+        return F2MC8_E_ARG;
+    if (m->chip == NULL)
+        return F2MC8_E_UNSUPPORTED;
+    m->flash_logged = on != 0;
+    return F2MC8_OK;
+}
+
 int f2mc8_log_take(f2mc8 *m, f2mc8_log_entry *out, size_t entry_size, size_t room, size_t *taken)
 {
     const size_t known = entry_size < sizeof *out ? entry_size : sizeof *out;
@@ -280,6 +291,8 @@ uint8_t f2mc8_peek_special(const f2mc8 *m, uint16_t addr, bool rmw)
 
     if (addr == PSH_ADDRESS)
         return m->psh;
+    if ((m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_FLASH)
+        return f2mc8_peek_flash(m, addr);
     if ((m->info[addr] & F2MC8_MEM_KIND) != F2MC8_MEM_IO)
         return m->mem[addr];
     if (m->reads[SLOT(addr)] != F2MC8_READS_STOP)
@@ -296,6 +309,8 @@ uint8_t f2mc8_read_special(f2mc8 *m, struct work *w, uint16_t addr, bool rmw)
     const struct use *use;
     uint8_t value;
 
+    if ((m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_FLASH)
+        return f2mc8_read_flash(m, w, addr);
     if (addr == PSH_ADDRESS || (m->info[addr] & F2MC8_MEM_KIND) != F2MC8_MEM_IO ||
         !is_built(m, addr))
         return f2mc8_peek_special(m, addr, rmw);
@@ -316,6 +331,10 @@ void f2mc8_write_special(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
 
     if (m->chip == NULL)
         return;
+    if ((m->info[addr] & F2MC8_MEM_KIND) == F2MC8_MEM_FLASH) {
+        f2mc8_write_flash(m, w, addr, value);
+        return;
+    }
     if (m->logged[SLOT(addr)])
         f2mc8_log(m, F2MC8_LOG_REGISTER, 0, addr, value);
     if (addr == PSH_ADDRESS)

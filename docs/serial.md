@@ -251,64 +251,8 @@ b'HEY\x11HEY\x11HEY\x11'
 ## Each change as it happens
 
 `on_frame` is told of whole frames. A [device](board.md#devices) that watches the output pin hears of
-each change right away. It can feed a `Decoder`, or carry the level to a second emulator. Here two
-chips with the same program are connected to each other, and send one letter to and fro:
-
-```python
-from fractions import Fraction
-
-from examples.terminal import program
-from f2mc8emu import Decoder, Device, Machine
-
-STEP = 50_000_000                      # 50 µs
-DELAY = 60_000_000                     # longer than a step and an instruction
-
-class Wire(Device):
-    """Carries P15 of its machine to P16 of the other one, DELAY later."""
-
-    def __init__(self, other):
-        self.other, self.decoder, self.heard = other, Decoder(38_400), []
-
-    def on_pin(self, machine, change):
-        self.heard += self.decoder.feed(change.time_ps, change.level)
-        level = 1 if change.level is None else change.level
-        self.other.pin("P16").drive(level, at=change.time_ps + DELAY)
-
-pair = [Machine(image=program(["sio"])) for _ in range(2)]
-for m in pair:
-    m.serial("sio")                    # gives both lines their levels
-    m.run_for(ms=5)
-wires = [Wire(pair[1]), Wire(pair[0])]
-for m, wire in zip(pair, wires):
-    wire.attach(m, "P15")
-
-pair[0].serial("sio").rx(b"a", 38_400)
-for now in range(5_650_000_000, 8_000_000_000, STEP):
-    for m in pair:
-        if now > m.time_ps:
-            m.run_for(ms=Fraction(now - m.time_ps, 10**9))
-print([chr(frame.value) for frame in wires[0].heard], [chr(frame.value) for frame in wires[1].heard])
-```
-
-```text
-['A', 'A', 'A'] ['a', 'a']
-```
-
-**Which step is safe:** any, if the delay is longer than the step and one instruction together. The
-machine that runs first is ahead of the other by that much at most, and a change that the other
-makes meanwhile comes too late for it. `drive` refuses a time that is over with `ValueError`, so
-too short a delay shows, and can't give a wrong result. With it:
-
-- All edges keep their distances exactly, so no bit gets longer or shorter.
-- Each answer comes later than on a real wire, by the delay in each direction. So the delay has to be
-  short against the time that either side waits for an answer. If one side has to be answered sooner
-  than that, a shorter step is the only way.
-- Give each machine the same time to run to, as here, and not the same length: every run ends up to
-  one instruction late, and that would add up.
-- A reset has the machine's time jump by the oscillators' waits, past the end of its step. A change that
-  the other one makes in that time is refused.
-- At most 1,024 changes can wait in a machine, so a step can't have more.
-- Such a device can't be in a snapshot, as it holds a machine.
+each change right away, and can feed a `Decoder`. To connect the pins to those of a second chip, use
+a [`Pair`](pair.md).
 
 ## Without a machine
 
@@ -342,8 +286,9 @@ that is low: it then waits for a high one. A level of `None` counts as high.
 
 ## Limits
 
-- What has been given to `rx`, or sent by a script, can't be taken back. To stop in the middle of a
-  byte, plan it with `Cut`.
+- **`stop`** makes a side fall silent at once, as if it had lost its power: `port.stop()` for what `rx` has
+  yet to send, `peer.stop(m)` for a script, which can't go on after that. To plan a stop in the middle
+  of a byte, use `Cut`.
 - A snapshot has the lines and the scripts in it. While data is going out or a script waits, a
   function given to [`Machine.at`](time.md#doing-something-at-a-time) may be waiting too, and such
   a snapshot goes back only on the machine that it was made on. The script itself and

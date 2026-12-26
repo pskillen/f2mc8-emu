@@ -195,17 +195,18 @@ class StopTest(unittest.TestCase):
                    pc=CODE, addr=0x60, register="IBCR00", access="write", value=0x08)
 
     def test_unbuilt_with_unknown_reset_bits(self):
-        self.check(machine(load(0x0072)), "unbuilt", "read of FSR (0072)",
-                   pc=CODE, addr=0x72, register="FSR", access="read")
-        self.check(machine(store(0x0072, 0x00)), "unbuilt", "write of 00 to FSR",
-                   pc=CODE + 2, addr=0x72, register="FSR", access="write", value=0x00)
+        self.check(machine(load(0x0FDC)), "unbuilt", "read of OPDUR (0fdc)",
+                   pc=CODE, addr=0xFDC, register="OPDUR", access="read")
+        self.check(machine(store(0x0FDC, 0x00)), "unbuilt", "write of 00 to OPDUR",
+                   pc=CODE + 2, addr=0xFDC, register="OPDUR", access="write", value=0x00)
 
     def test_flash_write(self):
-        self.check(machine(store(0xA000, 0xFF)), "unbuilt", "write of ff to a000, which is flash",
-                   pc=CODE + 2, addr=0xA000, access="write", value=0xFF)
+        self.check(machine(store(0xA000, 0xFF)), "flash-ignored",
+                   "write of ff to a000, which the chip ignores as FSR:WRE is 0",
+                   pc=CODE + 2, addr=0xA000, access="write", value=0xFF, detail=1)
         # What a push does while SP is still 0.
-        self.check(machine(PUSHW_A), "unbuilt", "write of 00 to ffff", pc=CODE, addr=0xFFFF,
-                   access="write", value=0)
+        self.check(machine(PUSHW_A), "flash-ignored", "write of 00 to ffff", pc=CODE, addr=0xFFFF,
+                   access="write", value=0, detail=1)
 
     def test_unbuilt_read_can_be_made_to_stop(self):
         m = machine(load(0x0FEF))
@@ -238,7 +239,7 @@ class StopTest(unittest.TestCase):
 
     def test_a_refused_interrupt_entry_changes_nothing(self):
         for sp, reason, addr in ((0x0091, "no-memory", 0x8F), (0x0082, "no-memory", 0x81),
-                                 (0x1002, "unbuilt", 0x1001), (0x0003, "unbuilt", 0xFFFF)):
+                                 (0x1002, "flash-ignored", 0x1001), (0x0003, "flash-ignored", 0xFFFF)):
             m = machine(NOP)
             m.reg.sp = sp
             before = everything(m)
@@ -405,7 +406,7 @@ class ChipTest(unittest.TestCase):
         self.assertEqual((caught.exception.addr, str(caught.exception)[:27]),
                          (0x90, "nothing has written 0090; r"))
         with self.assertRaisesRegex(ValueError, "cause"):
-            m.reset("watchdog")
+            m.reset("supervisor")
 
     def test_no_valid_start(self):
         for image, mode in (({CODE: NOP}, 0xFF), ({CODE: NOP, 0xFFFD: b"\x01\x90\x00"}, 1)):
