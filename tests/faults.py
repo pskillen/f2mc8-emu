@@ -763,9 +763,9 @@ IN_THE_LIN_UART = [
           "if (place == stop + (s->format & SBL ? 1 : 0))\n"
           "            deliver"),
     Fault("a falling edge doesn't restart the receive counter", LINUART,
-          "        load(&s->receive, s->reload, edge);            /* p. 219 */",
+          "        load(&s->receive, s->reload, edge);\n        begin_reception",
           "        if (s->receive.from == 0)\n"
-          "            load(&s->receive, s->reload, edge);"),
+          "            load(&s->receive, s->reload, edge);\n        begin_reception"),
     Fault("reading RDR clears the errors too", LINUART,
           "    s->ssr &= (uint8_t)~RDRF;\n"
           "    tell",
@@ -776,8 +776,8 @@ IN_THE_LIN_UART = [
           "    tell",
           "    tell"),
     Fault("TDR and RDR are one register", LINUART,
-          "        s->to_send = in_order(s, value);",
-          "        s->to_send = s->received = in_order(s, value);"),
+          "s->to_send = in_order(s, value)",
+          "s->to_send = s->received = in_order(s, value)"),
     Fault("CRE clears RDRF as well", LINUART,
           "    if (value & CRE)\n"
           "        s->ssr &= (uint8_t)~ERRORS;",
@@ -790,8 +790,7 @@ IN_THE_LIN_UART = [
           "(s->receive.from + 1) / 2 + n - samples_of(s) / 2;",
           "(s->receive.from + 2) / 2 + n - samples_of(s) / 2;"),
     Fault("an edge inside a cycle counts from its beginning", LINUART,
-          "f2mc8_now(m) ? edge : edge + 1;",
-          "f2mc8_now(m) ? edge : edge;"),
+          "fall(s, edge_now(m) + 1);", "fall(s, edge_now(m));"),
     Fault("a short low level is a start bit", LINUART,
           "        if (high) {                    /* no start bit after all: p. 260 */",
           "        if (high && s->chained) {"),
@@ -894,6 +893,77 @@ IN_THE_LIN_UART = [
     Fault("a disturbed byte isn't marked", LINUART,
           "    if ((value & (REST | UPCL)) && is_busy(s))",
           "    if ((value & (REST | UPCL)) && is_busy(s) && m == NULL)"),
+    Fault("a software reset leaves a byte in TDR", LINUART,
+          "~(ERRORS | RDRF)) | TDRE);",
+          "~(ERRORS | RDRF)));"),
+    Fault("a software reset lets reception go on", LINUART,
+          "        s->sending = 0;\n"
+          "        await_edge(s);",
+          "        s->sending = 0;"),
+    Fault("RXE at 0 doesn't end the byte", LINUART,
+          "    if (changed & RXE) {\n"
+          "        await_edge(s);",
+          "    if (changed & RXE) {\n"
+          "        if (value & RXE)\n"
+          "            await_edge(s);"),
+    Fault("a good byte clears FRE", LINUART,
+          "    if (!stop)\n"
+          "        s->ssr |= FRE;",
+          "    s->ssr = (uint8_t)(stop ? s->ssr & ~FRE : s->ssr | FRE);"),
+    Fault("a good byte clears PE", LINUART,
+          "        s->ssr |= PE;\n",
+          "        s->ssr |= PE;\n"
+          "    else\n"
+          "        s->ssr &= (uint8_t)~PE;\n"),
+    Fault("a good byte clears ORE", LINUART,
+          "        s->ssr |= ORE;\n",
+          "        s->ssr |= ORE;\n"
+          "    else\n"
+          "        s->ssr &= (uint8_t)~ORE;\n"),
+    Fault("the parity bit shows in RDR", LINUART,
+          "if (place < 2 + length)\n",
+          "if (place <= 2 + length && place < 10)\n"),
+    Fault("a new clock moves only the sender", LINUART,
+          "    for (slot = 0; slot < SLOTS_USED; slot++)",
+          "    for (slot = 0; slot < RECEIVE; slot++)"),
+    Fault("a longer reload value restarts the count", LINUART,
+          "    if (c->loaded >= now) {",
+          "    if (c->loaded >= now || new > old) {\n"
+          "        c->loaded = now;"),
+    Fault("a new rate isn't marked while receiving", LINUART,
+          "    if (reload != s->reload && is_busy(s))",
+          "    if (reload != s->reload && s->sending)"),
+    Fault("a new length isn't marked before RDR was read", LINUART,
+          " || ((changed & CL) && (s->ssr & RDRF))",
+          ""),
+    Fault("a byte that waits doesn't count as disturbed", LINUART,
+          "return s->sending || !(s->ssr & TDRE) ||",
+          "return s->sending ||"),
+    Fault("a sample sees what changes at its moment", LINUART,
+          "sample_edge(s, s->taken) <= edge) {\n"
+          "        s->taken++;\n"
+          "        s->highs += s->level",
+          "sample_edge(s, s->taken) < edge) {\n"
+          "        s->taken++;\n"
+          "        s->highs += s->level"),
+    Fault("a start bit at the moment of the last sample is lost", LINUART,
+          "            s->fell = 1; ",
+          "            s->fell = 0; "),
+    Fault("a start bit is seen by a cycle that begins with it", LINUART,
+          "fall(s, edge_now(m) + 1);",
+          "fall(s, f2mc8_edges(m, MCLK, time_ps - 1) + 1);"),
+    Fault("a byte loses bit 7 when it is written", LINUART,
+          " | (value & (uint8_t)(0xFFu << length_of(s->scr)));",
+          ";"),
+    Fault("bit 7 gets into the parity bit", LINUART,
+          "s->to_send & ((1u << length) - 1);",
+          "s->to_send;"),
+    Fault("sending with a v below 4 isn't marked", LINUART,
+          "    if (s->reload < LEAST) ",
+          "    if (s->reload == 0) "),
+    Fault("SIOP is what was written", LINUART,
+          "        return (uint8_t)((s->escr & ~SIOP) |",
+          "        return (uint8_t)(s->escr |"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

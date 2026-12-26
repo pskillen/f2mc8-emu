@@ -209,6 +209,13 @@ class CounterTest(unittest.TestCase):
     def test_a_new_value_waits_for_the_end_of_the_round(self):
         """P. 219 has no restart by a write, and p. 208 a new rate from the next start on."""
         bench = fast(100)
+        bench.idle(40)
+        bench.write("BGR0", 200)
+        self.assertEqual(self.count(bench), 60)
+        bench.idle(61)
+        self.assertEqual(self.count(bench), 200)
+
+        bench = fast(100)
         bench.idle(101 * 3 + 40)
         bench.write("BGR0", 9)
         for cycle in range(61):
@@ -496,6 +503,30 @@ class ReceivingTest(unittest.TestCase):
         bench.idle(1)
         self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x22))
         self.assertEqual(bench.machine.assumed.get(AFTER_ERROR, 0), 0)
+
+    def test_errors_outlive_a_good_byte(self):
+        """P. 245 and 250: only CRE takes them away, not a byte that has none."""
+        good = levels_of(0x01, parity="even")
+        for flag, first in ((ORE, good + good), (PE, levels_of(0x01, parity="odd")),
+                            (FRE, [*good[:-1], 0, 1])):
+            bench = fast(99, EIGHT | PEN | RXE)
+            put(bench, first + [1] + good, bench.time_ps, 100 * CYCLE)
+            bench.idle(100 * len(first))
+            with self.subTest(flag=flag):
+                self.assertEqual(bench.read("SSR"), TDRE | RDRF | flag)
+                bench.read("RDR")
+                bench.idle(100 * (1 + len(good)))
+                self.assertEqual(bench.read("SSR"), TDRE | RDRF | flag)
+                bench.read("RDR")
+                bench.write("SCR", EIGHT | PEN | RXE | CRE)
+                self.assertEqual(bench.read("SSR"), TDRE)
+
+    def test_the_parity_bit_is_not_in_rdr(self):
+        """P. 250: with seven bits, bit 7 is 0, also when the parity bit is 1."""
+        bench = fast(99, PEN | RXE)
+        put(bench, levels_of(0x01, bits=7, parity="even"), bench.time_ps, 100 * CYCLE)
+        bench.idle(1000)
+        self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x01))
 
     def test_framing_error(self):
         """P. 206: the byte comes all the same, and so does the next one."""
@@ -862,6 +893,47 @@ class DisturbedTest(unittest.TestCase):
         self.assertEqual((bench.pin("P03").output, bench.read("ECCR")), (1, RBI | TBI))
         bench.idle(3000)
         self.assertEqual((bench.pin("P03").output, bench.read("SSR")), (1, TDRE | RIE | TIE))
+
+    def test_software_reset_drops_a_byte_that_waits(self):
+        """P. 247: TDRE is 1, so there is nothing to be sent."""
+        bench = fast(99)
+        bench.machine.record_pins("P03")
+        bench.idle(20)
+        bench.write("TDR", 0x00)
+        bench.write("SMR", SOE | UPCL)
+        self.assertEqual(bench.read("SSR"), TDRE)
+        bench.idle(2000)
+        self.assertEqual(log_of(bench.machine), [])
+
+    def test_the_byte_coming_in_is_gone(self):
+        """P. 245 and 247: with RXE at 0, or after UPCL, nothing more comes of it."""
+        for register, value in (("SCR", EIGHT), ("SMR", SOE | UPCL)):
+            bench = fast(99)
+            put(bench, levels_of(0xFF), bench.time_ps, 100 * CYCLE)
+            bench.idle(430)
+            self.assertEqual(bench.read("ECCR"), TBI)
+            bench.write(register, value)
+            with self.subTest(register):
+                self.assertEqual(bench.read("ECCR"), RBI | TBI)
+                bench.idle(2000)
+                self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE, 0))
+
+    def test_every_disturbance_is_marked(self):
+        """The three that the tests above don't look at."""
+        bench = fast(99)
+        put(bench, levels_of(0x55), bench.time_ps, 100 * CYCLE)
+        bench.idle(350)
+        bench.write("BGR0", 80)  # while only receiving
+        self.assertEqual(bench.machine.assumed[DISTURBED], 1)
+        bench = fast(99)
+        put(bench, levels_of(0x55), bench.time_ps, 100 * CYCLE)
+        bench.idle(1000)
+        bench.write("SCR", RXE | TXE)  # another length, before RDR was read
+        self.assertEqual(bench.machine.assumed[DISTURBED], 1)
+        bench = fast(99)
+        bench.write("TDR", 0x55)
+        bench.write("SMR", SOE | REST)  # while a byte waits
+        self.assertEqual(bench.machine.assumed[DISTURBED], 1)
 
     def test_a_byte_waits_with_all_its_bits(self):
         """P. 224 and 251: with seven bits, bit 7 isn't used, and no more than that. So it isn't in

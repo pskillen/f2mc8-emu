@@ -94,9 +94,9 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-228 faults are in the parts that those two can't see: the run loop, stops, registers,
+247 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench,
-the clocks and the watchdog, which have 45, and the LIN-UART, which has 44. The other tests
+the clocks and the watchdog, which have 45, and the LIN-UART, which has 63. The other tests
 must catch these.
 Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
