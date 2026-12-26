@@ -1,7 +1,8 @@
 """The UART/SIO and the composite timers at work together, each with its interrupt and its pin.
 
 The times are worked out here from the pages of MN702-00009, as in the tests of each block alone. A
-bit takes 40 machine cycles and a timer's period 150, so that they meet in ever other ways.
+bit takes 40 machine cycles and a timer's period 150, so that they meet in a different
+way each time.
 """
 
 import unittest
@@ -171,6 +172,34 @@ class ProgramTest(unittest.TestCase):
                 if n % 10 == 0:
                     other.run(max_cycles=self.LONG)
                     self.check(other)
+
+
+class FastTest(unittest.TestCase):
+    """P. 488: pulses of two cycles, so the UART samples a line more than once in an instruction."""
+
+    def byte(self, seed, cycles):
+        """0x55 out of P15 and into P16, during accesses of so many cycles."""
+        bench = Bench(seed=seed)
+        bench.wire("P15", "P16")
+        bench.pin("P16").pull(1)
+        bench.machine.attach(Holder(), "P15")
+        for name, value in (("SMC10", BITS[8]), ("BRSR0", 2), ("PSSR0", BRGE),
+                            ("SMC20", TXOE | RERC | RXE | TXE), ("TDR0", 0x55)):
+            bench.write(name, value)
+        end_ps = bench.time_ps + 11 * 8 * CYCLE
+        try:
+            while bench.time_ps < end_ps:
+                bench.write("PDR0", 0, cycles=cycles)
+        except StopError as error:
+            return error.stop.reason, error.stop.pin
+        return bench.read("SSR0") & RDRF, bench.read("RDR0")
+
+    def test_an_answer_that_comes_after_a_sample(self):
+        # The board holds the line low until the end of the access in which the UART lets it rise.
+        for seed in range(8):
+            with self.subTest(seed=seed):
+                self.assertEqual(self.byte(seed, 1), (RDRF, 0x55))
+                self.assertEqual(self.byte(seed, 7), ("pin-conflict", "P16"))
 
 
 class SameTest(unittest.TestCase):
