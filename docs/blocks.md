@@ -90,8 +90,9 @@ during each reset but one that comes from this pin (p. 63 and 607). A power-on s
 that and pulls the pin low as well. The other resets leave these bits as the program had them.
 
 - It begins when the reset releases the other pins, at the end of the instruction. It ends with the
-  waits for the clocks, 256 µs later, or 576 µs after a power-on, and then the chip lets go of the
-  pin. How long it lasts isn't clear in the manual: that is [assumption 45](assumptions.md).
+  waits for the clocks, 256 µs later, or 576 µs after a power-on or if the sub-CR clock was off,
+  and then the chip lets go of the pin. How long it lasts isn't clear in the manual: that is
+  [assumption 45](assumptions.md).
 - It is a change like others: `output` and `level` have it, recorded pins, watched ones and devices
   get both edges. After a run that ended with `reset` it is over.
 - A board that drives PF2 high meanwhile is a short, and the next run or access ends with
