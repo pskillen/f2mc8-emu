@@ -248,6 +248,7 @@ class PairTest(unittest.TestCase):
         self.assertEqual(other.cuts, 1)
 
     def test_stopping_on_the_way_makes_no_difference(self):
+        # Both programs wait in short loops; the next test has a long instruction.
         results = []
         for step in (5, 0.013):
             chips = sender(0x5A), chip(LISTEN)
@@ -256,6 +257,35 @@ class PairTest(unittest.TestCase):
                 pair.run_for(step)
             results.append((heard(chips[1]), falls(chips[0], "P15"), rises(chips[1], "P00")))
         self.assertEqual(results[0], results[1])
+
+    def test_how_late_an_edge_can_be_after_a_stop(self):
+        """docs/pair.md: less than the instruction in which the second machine had stopped."""
+        late = []
+
+        divide = "loop:   MOVW A, #0x1234\n        MOVW A, #3\n        DIVU A\n        JMP loop"
+        chips = sender(0x5A), chip(divide)
+        pair = Pair(*chips, **SERIAL)
+        pair.run_for(4)
+        edges = [t for t in falls(chips[0], "P15") + rises(chips[0], "P15") if t > MS]
+        chips = sender(0x5A), chip(divide)
+        pair = Pair(*chips, **SERIAL)
+        pair.run_to(min(edges) - 100 * US)
+        there = pair.snapshot()
+        side = pair._sides[1]
+        give = side.give_changes
+
+        def watched(changes):
+            late.extend(side.time_ps - time_ps for _, time_ps, _ in changes)
+            give(changes)
+
+        side.give_changes = watched
+        for edge in edges:
+            for before in range(0, 1_250_000, 62_500):
+                pair.restore(there)
+                pair.run_to(edge - before)
+                pair.run_to(edge + 100 * US)
+        self.assertGreater(max(late), 0)
+        self.assertLess(max(late), 17 * 62_500)
 
     def test_both_lose_their_power_at_the_same_time(self):
         for order in (1, -1):

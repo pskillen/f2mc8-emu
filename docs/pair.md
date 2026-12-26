@@ -38,11 +38,17 @@ hears of its changes too late.
 
 ## How exact it is
 
-The first machine runs a little ahead. The second hears each change **at its exact time**. The first hears the
+The first machine runs a little ahead. The second hears each change **at its exact time**, but for the one
+exception below. The first hears the
 second's changes **50 µs late**, all by the same time. So no bit gets longer or shorter, and only an answer
 takes 50 µs longer than on a real wire. `delay_us` changes that: less makes it more exact and slower. If one
 side has to answer faster than 50 µs, choose less than the time that you can spare.
 
+- **Where a run ends,** at the end of `run_for` or `run_to`, both stop at the same time, each at the end of an
+  instruction. If the first then changes a pin at a time that the second has already passed, the second hears
+  of it late, by less than the instruction in which it had stopped: 1.1 µs at most at 16 MHz, 4.3 µs at 4 MHz.
+  So it can depend on where a test stops whether a program sees an edge one instruction earlier or later. One
+  long run has no such edges.
 - A reset takes a chip past the moment at which the other one is, as it waits for its clocks. It hears nothing
   in that time, and then finds the wires as the last change has left them.
 - An instruction should last no longer than a tenth of `delay_us`, 5 µs unless told otherwise. That is so for

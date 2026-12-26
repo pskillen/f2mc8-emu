@@ -47,7 +47,8 @@ The result has `failures`, all `cuts`, and `lasted_ps`, the length of the update
 ```
 
 To look at one failure, give its time and kind again: `points=[trial.time_ps]`,
-`unknown=trial.unknown`.
+`unknown=trial.unknown`. With a [`Pair`](pair.md#how-exact-it-is) an edge can then reach the second chip up to
+an instruction earlier or later than in the sweep, as that had stopped at other points.
 
 ## Which points
 

@@ -18,7 +18,8 @@ class Pair:
     where nothing drives it, as with a pull-up resistor.
 
     The first machine runs a little ahead of the second, which so gets each change at its exact
-    time. The first gets the second's changes `delay_us` late, all by the same time.
+    time. The first gets the second's changes `delay_us` late, all by the same time. Only just after
+    the end of a run can a change reach the second late, by less than an instruction.
 
     Either can be an object of your own that behaves like a machine; docs/pair.md has the methods.
     """
