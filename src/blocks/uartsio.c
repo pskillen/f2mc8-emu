@@ -198,9 +198,10 @@ static void start_generator(f2mc8 *m, const struct use *u, struct state *s)
                            s->next + (uint64_t)(s->left[side] - 1u) * s->period);
 }
 
+/* From the first low sample of a start bit on. Whether it is one, only the third will tell. */
 static bool in_a_byte(const struct state *s)
 {
-    return (s->waits[RECEIVER] != STILL && s->waits[RECEIVER] != SEARCH) ||
+    return (s->waits[RECEIVER] == SEARCH ? s->searched >= HIGH_LOW : s->waits[RECEIVER] != STILL) ||
            (s->waits[SENDER] == SEND && s->began);
 }
 
