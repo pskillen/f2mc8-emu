@@ -46,6 +46,13 @@ peripherals need to do things by themselves. The clocks and the watchdog are the
 - The UART/SIO sends and receives in asynchronous mode, with its baud rate generator, interrupt and
   pins. [`docs/uart-sio.md`](docs/uart-sio.md) has the rules, and what stops. Assumptions 40, 41, 42
   and 44 are new.
+- `Machine.serial(name)` sends bytes to a serial port and reads what it has sent, at any rate and in
+  all formats that the ports have, with errors, breaks, cut bytes and level changes of your own.
+  `Peer` plays the other side by a script, and `on_frame` calls a function for each frame. `Format`
+  and `Decoder` turn bytes into timed levels and back without a machine.
+  [`docs/serial.md`](docs/serial.md) has all of it.
+- [`examples/terminal.py`](examples/terminal.py): a whole small program at 16 MHz, with a tick, a
+  keypad, a serial port and a watchdog.
 - A reset holds PF2 low until its waits are over, if SYSC has the reset output on, as after a
   power-on. A crystal runs only once SYSC has given it PF0 and PF1. Assumptions 45 to 47 belong to
   these two. In C, a block can have the new function `begin_reset`.

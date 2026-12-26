@@ -8,7 +8,7 @@ It was written to test firmware for an MB95F636K-based handset.
 
 ## Status
 
-**Single routines can be tested; whole firmware can't yet.** Every F2MC-8FX
+**Single routines and small programs can be tested; whole firmware can't yet.** Every F2MC-8FX
 instruction works, with its cycle count, flags and memory accesses, and so do
 interrupt entry and reset. The chip has its memory map, all its registers by name,
 and its ports. You can load an image, call a routine in it, and see its result,
@@ -20,7 +20,9 @@ answer, and a program reads the answer: [`examples/keypad.py`](examples/keypad.p
 and a program that scans it. A machine can go back to a snapshot.
 The [clocks](docs/clocks.md), the time-base timer, sleep, resets and the watchdog work,
 and so do the [composite timers](docs/composite-timer.md) as interval timers, and the
-[UART/SIO](docs/uart-sio.md) and the [LIN-UART](docs/lin-uart.md) in asynchronous mode.
+[UART/SIO](docs/uart-sio.md) and the [LIN-UART](docs/lin-uart.md) in asynchronous mode. A test talks
+to them [in bytes, or by a script](docs/serial.md) that plays the other side;
+[`examples/terminal.py`](examples/terminal.py) is a small program with all of this, from its reset on.
 There are no other timers or serial ports, and no interrupts from pins yet. A
 program that sets one up is stopped with a message that names the register. One that
 only reads such a register gets its reset value and runs on, and `Machine.notes`

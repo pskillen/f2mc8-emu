@@ -85,8 +85,9 @@ A program can read the line meanwhile, as bit 6 of PDR1 with its direction bit a
 
 ## In a test
 
-P16 needs a level, or the receiver ends the run with `pin-floating`. A resistor will do. A wire sends
-everything back:
+[`Machine.serial`](serial.md) sends and receives bytes at any rate, and can play a whole other side.
+Without it, P16 needs a level, or the receiver ends the run with `pin-floating`. A resistor will do.
+A wire sends everything back:
 
 ```python
 from f2mc8emu.testing import Bench

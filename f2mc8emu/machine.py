@@ -15,6 +15,7 @@ from .asm import decode
 from .board import Pin
 from .images import IN_PIECES, ImageError, read_image
 from .report import ASSUMPTIONS, Report, find_unusual, in_ms, is_bad
+from .serial import PORTS, Line, Serial, _no_port
 
 _WORDS = ("a", "t", "ix", "ep", "sp", "pc")
 _FIELD_BITS = {"rp": 5, "dp": 3, "h": 1, "i": 1, "il": 2, "n": 1, "z": 1, "v": 1, "c": 1}
@@ -1221,6 +1222,22 @@ class Machine:
         for number in numbers[len(names) :]:
             self._library.f2mc8_pin_record(self._handle, number, 1)
         self._attached.append((device, tuple(names), recorded))
+
+    def serial(self, name) -> Serial:
+        """One of the chip's serial ports, "lin" or "sio", with bytes instead of levels.
+
+        The first call for a port connects the other side: it holds the chip's input high, as a
+        line at rest is, and begins to record the output. So make it before the program sets the
+        port up, and before the first snapshot. docs/serial.md has more.
+        """
+        if type(name) is not str or name not in PORTS:
+            raise ValueError(_no_port(name))
+        for device, _, _ in self._attached:
+            if isinstance(device, Line) and device.port == name:
+                return Serial(self, device)
+        line = Line(name)
+        line.attach(self)
+        return Serial(self, line)
 
     def _pin_number(self, name):
         number = ctypes.c_uint32()

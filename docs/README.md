@@ -15,7 +15,7 @@
 | [`blocks.md`](blocks.md) | written | which on-chip peripherals and registers are modelled, and how far |
 | [`board.md`](board.md) | written | the two sides of a pin, what a program reads, devices that answer the chip, a keypad, snapshots |
 | [`bench.md`](bench.md) | written | testing a peripheral without a program: all calls, times and stops |
-| `peers.md` | planned | how to connect something to the chip's serial lines |
+| [`serial.md`](serial.md) | written | bytes to and from the chip's serial ports, trouble on the line, a scripted other side, recordings |
 
 Two sources are also reference pages:
 

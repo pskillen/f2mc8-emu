@@ -47,9 +47,11 @@ METHODS = {
     "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
                     "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
     "LIN-UART tests": ["-m", "unittest", "-f", "tests.test_linuart",
-                       "tests.test_linuart_from_the_manual", "tests.test_two_uarts"],
+                       "tests.test_linuart_from_the_manual", "tests.test_two_uarts",
+                       "tests.test_serial_and_uarts", "tests.test_terminal"],
     "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
-                   "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart"],
+                   "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart",
+                   "tests.test_serial_and_uarts", "tests.test_terminal"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
@@ -95,8 +97,10 @@ LEFT_OUT = {
     "tests.test_images": "the reading of images, which is in Python",
     "tests.test_instructions": "the processor, against the table in which faults are planted",
     "tests.test_library": "the version and which library is loaded",
+    "tests.test_peer": "the scripted other side, which is in Python",
     "tests.test_report": "the report, which is in Python",
     "tests.test_second_model": "the comparison, which is a method itself",
+    "tests.test_serial": "bytes as levels, which is in Python",
 }
 
 
