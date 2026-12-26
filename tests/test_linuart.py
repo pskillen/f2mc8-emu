@@ -375,6 +375,21 @@ class SendingTest(unittest.TestCase):
         bench.idle(900)
         self.assertEqual(bench.pin("P03").output, 1)
 
+    def test_it_takes_the_pin_with_a_level(self):
+        """The port has the line high before, so nothing on the board sees SOE being set."""
+        bench = fast(99)
+        bench.write("SMR", 0)
+        bench.write("PDR0", 0x08)
+        bench.write("DDR0", 0x08)
+        bench.machine.record_pins("P03")
+        bench.write("SMR", SOE)
+        bench.idle(10)
+        self.assertEqual(bench.machine.log, [])
+        start = bench.time_ps
+        for name, value in (("SMR", 0), ("PDR0", 0), ("SMR", SOE)):
+            bench.write(name, value, cycles=1)
+        self.assertEqual(log_of(bench.machine), [(start + 2 * CYCLE, 0), (start + 3 * CYCLE, 1)])
+
     def test_a_standing_counter_sends_nothing(self):
         bench = fast()
         bench.write("TDR", 0x00)

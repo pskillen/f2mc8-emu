@@ -1364,12 +1364,19 @@ IN_THE_LIN_UART = [
           "        load(&s->receive, s->reload, edge_now(m));\n"
           "        begin_bit(s);\n"
           "    }\n"
-          "    if ((value",
+          "    s->soe",
           "    }\n"
-          "    if ((value"),
+          "    s->soe"),
     Fault("SOT keeps the pin without SOE", LINUART,
-          "f2mc8_claim(m, u, LINUART_SOT, s->soe);",
-          "f2mc8_claim(m, u, LINUART_SOT, true);"),
+          "f2mc8_claim(m, u, LINUART_SOT, false);",
+          "(void)0;"),
+    Fault("SOT is released before it gets its level", LINUART,
+          "        f2mc8_claim_at(m, u, LINUART_SOT, sent_level(s) ? F2MC8_HIGH : F2MC8_LOW);\n"
+          "    else",
+          "    {\n"
+          "        f2mc8_claim(m, u, LINUART_SOT, true);\n"
+          "        show(m, u, sent_level(s));\n"
+          "    } else"),
     Fault("RBI is 1 while a byte comes in", LINUART,
           "const bool receives = s->place != 0 && !s->chained;",
           "const bool receives = s->place != 0 && s->chained;"),

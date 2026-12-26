@@ -531,7 +531,7 @@ static void write_scr(f2mc8 *m, const struct use *u, struct state *s, uint8_t va
     }
 }
 
-static void write_smr(f2mc8 *m, const struct use *u, struct state *s, uint8_t value)
+static void write_smr(f2mc8 *m, struct state *s, uint8_t value)
 {
     if ((value & (REST | UPCL)) && is_busy(s))
         f2mc8_assume(m, ASSUME_DISTURBED);
@@ -546,10 +546,7 @@ static void write_smr(f2mc8 *m, const struct use *u, struct state *s, uint8_t va
         load(&s->receive, s->reload, edge_now(m));
         begin_bit(s);
     }
-    if ((value & SOE) != s->soe) {
-        s->soe = value & SOE;
-        f2mc8_claim(m, u, LINUART_SOT, s->soe);
-    }
+    s->soe = value & SOE;
 }
 
 static void write_reload(f2mc8 *m, struct state *s, uint16_t reload)
@@ -567,7 +564,7 @@ static void write_reload(f2mc8 *m, struct state *s, uint16_t reload)
 static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value)
 {
     struct state *s = f2mc8_state(m, u);
-    const bool level = sent_level(s);
+    const bool level = sent_level(s), had_pin = s->soe;
 
     (void)w;
     switch (reg) {
@@ -575,7 +572,7 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
         write_scr(m, u, s, value);
         break;
     case LINUART_SMR:
-        write_smr(m, u, s, value);
+        write_smr(m, s, value);
         break;
     case LINUART_SSR:
         if (((s->ssr ^ value) & BDS) && (s->ssr & (RDRF | TDRE)) != TDRE)
@@ -603,7 +600,11 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
     plan_sending(m, u, s, f2mc8_next_edge(m, MCLK));
     plan_receiving(m, u, s);
     tell(m, u, s);
-    if (s->soe && (reg == LINUART_SMR || sent_level(s) != level))
+    if (s->soe && !had_pin)            /* with a level: the line has no gap in between */
+        f2mc8_claim_at(m, u, LINUART_SOT, sent_level(s) ? F2MC8_HIGH : F2MC8_LOW);
+    else if (had_pin && !s->soe)
+        f2mc8_claim(m, u, LINUART_SOT, false);
+    else if (s->soe && sent_level(s) != level)
         show(m, u, sent_level(s));
 }
 
