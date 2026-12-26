@@ -169,9 +169,8 @@ class ProgramTest(unittest.TestCase):
                     self.assertEqual(state(other), later.core)
                 self.assertEqual(other.log[had:], straight.log[before:after])
                 if n % 10 == 0:
-                    other.run_until(time_ps=straight.time_ps)
                     other.run(max_cycles=self.LONG)
-                    self.assertEqual(bytes(other.ram[INBOX:other.reg.ep]), DATA)
+                    self.check(other)
 
 
 class SameTest(unittest.TestCase):
