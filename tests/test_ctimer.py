@@ -937,6 +937,7 @@ class ClockTest(TimerCase):
         """P. 161: 2^7 of its periods."""
         bench = Bench(crystal_hz=8_000_000)
         bench.machine.record_pins("P05")
+        bench.write("SYSC", 0x83)  # the crystal's pins, p. 606
         bench.write("SYCC", 2 << 2)
         while bench.read("SYCC") >> 5 != 2:
             bench.idle(1000)

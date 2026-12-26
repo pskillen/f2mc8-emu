@@ -89,7 +89,10 @@ enum assumption {
     ASSUME_WRITE_WHILE_RUNNING = 32,
     ASSUME_UPPER_TIMER = 33,
     ASSUME_DATA_REGISTERS = 34,
-    ASSUMPTIONS = 35
+    ASSUME_RESET_OUTPUT = 45,      /* 35 to 44 are for other blocks */
+    ASSUME_CRYSTAL_PINS = 46,
+    ASSUME_RESET_OUTPUT_H = 47,
+    ASSUMPTIONS = 48
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
@@ -117,7 +120,7 @@ enum start_state { NEVER_RESET, NO_VALID_START, STARTED };
  * - admit doesn't judge by a time that write has stored. Where the earlier accesses of a
  *   step are made on trial, f2mc8_now is still the start of the instruction, not its end.
  * - The state of a use is state_size plain bytes: no pointers, and nothing kept
- *   anywhere else. reset gets the cause and sets all of it.
+ *   anywhere else. reset gets the cause and sets all of it. begin_reset only answers.
  * - A block touches only its own state and the services declared below.
  * - A block claims, gives up and pulls up pins only in write. In pin it moves none, but
  *   books an event to do so later: so no two blocks can move each other's for ever.
@@ -143,6 +146,12 @@ struct block {
     uint8_t slots;                 /* events that it books, SLOTS at most */
     uint8_t roles;                 /* pins that it uses, each of them once */
     void (*reset)(f2mc8 *m, const struct use *u, uint32_t cause);
+    /*
+     * Called when a reset begins. The waits for the clocks come after it, and then reset. The
+     * bits that it sets in low, by port, are pins that the chip drives low from now on, while
+     * it releases all others. The block has to let go of them, with an event that reset books.
+     */
+    void (*begin_reset)(f2mc8 *m, const struct use *u, uint32_t cause, uint8_t *low);
     /* A read must have no effect here, and none in peek, which gives its value. */
     bool (*admit)(const f2mc8 *m, const struct use *u, struct work *w, uint32_t reg,
                   const f2mc8_access *access);
@@ -340,6 +349,8 @@ struct f2mc8 {
     uint64_t cleared;              /* what the time-base counter had counted at its last clear */
     uint64_t sub_cr_from;          /* when the sub-CR clock began to run steadily */
     bool sub_cr_on;
+    bool crystal_pins;             /* the main clock's pins are the oscillator's, not a port's */
+    bool crystal_needed;           /* and have to stay so: main clock mode is selected */
     bool instant;                  /* the access being made takes no time: see f2mc8_next_edge */
     bool deep_standby;             /* flash sleeps with the processor */
     uint64_t wake_ps;              /* when it will be awake, or NEVER: nothing has woken it */
@@ -574,7 +585,8 @@ enum clock_change {
     CLOCK_SUB_CR = 4,              /* it was switched on or off */
     CLOCK_MAIN_CR = 8,             /* it was trimmed, whether or not it is the source */
     CLOCK_SLEEP = 16,
-    CLOCK_AWAKE = 32
+    CLOCK_AWAKE = 32,
+    CLOCK_CRYSTAL_PINS = 64        /* the crystal got its pins, or lost them */
 };
 
 /*
@@ -585,6 +597,13 @@ void f2mc8_set_source(f2mc8 *m, enum source source, uint32_t halves, uint32_t di
 void f2mc8_trim_main_cr(f2mc8 *m, int32_t coarse, int32_t fine);       /* so many steps faster */
 void f2mc8_run_sub_cr(f2mc8 *m, bool on);
 void f2mc8_clear_timebase(f2mc8 *m);
+/*
+ * MN702-00009 p. 606: the block that has SYSC gives the crystal its pins, in write, or takes
+ * them back. The clock controller says whether main clock mode is selected or in use, and
+ * while it is they may not be taken. A reset takes them back, and nothing needs them then.
+ */
+void f2mc8_give_crystal_pins(f2mc8 *m, bool on);
+void f2mc8_need_crystal(f2mc8 *m, bool on);
 /* What trimming would make of the main CR clock, in Hz. It can be out of all reason. */
 int64_t f2mc8_trimmed(const f2mc8 *m, int32_t coarse, int32_t fine);
 /* The frequency of a source clock as it is trimmed now, doubled, as some come out halved. */
@@ -665,6 +684,11 @@ bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role);
  */
 uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port);
 /*
+ * Pins of a port that somebody outside the chip follows, or has ever connected anything to. In
+ * reset that includes what the board does during the waits, which is still to be made.
+ */
+uint8_t f2mc8_followed(const f2mc8 *m, uint32_t port);
+/*
  * The same for a register that shows a pin: the first in admit, for each pin, and the
  * second in peek. They take a pin's number.
  */
@@ -678,8 +702,11 @@ uint8_t f2mc8_peek_pins(const f2mc8 *m, uint32_t port, uint8_t pins);
 
 /* No pin has another side than its own yet. */
 void f2mc8_build_pins(f2mc8 *m);
-/* A reset takes them from everybody at once: MN702-00009 p. 62. The board's side stays. */
-void f2mc8_release_pins(f2mc8 *m);
+/*
+ * A reset takes them from everybody at once: MN702-00009 p. 62. These are low from then on, a
+ * bit for each pin of a port. The board's side stays.
+ */
+void f2mc8_release_pins(f2mc8 *m, const uint8_t *low);
 /* A caller's reset also forgets conflicts that are over. */
 void f2mc8_forget_pin_trouble(f2mc8 *m);
 /* When the first change that waits is due, or NEVER, and that change made. */

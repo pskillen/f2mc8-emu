@@ -413,6 +413,19 @@ uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port)
     return m->pins.claimed[port];
 }
 
+uint8_t f2mc8_followed(const f2mc8 *m, uint32_t port)
+{
+    const struct pins *p = &m->pins;
+    const struct board_change *change = &p->queue[p->queue_first];
+    const struct board_change *end = change + p->queue_count;
+    uint8_t pins = p->recorded[port] | p->watched[port] | p->attended[port];
+
+    for (; change < end && change->due_ps < f2mc8_now(m); change++)
+        if (change->pin / 8 == port)
+            pins |= (uint8_t)BIT(change->pin);
+    return pins;
+}
+
 void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on)
 {
     const uint32_t pin = u->pins[role];
@@ -515,7 +528,7 @@ void f2mc8_build_pins(f2mc8 *m)
     }
 }
 
-void f2mc8_release_pins(f2mc8 *m)
+void f2mc8_release_pins(f2mc8 *m, const uint8_t *low)
 {
     struct pins *p = &m->pins;
     uint32_t n;
@@ -528,7 +541,7 @@ void f2mc8_release_pins(f2mc8 *m)
     p->doubled = 0;
     review(p);
     for (n = 0; n < PORTS; n++) {
-        f2mc8_drive(m, n, 0, 0);
+        f2mc8_drive(m, n, low[n], 0);
         f2mc8_pull_up(m, n, 0);
     }
 }

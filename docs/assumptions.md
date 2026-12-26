@@ -476,6 +476,44 @@ and titles below, and says which of them a test should worry about.
 - **Chip test:** clear bit 0 of SYSC right after a reset, and read PDRF and SYSC then. Do the
   same with the direction bit at 1, which drives the pin low.
 
+### 45. How long a reset holds the reset pin low
+
+- **Open:** when the reset output on PF2 ends. MN702-00009 p. 63 has it last while the chip is
+  being reset, which there is up to the end of the wait for the main CR clock, and p. 104 has it
+  go on during such a wait. The drawing on p. 64 ends the reset before the main CR clock's
+  wait. Page 33 has a software reset make a signal of 3 machine cycles. 002-04627 has no time.
+- **Choice:** from the end of the instruction in which the reset comes, when all other pins are
+  released, to the end of the waits. The 7 cycles in which the processor starts come after it.
+- **Why:** two pages have it in words, and one drawing is against them.
+- **Marked when:** it happens while PF2 is recorded or watched, or after the board has driven,
+  pulled or wired that pin, or if it does so before the output ends. A change that comes later
+  marks nothing, as no page has the output last longer than here.
+- **Chip test:** measure the pulse on PF2 after a software reset and after a power-on.
+
+### 46. A crystal without its pins
+
+- **Open:** what the main clock does while PF0 and PF1 are port pins, as after every reset.
+  MN702-00009 p. 606 has bit 6 of SYSC give them to the oscillator, and MOSCE in SYCC2 switch
+  that on. Pages 28 and 35, on SYCC and SYCC2, don't mention SYSC.
+- **Choice:** the crystal doesn't run. MRDY stays 0 and the old clock runs on. The wait begins
+  when the program has done both, in either order.
+- **Why:** the drawing in 002-04627 p. 12 has one signal for both: it lets the port have the
+  pins, or the oscillator. MRDY is 0 while an oscillation has stopped, p. 34.
+- **Marked when:** a program selects main clock mode or sets MOSCE while bit 6 is 1, or sets bit 6
+  while MOSCE is 1.
+- **Chip test:** set MOSCE with a crystal connected and SYSC untouched, and look at MRDY and at
+  the crystal.
+
+### 47. The reset output of a member whose pin can't be a port pin
+
+- **Open:** whether RSTOE in SYSC still counts there while RSTEN is 0. MN702-00009 p. 607 has the
+  reset input always on for the members with `h`, and the reset output off while the reset
+  input is, for which it names RSTEN at 0.
+- **Choice:** it counts: the reset output is on.
+- **Why:** the input itself is what the output is said to depend on, and that one is on.
+- **Marked when:** such a member is reset with that setting, as in 45.
+- **Chip test:** write C2 to SYSC on a member with `h`, make a software reset and look at the pin.
+
 ## Slips in the documents
 
 These differ from other pages in a way that leaves no real doubt. They aren't

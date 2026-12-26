@@ -467,6 +467,8 @@ class CompositeTimerTest(unittest.TestCase):
             with self.subTest(source_hz=frequency):
                 if frequency == 4_000_000:
                     bench = Bench(crystal_hz=frequency)
+                    # P. 606: the crystal's pins are port pins after a reset. Added later.
+                    bench.write("SYSC", 0x83)
                     bench.write("SYCC2", 7)
                     # WATR reset allows up to (2**14 - 1) crystal periods.
                     wait = 2**14 * MCLK

@@ -57,8 +57,9 @@ left open (002-04627 p. 15), and no page gives a level for them. So they are tro
 - **`pin-conflict`** ends a run before the next instruction, as long as it lasts. A conflict that
   began and ended inside an instruction is told once. One that begins and ends at the same
   moment is none. So a device that lets go of a line when it is told that the chip now drives
-  it causes no conflict. If a peripheral drives it from the middle of an instruction on, that
-  device can answer only at the instruction's end, and causes none either.
+  it causes no conflict. If a peripheral drives it from the middle of an instruction on, or a
+  planned change of the board (`at=`) does, a device or a function of `Machine.at` can answer only
+  at the instruction's end, and causes none either.
 - **`pin-floating`** ends a run if a register would have shown the level, and that instruction
   hasn't happened then. If a peripheral has read the pin by itself, the run ends after that,
   once. A floating pin that nobody reads is no trouble. `m.note("pin-floating")` has such reads
@@ -115,7 +116,8 @@ none.
 Without `at`, a change happens at once. With it, it happens at exactly that picosecond, also in
 the middle of an instruction. Changes for the same time are made in the order in which they
 were given. If a peripheral does something at that time too, the board comes first. Up to 1,024
-changes can wait. A reset of the chip leaves the board's side and what waits alone.
+changes can wait. A reset of the chip leaves the board's side and what waits alone. It can hold
+PF2 low itself for that time ([reset output](blocks.md#pins)).
 
 ## Devices
 

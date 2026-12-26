@@ -25,6 +25,7 @@ BY_1, BY_4, BY_8, BY_16 = range(4)
 FEED = 0x05  # WDTC, p. 108
 CSP = 0x20
 CRTH, CRTL = "CRTH", "CRTL"
+CRYSTAL = 0x83  # SYSC, p. 606: PF0 and PF1 are the crystal's, and the rest is as after a reset
 
 # TBTC bits 4-1, p. 97: the interval is 2 to this power of source cycles
 INTERVALS = {
@@ -47,6 +48,13 @@ on19:   {at_19}
         .db 0
         .dw 0x9000
 """)
+
+
+def crystal_bench(crystal_hz=4_000_000):
+    """A bench with a crystal that has its pins."""
+    bench = Bench(crystal_hz=crystal_hz)
+    bench.write("SYSC", CRYSTAL)
+    return bench
 
 
 def pll_bench(**settings):
@@ -143,7 +151,7 @@ class ModeTest(ClockCase):
         self.refused(Bench(), "SYCC", MAIN, "unbuilt-mode", MAIN)
         self.refused(Bench(), "SYCC2", 0x07, "unbuilt-mode", 0x04)
         # p. 31, with 10 MHz: 2^14 - 2 cycles of the crystal, and half of its frequency.
-        bench = Bench(crystal_hz=10_000_000)
+        bench = crystal_bench(10_000_000)
         bench.write("SYCC", MAIN | BY_1)
         self.assertEqual((bench.read("SYCC"), bench.read("SYCC2")), (0xC8, 0x37))
         bench.idle(16382 * 100_000 // 250_000)  # 6,552.8 cycles of the main CR clock
@@ -164,7 +172,7 @@ class ModeTest(ClockCase):
     def test_main_clock_waits(self):
         # p. 31, last to first line. The crystal has the frequency of the machine clock here.
         for bits in range(16):
-            bench = Bench(crystal_hz=4_000_000)
+            bench = crystal_bench()
             bench.write("SYCC", MAIN_CR | BY_1)
             bench.write("WATR", 0xF0 | bits)
             bench.write("SYCC2", 0x07)
@@ -176,7 +184,7 @@ class ModeTest(ClockCase):
             self.assertEqual(bench.read("SYCC2"), 0x77, bits)
 
     def test_the_wait_of_the_main_clock_cant_change_meanwhile(self):
-        bench = Bench(crystal_hz=4_000_000)
+        bench = crystal_bench()
         bench.write("SYCC2", 0x07)
         self.refused(bench, "WATR", 0xF3, "reserved-setting", 0x0C)
         bench.write("WATR", 0x0F)  # the subclock's half
@@ -234,7 +242,7 @@ class ModeTest(ClockCase):
 
     def test_several_waits_come_in_turn(self):
         # p. 26, main CR clock mode: sub-CR clock, then PLL, then main clock
-        bench = Bench(crystal_hz=4_000_000)
+        bench = crystal_bench()
         bench.write("SYCC2", 0x01)
         bench.write("PLLC", 0xE0)  # begins at once: 256 µs, or 64 cycles
         bench.write("SYCC2", 0x07)  # the two others: 320 µs, and 4,095.5 µs
@@ -254,7 +262,7 @@ class ModeTest(ClockCase):
 
     def test_the_pll_needs_the_main_cr_clock(self):
         # Off in main clock mode, p. 35. The PLL gets ready only once it has run: 256 + 512 µs.
-        bench = Bench(crystal_hz=4_000_000)
+        bench = crystal_bench()
         bench.write("SYCC", MAIN | BY_1)
         bench.idle(ms=5)
         self.assertEqual(bench.read("SYCC2"), 0x66)
@@ -268,7 +276,7 @@ class ModeTest(ClockCase):
         self.assertEqual((bench.read("PLLC"), bench.read("SYCC2")), (0x90, 0x77))
 
     def test_the_pll_stops_with_the_main_cr_clock(self):
-        bench = Bench(crystal_hz=4_000_000)
+        bench = crystal_bench()
         bench.write("SYCC", MAIN | BY_1)
         bench.idle(ms=5)
         bench.write("SYCC2", 0x07)
@@ -415,7 +423,7 @@ class TimeBaseTest(ClockCase):
         self.goes_up(bench, 4096)
         self.assertEqual(bench.time_ps - now, 256 * US)
         # And with 4 MHz on the pins it is 2.048 ms: the first column.
-        bench = Bench(crystal_hz=4_000_000)
+        bench = crystal_bench()
         bench.write("SYCC", MAIN | BY_1)
         bench.idle(ms=5)
         bench.write("TBTC", 0b0001 << 1 | 1)
@@ -1094,7 +1102,7 @@ class AssumptionTest(unittest.TestCase):
         self.assertEqual(marks(("WDTC", CSP | FEED)), {19})
         self.assertEqual(marks(("SYCC", PLL | BY_16), (None, 1)), {17, 20})
         self.assertEqual(marks(("SYCC", SUB_CR | BY_16)), {17})
-        self.assertEqual(marks(("SYCC2", 0x07), crystal_hz=4_000_000), {21})
+        self.assertEqual(marks(("SYSC", CRYSTAL), ("SYCC2", 0x07), crystal_hz=4_000_000), {21})
         self.assertEqual(marks((CRTL, 0x11)), {17, 22})
         self.assertEqual(marks(("SYCC2", 0x01)), set())
         self.assertEqual(marks(("WDTC", CSP | FEED), ("SYCC2", 0x01)), {19, 23})
