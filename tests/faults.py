@@ -33,6 +33,7 @@ PINS, SNAPSHOT = "src/pins.c", "src/snapshot.c"
 CLOCKS, RESETS, NVR = "src/blocks/clock.c", "src/blocks/reset.c", "src/blocks/nvr.c"
 TBT, WDT = "src/blocks/tbt.c", "src/blocks/wdt.c"
 CTIMER = "src/blocks/ctimer.c"
+UARTSIO = "src/blocks/uartsio.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
@@ -45,12 +46,15 @@ METHODS = {
                     "tests.test_clocks_and_pins", "tests.test_sysc"],
     "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
                     "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
+    "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
+                   "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
 INSIDE = ("C tests",)
 TIMERS = ("timer tests",)
+UART = ("UART tests",)
 
 # The tests most likely to catch a fault in a file, or the quickest of them. Each runs alone
 # before the method as a whole does. This only saves time: a file or a test that isn't here
@@ -494,9 +498,13 @@ AROUND_IT = [
     Fault("of two floating pins that blocks have sampled only one is told", PINS,
           "p->floated &= ~wire_of(p, w->detail);", "p->floated = 0;"),
     Fault("one floating wire is told once for each pin", PINS,
-          "        wire |= MARK(at);\n", "        wire |= 0;\n"),
-    Fault("a reset leaves the news of what blocks have sampled", PINS,
-          "    m->pins.floated = m->pins.fought_over = 0;\n", ""),
+          "p->floated &= ~wire_of(p, w->detail);", "p->floated &= ~MARK(w->detail);"),
+    Fault("a conflict on one wire is told once for each pin that was sampled", PINS,
+          "p->fought_over &= ~wire_of(p, w->detail);", "p->fought_over &= ~MARK(w->detail);"),
+    Fault("a reset leaves the news of a floating pin that a block has sampled", PINS,
+          "    m->pins.floated = m->pins.fought_over = 0;\n", "    m->pins.fought_over = 0;\n"),
+    Fault("a reset leaves the news of a conflict that a block has sampled", PINS,
+          "    m->pins.floated = m->pins.fought_over = 0;\n", "    m->pins.floated = 0;\n"),
     Fault("a limit hides a conflict", CPU,
           "        if (has_news(m) && is_held_up(m, &w, trouble)) {",
           "        if ((m->cycles + m->slept < last_cycle || !m->pins.trouble) &&\n"
@@ -583,6 +591,10 @@ IN_THE_PORTS = [
     Fault("a read of the latch over a pin without a level is marked by chance", PINS,
           "((((high & open) ^ bits) | (undecided & open)) & pins) == 0",
           "(((f2mc8_peek_pins(m, port, pins) | (high & open & 0)) ^ bits) & pins) == 0"),
+    Fault("a read of the latch is compared with the high level behind a closed input", PINS,
+          "((high & open) ^ bits)", "(high ^ bits)"),
+    Fault("a read of the latch is compared with no level behind a closed input", PINS,
+          "(undecided & open)", "undecided"),
     Fault("a high level behind a closed input isn't marked", PINS,
           "        f2mc8_rests_on(w, ASSUME_CLOSED_INPUT);", "        (void)w;"),
     Fault("a peripheral at a high pin that it can't see isn't marked", PINS,
@@ -627,6 +639,9 @@ SEEN_FROM_C = [
           "    } else if (m->pins.moved_first != NO_PIN) {\n"),
     Fault("a full log hides a reset", CPU, "    if (m->reset_untold != NO_RESET) {",
           "    if (m->reset_untold != NO_RESET && !f2mc8_log_is_full(m)) {"),
+    Fault("a listener begins with a conflict, or with the level behind a closed input", PINS,
+          "    return heard(m->pins.level[pin], is_set(m->pins.closed, pin));",
+          "    return m->pins.level[pin];"),
     Fault("a pin's change makes a value refused that was allowed", TEST_BLOCK,
           "    if (s->in & ANSWERS) {\n",
           "    if (s->in & ANSWERS) {\n        s->setting[SLOTS - 1] |= BOOKED;\n"),
@@ -1087,6 +1102,130 @@ IN_SYSC = [
           "        look_at_crystal_pins(m, s, true);\n", ""),
 ]
 
+# The UART/SIO, whose tests are run for these only.
+IN_THE_UART_SIO = [
+    # The baud rate generator
+    Fault("a bit has 8 pulses", UARTSIO, "#define PULSES 4u ", "#define PULSES 8u "),
+    Fault("the prescaler divides by 1, 2, 3 and 4", UARTSIO, "s->period = counts << shift;",
+          "s->period = counts * (shift + 1);"),
+    Fault("00 in BRSR0 counts nothing", UARTSIO, "s->brs == 0 ? 0x100 : s->brs;",
+          "s->brs == 0 ? 1 : s->brs;"),
+    Fault("BRGE starts the prescaler as well", UARTSIO,
+          "s->next = (f2mc8_next_edge(m, (enum clock)(MCLK + shift)) + counts - 1) << shift;",
+          "s->next = f2mc8_next_edge(m, MCLK) - 1 + (counts << shift);"),
+    Fault("a new BRSR0 loads the counter at once", UARTSIO,
+          "    s->next = pulse_from(s, f2mc8_next_edge(m, MCLK));\n",
+          "    s->next = f2mc8_next_edge(m, MCLK) + value;\n"),
+    Fault("BRGE at 0 doesn't stop the pulses", UARTSIO,
+          "        if (waits_for_pulse(s, side))\n            f2mc8_cancel(m, u, side);",
+          "        if (waits_for_pulse(s, side) && side == RECEIVER)\n"
+          "            f2mc8_cancel(m, u, side);"),
+    Fault("a new clock leaves the pulses where they were", UARTSIO,
+          "    if (!(what & CLOCK_RATE))", "    if (what & CLOCK_RATE)"),
+    Fault("01 in BRSR0 is taken for a UART that runs", UARTSIO, "#define LEAST_BRS 2u",
+          "#define LEAST_BRS 1u"),
+    Fault("BRGE isn't looked at when RXE comes last", UARTSIO,
+          "too_fast(value, s->prescaler, s->brs)", "too_fast(value, 0, s->brs)"),
+    # Receiving
+    Fault("two low samples make a start bit", UARTSIO, "HIGH_LOW, HIGH_LOW_LOW, START_BIT }",
+          "HIGH_LOW, START_BIT, HIGH_LOW_LOW }"),
+    Fault("a start bit needs no high sample before it", UARTSIO,
+          "s->searched == NO_HIGH ? NO_HIGH : s->searched + 1", "s->searched + 1"),
+    Fault("the last sample alone makes a bit", UARTSIO,
+          "votes == 7 || votes == 6 || votes == 5 || votes == 3", "(votes & 1)"),
+    Fault("one high sample of three is enough", UARTSIO,
+          "votes == 7 || votes == 6 || votes == 5 || votes == 3", "votes != 0"),
+    Fault("the second sample comes with the third", UARTSIO,
+          "s->due[side] = 2 * pulse - (what == MIDDLE ? s->period : 0);",
+          "s->due[side] = 2 * pulse;"),
+    Fault("the first bit is sampled a pulse late", UARTSIO,
+          "        wait_for_pulse(m, u, s, RECEIVER, FIRST,\n"
+          "                       s->pulse[RECEIVER] + (PULSES - 1) * (uint64_t)s->period);\n"
+          "        return;\n    }\n    s->votes",
+          "        wait_for_pulse(m, u, s, RECEIVER, FIRST,\n"
+          "                       s->pulse[RECEIVER] + PULSES * (uint64_t)s->period);\n"
+          "        return;\n    }\n    s->votes"),
+    Fault("the search begins after the stop bit's samples", UARTSIO,
+          "votes & 1 ? HIGH : votes & 4 ? HIGH_LOW : NO_HIGH;", "NO_HIGH;"),
+    Fault("a level that changes with a pulse is seen by it", UARTSIO,
+          "s->changed_ps == f2mc8_now(m) && s->before != F2MC8_FLOATING",
+          "s->changed_ps == NEVER && s->before != F2MC8_FLOATING"),
+    Fault("the line isn't watched after a byte", UARTSIO,
+          "    if (s->waits[RECEIVER] == STILL)\n", "    if (s->changed_ps == NEVER)\n"),
+    Fault("RDRF comes in the second stop bit", UARTSIO,
+          "if (s->received <= data_bits(s->format) + !!(s->format & PEN))",
+          "if (s->received <= data_bits(s->format) + !!(s->format & PEN) + !!(s->format & SBL))"),
+    Fault("odd parity is taken for even", UARTSIO, "((s->bits >> count & 1) ^ !!(s->format & TDP))",
+          "(s->bits >> count & 1)"),
+    Fault("a byte with an error gets into RDR0", UARTSIO, "if ((errors | already) == 0) {",
+          "if (already == 0) {"),
+    Fault("a byte after an error gets into RDR0", UARTSIO, "if ((errors | already) == 0) {",
+          "if (errors == 0 || already == 0xFF) {"),
+    Fault("a full RDR0 isn't an overrun", UARTSIO, "errors |= OVE;", "errors |= 0;"),
+    Fault("received bits aren't reversed", UARTSIO,
+          "s->format & BDS ? reversed(data, count) : data", "data"),
+    Fault("a new SMC10 counts for the byte that comes in", UARTSIO,
+          "const uint32_t count = data_bits(s->format);", "const uint32_t count = data_bits(s->mode);"),
+    Fault("reading RDR0 leaves RDRF up", UARTSIO, "        s->flags &= (uint8_t)~RDRF;\n", ""),
+    Fault("the errors don't make a request", UARTSIO, "s->control & RIE ? ERRORS | RDRF : 0",
+          "s->control & RIE ? RDRF : 0"),
+    Fault("1 in RERC clears the errors as well", UARTSIO, "    if (!(value & RERC))\n        s->flags",
+          "    if (value != 0)\n        s->flags"),
+    # Sending
+    Fault("a frame has one stop bit less", UARTSIO, "(s->mode & SBL ? 2 : 1) + 1)",
+          "(s->mode & SBL ? 2 : 1))"),
+    Fault("always one stop bit", UARTSIO, "(s->mode & SBL ? 2 : 1) + 1)", "2)"),
+    Fault("the parity is the other one", UARTSIO,
+          "frame |= (is_odd(data) ^ !!(s->mode & TDP))", "frame |= (is_odd(data) ^ !(s->mode & TDP))"),
+    Fault("the byte moves on a cycle late", UARTSIO,
+          "s->due[SENDER] = 2 * (f2mc8_edges(m, MCLK, f2mc8_now(m)) + 1);",
+          "s->due[SENDER] = 2 * (f2mc8_edges(m, MCLK, f2mc8_now(m)) + 2);"),
+    Fault("TCPL goes up although a byte waits", UARTSIO, "        load(s);\n        tell(m, u, s);\n    }",
+          "        load(s);\n        s->flags |= TCPL;\n        tell(m, u, s);\n    }"),
+    Fault("TXE at 0 sets TCPL without a byte on its way", UARTSIO,
+          "    if (s->waits[SENDER] == SEND)\n        s->flags |= TCPL;",
+          "    s->flags |= TCPL;"),
+    Fault("TXE at 0 leaves the output low", UARTSIO, "        s->out = F2MC8_HIGH;\n    }", "    }"),
+    Fault("a full TDR0 takes another byte", UARTSIO, "        if (!(s->flags & TDRE))\n            return;",
+          "        if (value == s->tdr)\n            return;"),
+    Fault("a 1 clears TCPL", UARTSIO, "s->flags &= value | (uint8_t)~TCPL;",
+          "s->flags &= (uint8_t)~(value & TCPL);"),
+    Fault("the output is released before it is driven", UARTSIO,
+          "f2mc8_claim_at(m, u, UARTSIO_UO, s->out);", "f2mc8_claim(m, u, UARTSIO_UO, true);"),
+    Fault("a sender that is switched off leaves its last level on the pin", UARTSIO,
+          "    put_out(m, u, s, s->out);\n", "    ;\n"),
+    # Clocks and settings that change
+    Fault("a new clock leaves the loading where it was", UARTSIO,
+          "if (s->waits[side] == LOAD || (waits", "if ((waits"),
+    Fault("a new BRSR0 moves the half pulse", UARTSIO,
+          "if (waits_for_pulse(s, side) && s->waits[side] != MIDDLE)",
+          "if (waits_for_pulse(s, side))"),
+    Fault("the same BRSR0 again counts as a change", UARTSIO,
+          "    if (value == s->brs)\n        return;\n", ""),
+    Fault("BRGE at 1 again doesn't load the counter", UARTSIO,
+          "    if (in_a_byte(s) && ((s->prescaler | value) & BRGE))",
+          "    if (value == s->prescaler)\n        return;\n"
+          "    if (in_a_byte(s) && ((s->prescaler | value) & BRGE))"),
+    Fault("a start bit isn't part of a byte until its third low sample", UARTSIO,
+          "s->searched >= HIGH_LOW : ", "s->searched >= START_BIT : "),
+    # Moments
+    Fault("the level between two changes at one moment counts", UARTSIO,
+          "    if (s->changed_ps != time_ps) {\n        s->changed_ps = time_ps;\n"
+          "        s->before = s->level;\n    }",
+          "    s->changed_ps = time_ps;\n    s->before = s->level;"),
+    Fault("half pulses only at whole cycles", UARTSIO,
+          "    if (s->due[side] % 2)\n"
+          "        time += (f2mc8_edge_time(m, MCLK, edge + 1) - time) / 2;\n", ""),
+    Fault("a line that floated a moment ago is low", UARTSIO,
+          "s->changed_ps == f2mc8_now(m) && s->before != F2MC8_FLOATING",
+          "s->changed_ps == f2mc8_now(m)"),
+    Fault("a line that floats when RXE is set gets a level by chance", UARTSIO,
+          "    s->level = (uint8_t)level;\n    wait_from",
+          "    (void)level;\n"
+          "    s->level = f2mc8_peek_pin(m, u->pins[UARTSIO_UI]) ? F2MC8_HIGH : F2MC8_LOW;\n"
+          "    wait_from"),
+]
+
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]
 FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
@@ -1094,6 +1233,7 @@ FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
 FAULTS += [(fault, TIMERS) for fault in IN_THE_TIMERS + WITH_A_DEVICE]
 FAULTS += [(fault, AROUND) for fault in IN_SYSC]
+FAULTS += [(fault, UART) for fault in IN_THE_UART_SIO]
 
 
 class Broken(Exception):

@@ -310,6 +310,7 @@ static void try_services(const char *chip, f2mc8 *m)
 {
     static f2mc8 one, before;
     const struct use *use = m->chip->uses;
+    uint32_t level;
 
     while (use->block != &f2mc8_test)
         use++;
@@ -340,6 +341,32 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
     NOTHING(f2mc8_sample(&one, use, TEST_PIN_IN));
+
+    /* What a listener begins with is what it would be told, and the same in a rehearsal. */
+    for (level = 0; level < 5; level++) {
+        static const uint8_t wanted[] = {F2MC8_LOW, F2MC8_HIGH, F2MC8_FLOATING, F2MC8_FLOATING,
+                                         F2MC8_LOW};
+        const uint32_t pin = use->pins[TEST_PIN_IN], port = pin / 8;
+        const uint8_t bit = (uint8_t)(1u << pin % 8);
+
+        /* Low, high, floating, in conflict; and high with the input switched off. */
+        one.pins.closed[port] = 0;
+        one.pins.pull_up[port] = one.pins.board_up[port] = one.pins.board_down[port] = 0;
+        one.pins.board_low[port] = level == 0 || level == 3 ? bit : 0;
+        one.pins.board_high[port] = level == 1 || level >= 3 ? bit : 0;
+        one.pins.low[port] = 0;
+        one.pins.high[port] = level == 3 ? bit : 0;
+        one.pins.wired[pin] = (uint8_t)pin;
+        one.pins.on_wires[port] = 0;
+        one.pins.attended[port] = 0;
+        one.pins.listeners[pin] = 0;
+        one.pins.closed[port] = level == 4 ? bit : 0;
+        one.rehearsal = true;
+        CHECK(f2mc8_listen(&one, use, TEST_PIN_IN, true) == wanted[level], "listen", level);
+        one.rehearsal = false;
+        CHECK(f2mc8_listen(&one, use, TEST_PIN_IN, true) == wanted[level], "listen", level + 10);
+        copy(&one, &before);
+    }
 
     /* This one only answers, and the same in a rehearsal. */
     f2mc8_claim(&one, use, TEST_PIN_0 + 1, true);
@@ -555,6 +582,46 @@ static void try_pin_table(void)
     f2mc8_destroy(m);
 }
 
+static void wait_cycles(f2mc8 *m, uint32_t cycles)
+{
+    f2mc8_run_args args;
+    f2mc8_stop stop;
+
+    memset(&args, 0, sizeof args);
+    args.max_cycles = cycles;
+    args.size = sizeof args;
+    stop.size = sizeof stop;
+    if (f2mc8_idle(m, &args, &stop) != F2MC8_OK || stop.reason != F2MC8_STOP_CYCLES)
+        exit(1);
+}
+
+/*
+ * What the UART/SIO makes of eight bits of one level, or -1 if RXE is 0. Its registers say it
+ * all: 8 cycles to a bit. The pin is left with that level.
+ */
+static int32_t received_level(f2mc8 *m, struct work *w, uint32_t pin, uint32_t high, bool enabled)
+{
+    int32_t data;
+
+    f2mc8_pin_drive(m, pin, F2MC8_HIGH, 0);
+    f2mc8_write_special(m, w, 0x0056, 0x0C);                                 /* SMC10: 8 bits */
+    f2mc8_write_special(m, w, 0x0FBF, 2);                                    /* BRSR0 */
+    f2mc8_write_special(m, w, 0x0FBE, 0x04);                                 /* PSSR0: BRGE */
+    f2mc8_write_special(m, w, 0x0057, enabled ? 0x30 : 0x20);                /* SMC20: RXE */
+    wait_cycles(m, 8);
+    f2mc8_pin_drive(m, pin, F2MC8_LOW, 0);
+    wait_cycles(m, 8);
+    f2mc8_pin_drive(m, pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    wait_cycles(m, 64);
+    f2mc8_pin_drive(m, pin, F2MC8_HIGH, 0);
+    wait_cycles(m, 8);
+    data = f2mc8_read_special(m, w, 0x0058, false) & 0x04                    /* SSR0: RDRF */
+               ? f2mc8_read_special(m, w, 0x005A, false) : -1;
+    f2mc8_write_special(m, w, 0x0057, 0x20);
+    f2mc8_pin_drive(m, pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    return data;
+}
+
 /*
  * The inputs of the two serial ports, P04 and P16, by what their blocks will ask. A program can
  * read them through the port meanwhile, MN702-00009 p. 84. P04 is an analogue input as well, so
@@ -590,9 +657,14 @@ static void try_serial_inputs(void)
 
             memset(&w, 0, sizeof w);
             f2mc8_write_special(m, &w, 0x0FC3, on ? bit : 0);                /* AIDRL */
-            f2mc8_claim(m, use, 0, claims);
-            f2mc8_pin_drive(m, inputs[i].pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
-            CHECK(f2mc8_sample(m, use, 0) == (seen != 0), use->block->name, round);
+            if (use->block->built != 0) {
+                CHECK(received_level(m, &w, inputs[i].pin, high, claims) ==
+                      (claims ? (int32_t)high * 0xFF : -1), use->block->name, round);
+            } else {
+                f2mc8_claim(m, use, 0, claims);
+                f2mc8_pin_drive(m, inputs[i].pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+                CHECK(f2mc8_sample(m, use, 0) == (seen != 0), use->block->name, round);
+            }
             CHECK(f2mc8_admit_read(m, &w, inputs[i].data, false), use->block->name, round);
             CHECK(f2mc8_read_special(m, &w, inputs[i].data, false) == seen,
                   use->block->name, round);

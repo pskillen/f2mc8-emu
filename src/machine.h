@@ -89,7 +89,11 @@ enum assumption {
     ASSUME_WRITE_WHILE_RUNNING = 32,
     ASSUME_UPPER_TIMER = 33,
     ASSUME_DATA_REGISTERS = 34,
-    ASSUME_RESET_OUTPUT = 45,      /* 35 to 44 are for other blocks */
+    ASSUME_SEND_START = 40,        /* 40 to 44: src/blocks/uartsio.c */
+    ASSUME_SAMPLES = 41,
+    ASSUME_CHANGE_IN_BYTE = 42,
+    ASSUME_BAUD_COUNTER = 44,
+    ASSUME_RESET_OUTPUT = 45,
     ASSUME_CRYSTAL_PINS = 46,
     ASSUME_RESET_OUTPUT_H = 47,
     ASSUMPTIONS = 48
@@ -161,7 +165,9 @@ struct block {
     /*
      * Called when the instruction has ended, for each of its writes in order, after the
      * events that were due before that. Also for a register that isn't built, if the
-     * program was allowed to write it.
+     * program was allowed to write it. It must not sample a pin, only an event may:
+     * where writes are made on trial it would get 0 or 1 by chance without a word, and a later
+     * access of the step could be refused for that.
      */
     void (*write)(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, uint8_t value);
     /* What it booked in this slot is due. due_ps can be before the present time. */
@@ -669,8 +675,11 @@ void f2mc8_close_inputs(f2mc8 *m, uint32_t port, uint8_t pins);
 void f2mc8_claim(f2mc8 *m, const struct use *u, uint32_t role, bool on);
 void f2mc8_claim_at(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
 void f2mc8_drive_pin(f2mc8 *m, const struct use *u, uint32_t role, uint32_t level);
-/* Whether pin is called for each change. A reset ends that, and all claims. */
-void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
+/*
+ * Whether pin is called for each change. A reset ends that, and all claims. It returns the level
+ * from which the changes go on, as pin would be told it: F2MC8_LOW, _HIGH or _FLOATING.
+ */
+uint32_t f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
 
 /*
  * The level that a block sees at f2mc8_now, true for high. If the pin floats, the run ends

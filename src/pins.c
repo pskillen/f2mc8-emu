@@ -440,19 +440,20 @@ uint8_t f2mc8_followed(const f2mc8 *m, uint32_t port)
     return pins;
 }
 
-void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on)
+uint32_t f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on)
 {
     const uint32_t pin = u->pins[role];
     const uint32_t bit = 1u << (u - m->chip->uses);
     const uint32_t others = m->pins.listeners[pin] & ~bit;
 
     if (m->rehearsal)
-        return;
+        return heard(level_of(m, pin), is_set(m->pins.closed, pin));
     assert(role < u->block->roles && u->block->pin != NULL);
     attend(m, pin);
     m->pins.listeners[pin] = (uint16_t)(on ? others | bit : others);
     if (on)
         note_closed(m, pin);
+    return heard(m->pins.level[pin], is_set(m->pins.closed, pin));
 }
 
 /* The same for the same pin at the same time, however often somebody looks. */

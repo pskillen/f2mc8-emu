@@ -219,8 +219,8 @@ static void test_chip_errors(void)
 
     CHECK(f2mc8_log_register(m, 0x0004, F2MC8_READS_STOP) == F2MC8_E_MEMORY);
     CHECK(f2mc8_log_register(m, 0x0100, 0) == F2MC8_E_MEMORY);
-    CHECK(f2mc8_log_register(m, 0x0056, 256) == F2MC8_E_ARG);
-    CHECK(f2mc8_log_register(m, 0x0056, -2) == F2MC8_E_ARG);
+    CHECK(f2mc8_log_register(m, 0x0060, 256) == F2MC8_E_ARG);
+    CHECK(f2mc8_log_register(m, 0x0060, -2) == F2MC8_E_ARG);
     CHECK(f2mc8_log_register(m, 0x0000, 0) == F2MC8_E_ARG);
     CHECK(f2mc8_log_register(m, 0x0000, F2MC8_READS_STOP) == F2MC8_OK);
     CHECK(f2mc8_unlog_register(m, 0x0100) == F2MC8_E_MEMORY);

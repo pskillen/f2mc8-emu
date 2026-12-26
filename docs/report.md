@@ -51,6 +51,8 @@ Always true of this emulator:
   assumption 24  How soon a sleep begins and ends (not relied on)
   assumption 30  How many counts a period of the composite timer has (not relied on)
   assumption 31  The first period of the composite timer, and one with a clear in it (not relied on)
+  assumption 40  When the UART/SIO begins to send (not relied on)
+  assumption 44  The first pulses of the UART/SIO's baud rate generator (not relied on)
   assumption 45  How long a reset holds the reset pin low (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
@@ -129,7 +131,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31 and 45).
+the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31, 40, 44 and 45).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -167,6 +169,10 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31 and 45).
 | 32 Settings of a composite timer that runs or is just being started | second | an interrupt could come that stays away here, or a pin start at the other level |
 | 33 The upper composite timer in 16-bit operation | second | the timer could run in another mode, or a pin move that stands still here |
 | 34 What the data registers of a composite timer take and give | second | the program reads another number, or a period has another length |
+| 40 When the UART/SIO begins to send | first | a byte leaves earlier or later by a part of a bit; every program that sends rests on it |
+| 41 Where the UART/SIO samples a bit | second | another byte could be received; only a disturbed line or a wrong rate leads there |
+| 42 Settings of the UART/SIO that change in the middle of a byte | second | the byte could be lost or become another one, and the manual forbids it |
+| 44 The first pulses of the UART/SIO's baud rate generator | first | what is sent right after the setup can move, by less than 256 counts, and a byte that comes in then can be lost |
 | 45 How long a reset holds the reset pin low | first | what the board sees ends earlier or later; the program starts at the same time |
 | 46 A crystal without its pins | second | a program that waits for the main clock hangs, and most likely SYSC was forgotten |
 | 47 The reset output of a member whose pin can't be a port pin | second | the rest of the board could be reset with the chip, or not |
@@ -193,6 +199,9 @@ Some of these were close:
   such an H, without harm, and so isn't marked. The doubt stays with the stacked byte and
   comes back with RETI: a DAA after it is marked, and so is a routine that reads the
   stacked PS.
+- **41 is marked by sound lines too**: when the other side's rate is a few percent off, or with a
+  small value in BRSR0, an edge falls between the samples of a bit at times. The bit is right then,
+  but a receiver that looks a little earlier or later might not have it.
 - **3, 12 and 16 can change a result** as well, but only through the moment at which an
   interrupt or an event comes. A sound program has to stand that in any case, since on a chip it
   can come one instruction earlier or later for many reasons. In the second half they would

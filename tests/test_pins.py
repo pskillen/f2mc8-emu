@@ -679,6 +679,40 @@ class ChanceTest(unittest.TestCase):
         self.for_all_seeds(story, [(CLASH, "P06")])
         self.for_all_seeds(lambda bench: story(bench, 0x80), [])  # slot 1 only counts
 
+    def test_a_sample_in_the_step_that_fills_the_log_and_reaches_a_limit(self):
+        # The core stops for its full log then, and the trouble still comes before the limit.
+        # PA0 fills the log, an entry each cycle, and a sample falls on each cycle around the end.
+        def run(when, fought, **limit):
+            lines = ["MOV 0x10, #0x10"]
+            if fought:  # PA1 goes high against the board, and slot 2 samples that
+                lines += [f"MOV 0x11, #{when + 8}", f"MOV 0x13, #{TOGGLE}"]
+            lines += [f"MOV 0x11, #{when}", f"MOV 0x14, #{SAMPLE}"]
+            lines += ["MOV 0x10, #0", "MOV 0x11, #1", f"MOV 0x12, #{TOGGLE | 0x08}"]
+            m = chip("\n".join([*lines, "loop: NOP", "NOP", "NOP", "NOP", "JMP loop"]))
+            m.record_pins("PA0")
+            if fought:
+                m.wire("PA1", "P06")
+                m.pin("P06").drive(0)
+            m.run(max_instructions=len(lines))
+            stop = m.run(**limit)
+            return m, stop
+
+        for fought in (False, True):
+            for limit in ({"max_cycles": 4097}, {"max_ms": 4097 * CYCLE / 10**9}):
+                ends = set()
+                for when in range(40):
+                    with self.subTest(fought=fought, limit=limit, when=when):
+                        m, stop = run(when, fought, **limit)
+                        ends.add(stop.reason)
+                        if stop.reason in ("pin-floating", CLASH):
+                            continue
+                        now = m.time_ps
+                        late = m.run(max_cycles=1)
+                        self.assertFalse(
+                            late.reason in ("pin-floating", CLASH) and late.time_ps == now,
+                            f"{stop.reason} hid {late.reason}")
+                self.assertEqual(len(ends), 2, ends)  # some samples before the end, some after
+
     def test_two_samples_in_one_instruction(self):
         # P06 for the first block and PA0 for the second.
         def story(bench):
@@ -705,6 +739,14 @@ class ChanceTest(unittest.TestCase):
 
         self.for_all_seeds(on_one_wire, [("pin-floating", "P06")])
 
+        def fought_on_one_wire(bench):
+            bench.write("DDR0", 0x40)
+            bench.pin("PA0").drive(1, at=bench.time_ps + 2 * CYCLE)
+            bench.pin("PA0").release(at=bench.time_ps + 9 * CYCLE)
+            return on_one_wire(bench)
+
+        self.for_all_seeds(fought_on_one_wire, [(CLASH, "P06")])
+
     def test_a_reset_by_the_caller_forgets_what_was_sampled(self):
         # The peripheral that got the bit has been reset too. An error in a device ends the call
         # before the trouble is told.
@@ -713,8 +755,9 @@ class ChanceTest(unittest.TestCase):
                 raise KeyError("broken")
 
         def story(bench, level, reset):
-            bench.wire("PA0", "P06")
-            bench.pin("P06").drive(level)
+            if level is not None:
+                bench.wire("PA0", "P06")
+                bench.pin("P06").drive(level)
             bench.machine.attach(Failing(), "PA0")
             bench.write("DLYLA", 3)
             bench.write("SLOT0A", TOGGLE)
@@ -722,7 +765,8 @@ class ChanceTest(unittest.TestCase):
             bench.write("SLOT1A", SAMPLE)
             with self.assertRaises(KeyError):
                 bench.write("HEARDA", 0, cycles=LONG)
-            bench.pin("P06").release()
+            if level is not None:
+                bench.pin("P06").release()
             if reset:
                 with self.assertRaises(KeyError):
                     bench.reset("pin")
@@ -731,6 +775,9 @@ class ChanceTest(unittest.TestCase):
         self.for_all_seeds(lambda bench: story(bench, 0, False), [(CLASH, "P06")])
         self.for_all_seeds(lambda bench: story(bench, 0, True), [])
         self.for_all_seeds(lambda bench: story(bench, 1, False), [])
+        floating = [("pin-floating", "P06")]
+        self.for_all_seeds(lambda bench: story(bench, None, False), floating)
+        self.for_all_seeds(lambda bench: story(bench, None, True), [])
 
     def test_the_mark_for_an_output_under_the_latch(self):
         # Assumption 25: with the direction at 1 a read gives the latch. What the pin has no
@@ -747,6 +794,23 @@ class ChanceTest(unittest.TestCase):
                     return value, bench.machine.assumed.get(25)
 
                 self.for_all_seeds(story, (data, 1))
+
+    def test_the_mark_for_an_output_with_a_closed_input(self):
+        # 002-04627 p. 34-36: a closed input is low inside, whatever the pin does. So only a
+        # latch of 1 differs from what the pin would have shown.
+        for data, marks in ((0x00, None), (0x80, 1)):
+            for level, drive in ((2, None), (0, None), (1, None), (1, 0)):
+                def story(bench, data=data, level=level, drive=drive):
+                    bench.write("AIDRL", 0x7F)
+                    bench.write("PDR0", data)
+                    bench.write("DDR0", 0xFF)
+                    bench.write("OUTA", 0x80 | level)
+                    if drive is not None:
+                        bench.pin("P07").drive(drive)
+                    value = bench.read("PDR0", allow=CLASH)
+                    return value, bench.machine.assumed.get(25)
+
+                self.for_all_seeds(story, (data, marks))
 
     # ---- Anything ----
 

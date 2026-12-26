@@ -94,13 +94,14 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-213 faults are in the parts that those two can't see: the run loop, stops, registers,
+223 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45, and SYSC, which has 29. The other tests must
 catch these.
 Another 61 are in the composite timers and in how a device answers them, and only the tests of the
 timers run against them.
-Another 12 are about the order of stops in C, a rule for blocks or a table of the chip, which only
+Another 48 are in the UART/SIO, and only its own tests run against them.
+Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
 The tests most likely to catch a fault run first, so most faults are caught in a second or
@@ -186,6 +187,21 @@ its pins. What it expects is as it was.
 
 `tests/test_timers_and_pins.py` has the timers' outputs on a board: devices that answer them, a port
 that is read while a timer has its pin, pull-ups, and snapshots.
+
+`tests/test_uartsio.py` has the [UART/SIO](uart-sio.md): each edge and flag by hand from the pages,
+the limits of the other side's rate from both sides, and all 256 values of each register in eight
+states. A second UART in Python, made in another way, agrees with it over 120 random sequences of
+bytes, formats, rates, gaps, disturbances and wrong frames.
+
+`tests/test_uartsio_from_the_manual.py` has 37 more, written from the manuals alone by a model of
+another maker, without sight of the code. They found no mistake in the emulator. Three were changed
+since, where they expected something that no page says: that 00 or 01 in BRSR0 is refused while the
+UART is off, that a new setting in the middle of a frame is refused, and what a plain read shows of
+an output.
+
+`tests/test_timers_and_uart.py` has the UART and a timer at work together: their interrupts, one
+inside the other, their pins, a device that answers, and snapshots in the middle. A program and the
+bench do the same there.
 
 `make speed` measures how fast four programs run. It fails if one of them runs slower than
 a chip at 16 MHz would.
