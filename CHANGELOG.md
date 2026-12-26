@@ -75,8 +75,9 @@ What changes for users of 0.1.0:
   is open; give it a level with `Machine.pin`. `reserved-setting` can also be about a pin.
 - PDR0 reads 0 for its inputs until the program sets their bits in AIDRL, as on the chip.
 - Writing PUL0, PUL1, PUL6, PULG, AIDRL or SYSC no longer stops a run, reading one is no longer
-  counted as `unbuilt-read`, and `log_register` takes no `reads` for them. Take out what got round
-  that. SYSC still stops for a 1 in one of its reserved bits 5 and 4.
+  counted as `unbuilt-read`, and `log_register` takes no `reads` for them. Take any
+  `log_register(..., reads=...)` for them out: it raises `ValueError`. SYSC still stops for a 1 in
+  one of its reserved bits 5 and 4.
 - `Stop` has two new last fields, `pin` and `pins`, which are `None` and `()` for all that 0.1.0
   knew.
 - In C, a run can end with `F2MC8_STOP_PIN` if a pin is watched. After a log that was full at the
