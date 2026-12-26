@@ -63,8 +63,9 @@ What changes for users of 0.1.0:
   PWM, PWC, input capture or an external clock ends with `unbuilt-mode`.
 - **A program that uses the main clock needs `Machine(crystal_hz=...)`, and has to clear bit 6 of
   SYSC**, for example with `MOV A,#0x83` and `MOV 0x0FE8,A`, as on a chip (MN702-00009 p. 606).
-  Otherwise MRDY stays 0, and a loop that waits for it never ends. A write to SYSC no longer stops
-  a run with `unbuilt`, so take out what got round that.
+  Without `crystal_hz`, asking for that clock stops with `unbuilt-mode`. Without the write to SYSC,
+  MRDY stays 0, and a loop that waits for it never ends. Setting bit 6 again stops with
+  `unbuilt-mode` too while main clock mode is selected or in use.
 - An image that has bytes at FFBE and FFBF other than A5 96, such as a full image padded with FF,
   gets a hardware watchdog, as on a chip. A program that never feeds it ends with `reset`, after
   1.31 s with the usual sub-CR clock. An image without these bytes gets none.
@@ -74,8 +75,8 @@ What changes for users of 0.1.0:
   is open; give it a level with `Machine.pin`. `reserved-setting` can also be about a pin.
 - PDR0 reads 0 for its inputs until the program sets their bits in AIDRL, as on the chip.
 - Writing PUL0, PUL1, PUL6, PULG, AIDRL or SYSC no longer stops a run, reading one is no longer
-  counted as `unbuilt-read`, and `log_register` takes no `reads` for them. SYSC still stops for a
-  1 in one of its reserved bits 5 and 4.
+  counted as `unbuilt-read`, and `log_register` takes no `reads` for them. Take out what got round
+  that. SYSC still stops for a 1 in one of its reserved bits 5 and 4.
 - `Stop` has two new last fields, `pin` and `pins`, which are `None` and `()` for all that 0.1.0
   knew.
 - In C, a run can end with `F2MC8_STOP_PIN` if a pin is watched. After a log that was full at the
