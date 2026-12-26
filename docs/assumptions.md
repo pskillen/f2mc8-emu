@@ -428,7 +428,8 @@ and titles below, and says which of them a test should worry about.
 - **Choice:** the stored bit. With the direction bit at 0 the read shows the pin.
 - **Why:** then both documents can be right, as the direction bits are 0 after a reset and a
   peripheral's output doesn't need them. With the pin's level the drawings would be wrong.
-- **Marked when:** the stored bit differs from the pin's level in such a read.
+- **Marked when:** the stored bit differs from the pin's level in such a read, or the pin has no
+  level.
 - **Chip test:** have a timer toggle its output with the direction bit at 1 and the data bit at
   0, and read the port in a loop.
 

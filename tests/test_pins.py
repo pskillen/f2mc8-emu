@@ -732,6 +732,22 @@ class ChanceTest(unittest.TestCase):
         self.for_all_seeds(lambda bench: story(bench, 0, True), [])
         self.for_all_seeds(lambda bench: story(bench, 1, False), [])
 
+    def test_the_mark_for_an_output_under_the_latch(self):
+        # Assumption 25: with the direction at 1 a read gives the latch. What the pin has no
+        # level to compare with is marked too, whatever the latch holds.
+        for data in (0x00, 0x80):
+            for level, drive in ((2, None), (0, 1), (1, 0)):
+                def story(bench, data=data, level=level, drive=drive):
+                    bench.write("PDR0", data)
+                    bench.write("DDR0", 0xFF)
+                    bench.write("OUTA", 0x80 | level)
+                    if drive is not None:
+                        bench.pin("P07").drive(drive)
+                    value = bench.read("PDR0", allow=CLASH)
+                    return value, bench.machine.assumed.get(25)
+
+                self.for_all_seeds(story, (data, 1))
+
     # ---- Anything ----
 
     NAMES = ("P06", "P07", "PA0", "PA1", "PB0", "PB3")

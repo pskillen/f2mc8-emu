@@ -464,6 +464,15 @@ uint8_t f2mc8_peek_pins(const f2mc8 *m, uint32_t port, uint8_t pins)
     return value & pins;
 }
 
+bool f2mc8_pins_are(const f2mc8 *m, uint32_t port, uint8_t pins, uint8_t bits)
+{
+    const uint8_t open = (uint8_t)~m->pins.closed[port];
+    uint8_t undecided;
+    const uint8_t high = high_pins(m, port, &undecided);
+
+    return ((((high & open) ^ bits) | (undecided & open)) & pins) == 0;
+}
+
 bool f2mc8_admit_pins(const f2mc8 *m, struct work *w, uint32_t port, uint8_t pins)
 {
     const uint8_t closed = m->pins.closed[port];

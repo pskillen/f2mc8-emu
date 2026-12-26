@@ -107,12 +107,12 @@ static uint8_t shown(const f2mc8 *m, const struct ports *s, uint32_t n)
     return m->chip->ports[n].pins & (uint8_t)~s->direction[n];
 }
 
-/* Where that reads otherwise than the level of a pin that a peripheral drives. */
+/* Where that isn't the level of a pin that a peripheral has, or that pin has none. */
 static bool hides_an_output(const f2mc8 *m, const struct ports *s, uint32_t n)
 {
     const uint8_t both = s->direction[n] & f2mc8_claimed(m, n);
 
-    return both != 0 && ((f2mc8_peek_pins(m, n, both) ^ s->data[n]) & both);
+    return both != 0 && !f2mc8_pins_are(m, n, both, s->data[n]);
 }
 
 __attribute__((noinline)) static uint8_t peek_data(const f2mc8 *m, const struct ports *s,

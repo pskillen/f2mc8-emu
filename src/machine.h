@@ -675,6 +675,8 @@ bool f2mc8_peek_pin(const f2mc8 *m, uint32_t pin);
 /* For several pins of a port at once, a bit for each. The other bits of a peek are 0. */
 bool f2mc8_admit_pins(const f2mc8 *m, struct work *w, uint32_t port, uint8_t pins);
 uint8_t f2mc8_peek_pins(const f2mc8 *m, uint32_t port, uint8_t pins);
+/* Whether these pins show these bits, with no chance in it: none floats or is in a conflict. */
+bool f2mc8_pins_are(const f2mc8 *m, uint32_t port, uint8_t pins, uint8_t bits);
 
 /* ---- Pins, for the core ---- */
 
