@@ -968,6 +968,12 @@ IN_THE_LIN_UART = [
     Fault("a line that floats until a sample is low for it", LINUART,
           "    if (s->place != 0 && s->level != F2MC8_FLOATING)\n",
           "    if (s->place != 0)\n"),
+    Fault("an edge at the last sample of a data bit is a start bit later", LINUART,
+          "    s->fell = 0;\n",
+          ""),
+    Fault("REST keeps the samples that a bit already has", LINUART,
+          "        load(&s->receive, s->reload, edge_now(m));\n        begin_bit(s);\n",
+          "        load(&s->receive, s->reload, edge_now(m));\n"),
 ]
 
 FAULTS = [(fault, PROCESSOR) for fault in IN_THE_PROCESSOR]

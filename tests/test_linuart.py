@@ -815,6 +815,18 @@ class ReceivingTest(unittest.TestCase):
                 bench.idle(2)
                 self.assertEqual(bench.read("SSR"), TDRE | (RDRF if comes else 0))
 
+    def test_an_edge_at_the_last_sample_of_a_data_bit(self):
+        """It is the beginning of the next bit, and no start bit. So when the byte is over nothing
+        comes in: p. 256 has RBI as 1 then, and TBI, as nothing is sent."""
+        bench = fast(99)
+        start = bench.time_ps
+        # Bit 0 is high for its samples at 149 to 153, and the other seven are low: p. 224.
+        for cycle, level in ((0, 0), (100, 1), (153, 0), (900, 1)):
+            bench.pin("P04").drive(level, at=start + cycle * CYCLE)
+        bench.run_to(start + 1000 * CYCLE)
+        self.assertEqual(bench.read("ECCR"), RBI | TBI)
+        self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x01))
+
     def test_a_wire_between_two_bits(self):
         """With v = 4 the five samples fill the bit, and the last one comes at the very moment at
         which SOT begins the next bit. It is too early to see that: no sample is odd."""
@@ -995,6 +1007,21 @@ class DisturbedTest(unittest.TestCase):
         bench.write("TDR", 0x55)
         bench.write("SMR", SOE | REST)  # while a byte waits
         self.assertEqual(bench.machine.assumed[DISTURBED], 1)
+
+    def test_a_restart_in_the_middle_of_the_samples(self):
+        """Assumption 38: after REST the samples of the bit come half a bit from there, all five.
+        Those that were taken before, which were high here, don't count."""
+        bench = fast(99)
+        start = bench.time_ps
+        # Bit 0 has its first samples at 149 to 151. After REST the stop bit comes near 1000.
+        for cycle, level in ((0, 0), (100, 1), (151, 0), (950, 1)):
+            bench.pin("P04").drive(level, at=start + cycle * CYCLE)
+        bench.run_to(start + 151 * CYCLE)
+        bench.write("SMR", SOE | REST)
+        bench.run_to(start + 1010 * CYCLE)
+        self.assertEqual((bench.read("SSR"), bench.read("RDR")), (TDRE | RDRF, 0x00))
+        self.assertEqual(bench.machine.assumed[DISTURBED], 1)
+        self.assertNotIn(SAMPLES, bench.machine.assumed)
 
     def test_a_byte_waits_with_all_its_bits(self):
         """P. 224 and 251: with seven bits, bit 7 isn't used, and no more than that. So it isn't in
