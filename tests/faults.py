@@ -41,8 +41,9 @@ METHODS = {
     "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
+                    "tests.test_ports_from_the_manual",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
-                    "tests.test_clocks_and_pins"],
+                    "tests.test_clocks_and_pins", "tests.test_sysc"],
     "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
                     "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
     "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
@@ -54,6 +55,46 @@ AROUND = ("other tests",)
 INSIDE = ("C tests",)
 TIMERS = ("timer tests",)
 UART = ("UART tests",)
+
+# The tests most likely to catch a fault in a file, or the quickest of them. Each runs alone
+# before the method as a whole does. This only saves time: a file or a test that isn't here
+# loses nothing.
+CLOCK_TESTS = ("tests.test_clock_from_the_manual", "tests.test_clock")
+FIRST = {
+    CPU: ("tests.test_running", "tests.test_time", "tests.test_pins", "tests.test_bench",
+          "tests.test_devices"),
+    MACHINE: ("tests.test_running", "tests.test_time"),
+    HEADER: ("tests.test_time",),
+    ACCESS: ("tests.test_time",),
+    CLOCK: ("tests.test_time", *CLOCK_TESTS),
+    SCHED: ("tests.test_time", "tests.test_pins"),
+    LEVELS: ("tests.test_time",),
+    TEST_BLOCK: ("tests.test_pins",),
+    PORT: ("tests.test_ports_from_the_manual", "tests.test_ports"),
+    PINS: ("tests.test_pins", "tests.test_ports"),
+    SNAPSHOT: ("tests.test_snapshots",),
+    CLOCKS: CLOCK_TESTS,
+    RESETS: CLOCK_TESTS,
+    NVR: CLOCK_TESTS,
+    TBT: CLOCK_TESTS,
+    WDT: CLOCK_TESTS,
+}
+
+# Every other module of tests is in METHODS: one that is in neither stops the run.
+LEFT_OUT = {
+    "tests.test_arithmetic": "the processor, which has methods of its own",
+    "tests.test_asm": "the assembler, which is in Python",
+    "tests.test_case_format": "the format of the cases",
+    "tests.test_cases": "the processor",
+    "tests.test_docs": "the documentation",
+    "tests.test_f2mc8dasm": "the comparison with another disassembler",
+    "tests.test_faults": "this file",
+    "tests.test_images": "the reading of images, which is in Python",
+    "tests.test_instructions": "the processor, against the table in which faults are planted",
+    "tests.test_library": "the version and which library is loaded",
+    "tests.test_report": "the report, which is in Python",
+    "tests.test_second_model": "the comparison, which is a method itself",
+}
 
 
 class Fault(NamedTuple):
@@ -505,7 +546,7 @@ IN_THE_PORTS = [
     Fault("a reset leaves AIDRL", PORT, "    s->aidrl = m->chip->aidrl;\n",
           "    s->aidrl |= m->chip->aidrl;\n"),
     Fault("a reset pin resets all of SYSC", PORT,
-          "taken = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;", "taken = 0 * cause;"),
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;", "kept = 0 * cause;"),
     Fault("AIDRL switches the inputs off with a 1", PORT, "(port->analogue & (uint8_t)~s->aidrl)",
           "(port->analogue & s->aidrl)"),
     Fault("AIDRL has no effect until something else is set", PORT,
@@ -525,7 +566,7 @@ IN_THE_PORTS = [
     Fault("the rule for the reset pin holds for its data 1", PORT,
           "ports[n].reset & (uint8_t)~s->data[n])\n", "ports[n].reset & s->data[n])\n"),
     Fault("SYSC moves the pins only with the next write to the port", PORT,
-          "            drive(m, s, n);\n", ""),
+          "            drive(m, s, n);\n            pull(", "            pull("),
     Fault("PFSEL and PGSEL change places", CHIP, "sysc & 0x40 ? 0x03", "sysc & 0x80 ? 0x03"),
     Fault("the reset pin with a reset output counts as an assumption", PORT,
           "s->sysc & SYSC_RSTOE ? 0 :", "s->sysc & SYSC_RSTOE ? port->reset :"),
@@ -964,6 +1005,82 @@ IN_THE_TIMERS = [
           "                              : F2MC8_RELEASED;"),
 ]
 
+IN_SYSC = [
+    Fault("a reset by the pin itself makes a reset output", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc", "    if (!(sysc"),
+    Fault("a power-on makes no reset output", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc",
+          "    if (cause == F2MC8_RESET_PIN || cause == F2MC8_RESET_POWER_ON || !(sysc"),
+    Fault("the reset output is on without RSTOE", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc & SYSC_RSTOE))",
+          "    if (cause == F2MC8_RESET_PIN)"),
+    Fault("a reset pulls a port pin low", PORT,
+          "    return m->chip->ports[n].reset & (uint8_t)~m->chip->own_pins(n, sysc);",
+          "    return m->chip->ports[n].reset;"),
+    Fault("without RSTEN there is no reset output on any member", PORT,
+          "!(sysc & SYSC_RSTOE))", "(sysc & 3) != 3)"),
+    Fault("a power-on's reset output goes by the old SYSC", PORT,
+          "    const uint8_t sysc = sysc_after(s, cause);\n\n    if",
+          "    const uint8_t sysc = s->sysc;\n\n    if"),
+    Fault("a software or watchdog reset sets all of SYSC", PORT,
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 :", "kept = cause != F2MC8_RESET_PIN ? 0 :"),
+    Fault("a watchdog reset sets all of SYSC", PORT,
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 :",
+          "kept = cause == F2MC8_RESET_POWER_ON || cause == F2MC8_RESET_WATCHDOG ? 0 :"),
+    Fault("the reset output lasts for the 7 cycles as well", PORT,
+          "        f2mc8_book(m, u, 0, f2mc8_now(m));",
+          "        f2mc8_book(m, u, 0, f2mc8_now(m) + 7 * m->whole);"),
+    Fault("the reset output isn't marked", PORT,
+          "            f2mc8_assume(m, ASSUME_RESET_OUTPUT);", "            (void)u;"),
+    Fault("the reset output is marked though nobody sees it", PORT,
+          "        if (low & f2mc8_followed(m, n)) {", "        if (low) {"),
+    Fault("the reset output of a member with h isn't marked", PORT,
+          "                f2mc8_assume(m, ASSUME_RESET_OUTPUT_H);", "                (void)u;"),
+    Fault("a board that only connects something to a pin doesn't follow it", PINS,
+          " | p->watched[port] | p->attended[port];", " | p->watched[port];"),
+    Fault("what the board does during a reset output isn't marked", PINS,
+          "    for (; change < end && change->due_ps < f2mc8_now(m); change++)",
+          "    for (; change < end && change->due_ps < m->reset_ps; change++)"),
+    Fault("whatever the board has planned for the reset pin marks the output", PINS,
+          "change < end && change->due_ps < f2mc8_now(m); change++", "change < end; change++"),
+    Fault("a change of the board at the end of the reset output is marked", PINS,
+          "change->due_ps < f2mc8_now(m); change++", "change->due_ps <= f2mc8_now(m); change++"),
+    Fault("what the board does to any pin during a reset output is marked", PINS,
+          "            pins |= (uint8_t)BIT(change->pin);", "            pins |= 0xFF;"),
+    Fault("a crystal runs without its pins", CLOCKS,
+          "    if (!m->crystal_pins)\n        oscillators &=",
+          "    if (!m && !m->crystal_pins)\n        oscillators &="),
+    Fault("the crystal stays ready without its pins", CLOCKS,
+          "    if (!m->crystal_pins)\n        s->ready &=",
+          "    if (!m && !m->crystal_pins)\n        s->ready &="),
+    Fault("a write of SYSC doesn't start the crystal", CLOCKS,
+          "    if (what & CLOCK_CRYSTAL_PINS) {\n",
+          "    if (what & CLOCK_CRYSTAL_PINS & 1) {\n"),
+    Fault("the crystal's pins go by PGSEL", PORT,
+          "f2mc8_give_crystal_pins(m, !(value & SYSC_PFSEL));",
+          "f2mc8_give_crystal_pins(m, !(value & 0x80));"),
+    Fault("a reset leaves the crystal its pins", CLOCK,
+          "    m->crystal_pins = m->crystal_needed = false;", "    m->crystal_needed = false;"),
+    Fault("the main clock's pins can be taken as soon as it isn't running yet", CLOCKS,
+          "    f2mc8_need_crystal(m, is_mode(s, MODE_MAIN));",
+          "    f2mc8_need_crystal(m, s->mode == MODE_MAIN);"),
+    Fault("MOSCE alone keeps SYSC from taking the pins back", CLOCKS,
+          "    f2mc8_need_crystal(m, is_mode(s, MODE_MAIN));",
+          "    f2mc8_need_crystal(m, (s->enabled & BIT(MAIN_CLOCK)) != 0);"),
+    Fault("main clock mode without the pins isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);", "        (void)value;"),
+    Fault("MOSCE without the pins isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, value & MOSCE);", "        (void)value;"),
+    Fault("any write of SYCC while the crystal is on without its pins is marked", CLOCKS,
+          "look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);",
+          "look_at_crystal_pins(m, s, true);"),
+    Fault("the crystal's pins have no effect in PLL mode", CLOCKS,
+          "    if (what & CLOCK_CRYSTAL_PINS) {",
+          "    if ((what & CLOCK_CRYSTAL_PINS) && s->wanted != MODE_PLL) {"),
+    Fault("taking the pins back while MOSCE is on isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, true);\n", ""),
+]
+
 # The UART/SIO, whose tests are run for these only.
 IN_THE_UART_SIO = [
     # The baud rate generator
@@ -1093,6 +1210,7 @@ FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
 FAULTS += [(fault, TIMERS) for fault in IN_THE_TIMERS + WITH_A_DEVICE]
+FAULTS += [(fault, AROUND) for fault in IN_SYSC]
 FAULTS += [(fault, UART) for fault in IN_THE_UART_SIO]
 
 
@@ -1100,26 +1218,31 @@ class Broken(Exception):
     """The fault or a check didn't work as it should."""
 
 
-def build(folder, fault=None, c_tests=()):
+def build(folder, fault=None, c_tests=(), sound=None):
     """Copy the sources into `folder`, plant the fault and return the library's path.
 
     c_tests: build these as well.
+    sound: a folder that build has made without a fault. The copy is made from it, so that
+    only what the fault changes is compiled.
     """
-    for name in ("src", "include", "isa", "tools", "tests"):
-        shutil.copytree(ROOT / name, folder / name)
-    shutil.copy(ROOT / "Makefile", folder)
+    if sound:
+        shutil.copytree(sound, folder)  # with the times of the files, which make goes by
+    else:
+        for name in ("src", "include", "isa", "tools", "tests"):
+            shutil.copytree(ROOT / name, folder / name)
+        shutil.copy(ROOT / "Makefile", folder)
     if fault:
         path = folder / fault.file
         text = path.read_text(encoding="utf-8")
         if text.count(fault.old) != 1:
             raise Broken(f"{text.count(fault.old)} places in {fault.file} for: {fault.old}")
         path.write_text(text.replace(fault.old, fault.new), encoding="utf-8")
-    command = ["make", "-s", "CFLAGS=-O1", f"PYTHON={sys.executable}", "build/libf2mc8.so"]
-    command += [f"build/{name}" for name in c_tests]
+    command = ["make", "-s", "CFLAGS=-O1", f"PYTHON={sys.executable}", "build/planted/libf2mc8.so"]
+    command += [f"build/planted/{name}" for name in c_tests]
     result = subprocess.run(command, cwd=folder, capture_output=True, text=True)
     if result.returncode:
         raise Broken(f"it doesn't build:\n{result.stderr}")
-    return folder / "build/libf2mc8.so"
+    return folder / "build/planted/libf2mc8.so"
 
 
 def fails_an_assertion(result):
@@ -1143,13 +1266,21 @@ def c_tests_catch(names, library):
     return None
 
 
-def catches(method, library):
-    """What `method` says against the library, or None if it has no objection."""
-    if method in C_TESTS:
-        return c_tests_catch(C_TESTS[method], library)
+def runs(method, file=None):
+    """The arguments of each run of Python that a fault in the file goes through, in order.
+
+    The tests that FIRST has for the file run one module at a time, then the whole method.
+    """
+    whole = METHODS[method]
+    options = [name for name in whole if not name.startswith("tests.")]
+    return [[*options, name] for name in FIRST.get(file, ()) if name in whole] + [whole]
+
+
+def objection(method, arguments, library):
+    """What one run of `method` says against the library, or None."""
     try:
         result = subprocess.run(
-            [sys.executable, "-B", *METHODS[method]],
+            [sys.executable, "-B", *arguments],
             cwd=ROOT,
             env={**os.environ, "F2MC8_LIBRARY": str(library)},
             capture_output=True,
@@ -1170,6 +1301,50 @@ def catches(method, library):
     return text
 
 
+def catches(method, library, file):
+    """What `method` says against the library with a fault in the file, or None."""
+    if method in C_TESTS:
+        return c_tests_catch(C_TESTS[method], library)
+    for arguments in runs(method, file):
+        said = objection(method, arguments, library)
+        if said:
+            return said
+    return None
+
+
+def check_modules():
+    """Stop if a module of tests is neither in METHODS nor in LEFT_OUT."""
+    used = [".".join(name.split(".")[:2]) for arguments in METHODS.values() for name in arguments]
+    forgotten = [f"tests.{path.stem}" for path in sorted((ROOT / "tests").glob("test_*.py"))
+                 if f"tests.{path.stem}" not in (*used, *LEFT_OUT)]
+    if forgotten:
+        sys.exit(f"neither in METHODS nor in LEFT_OUT of tests/faults.py: {', '.join(forgotten)}")
+
+
+def check_without_a_fault(chosen, library):
+    """Stop unless every run that these faults go through passes against a sound library.
+
+    A run that fails anyway, such as that of a module which needs another one before it,
+    would seem to catch each fault.
+    """
+    needed = list(METHODS.items())
+    for number in chosen:
+        fault, methods = FAULTS[number - 1]
+        for method in methods:
+            if method in METHODS:
+                needed += [(method, arguments) for arguments in runs(method, fault.file)]
+    for n, (method, arguments) in enumerate(needed):
+        if (method, arguments) in needed[:n]:
+            continue
+        said = objection(method, arguments, library)
+        if said:
+            sys.exit(f"{method} fails without a fault, run as {' '.join(arguments)}:\n{said}")
+    for method, names in C_TESTS.items():
+        said = c_tests_catch(names, library)
+        if said:
+            sys.exit(f"{method} fails without a fault:\n{said}")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m tests.faults")
     parser.add_argument("--part", type=part_of, default=(1, 1), help="such as 1/2")
@@ -1181,33 +1356,42 @@ def main():
     if options.only is not None:
         chosen = [options.only]
 
+    check_modules()
     with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-        library = build(Path(folder) / "none", c_tests=C_TESTS["C tests"])
-        for method in (*METHODS, *C_TESTS):
-            objection = catches(method, library)
-            if objection:
-                sys.exit(f"{method} fails without a fault:\n{objection}")
+        try_all(chosen, Path(folder), options.only is not None)
+
+
+def try_all(chosen, folder, in_full):
+    """Try the faults with these numbers, in folders inside `folder`, and print the results.
+
+    in_full: also print what each method says.
+    """
+    sound = folder / "none"
+    library = build(sound, c_tests=C_TESTS["C tests"])
+    check_without_a_fault(chosen, library)
 
     survived, broken = [], []
     caught_by = dict.fromkeys((*METHODS, *C_TESTS), 0)
     for number in chosen:
         fault, methods = FAULTS[number - 1]
-        with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-            try:
-                c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
-                library = build(Path(folder) / "copy", fault, c_tests)
-                answers = {method: catches(method, library) for method in methods}
-            except Broken as error:
-                broken.append(number)
-                print(f"{number:3} {fault.what}: NO RESULT, {error}", flush=True)
-                continue
+        copy = folder / "copy"
+        try:
+            c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
+            library = build(copy, fault, c_tests, sound)
+            answers = {method: catches(method, library, fault.file) for method in methods}
+        except Broken as error:
+            broken.append(number)
+            print(f"{number:3} {fault.what}: NO RESULT, {error}", flush=True)
+            continue
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
         caught = [method for method in methods if answers[method]]
         for method in caught:
             caught_by[method] += 1
         if not caught:
             survived.append(number)
         print(f"{number:3} {fault.what}: {' and '.join(caught) or 'SURVIVED'}", flush=True)
-        if options.only is not None:
+        if in_full:
             for method in caught:
                 print(f"--- {method}\n{answers[method]}")
 

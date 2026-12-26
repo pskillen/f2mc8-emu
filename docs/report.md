@@ -53,6 +53,7 @@ Always true of this emulator:
   assumption 31  The first period of the composite timer, and one with a clear in it (not relied on)
   assumption 40  When the UART/SIO begins to send (not relied on)
   assumption 44  The first pulses of the UART/SIO's baud rate generator (not relied on)
+  assumption 45  How long a reset holds the reset pin low (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -130,7 +131,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31, 40 and 44).
+the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31, 40, 44 and 45).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -172,6 +173,9 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31, 40 and 44).
 | 41 Where the UART/SIO samples a bit | second | another byte could be received; only a disturbed line or a wrong rate leads there |
 | 42 Settings of the UART/SIO that change in the middle of a byte | second | the byte could be lost or become another one, and the manual forbids it |
 | 44 The first pulses of the UART/SIO's baud rate generator | first | what is sent right after the setup can move, by less than 256 counts, and a byte that comes in then can be lost |
+| 45 How long a reset holds the reset pin low | first | what the board sees ends earlier or later; the program starts at the same time |
+| 46 A crystal without its pins | second | a program that waits for the main clock hangs, and most likely SYSC was forgotten |
+| 47 The reset output of a member whose pin can't be a port pin | second | the rest of the board could be reset with the chip, or not |
 
 Some of these were close:
 

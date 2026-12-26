@@ -480,7 +480,8 @@ class PortTest(unittest.TestCase):
 
     def test_reset_input_owns_pf2_even_with_a_low_port_latch(self):
         """MN702-00009 p. 62-63, 607. 002-04627 p. 11, 18, 52, 57, 60. RSTEN disables the port.
-        With RSTOE clear that is assumption 28.
+        With RSTOE clear that is assumption 28. An external reset does not assert the reset output,
+        even when RSTOE is set.
         """
         for control in (1, 3):
             with self.subTest(control=control):
@@ -488,15 +489,17 @@ class PortTest(unittest.TestCase):
                 pin = bench.pin("PF2")
                 pin.pull(1)
                 bench.write("SYSC", 0xC0 | control)
+                bench.machine.record_pins("PF2")
                 bench.write("PDRF", 0)
                 bench.write("DDRF", 4)
                 self.assertEqual((pin.output, pin.level), (None, 1))
                 bench.reset("pin")
                 self.assertEqual((pin.output, pin.level), (None, 1))
+                self.assertFalse(any(change.level == 0 for change in bench.machine.log))
 
     def test_reset_control_bits_survive_only_non_power_resets(self):
         """MN702-00009 p. 62-63, 606-607. 002-04627 p. 11, 18, 29. RSTEN and RSTOE survive a pin
-        reset. Power-on sets both.
+        reset. Power-on sets both and asserts the open-drain reset output during reset.
         """
         for control in range(4):
             with self.subTest(control=control):
@@ -506,8 +509,10 @@ class PortTest(unittest.TestCase):
                 bench.write("SYSC", 0xC0 | control)
                 bench.reset("pin")
                 self.assert_reads(bench, "SYSC", 0xC0 | control, 0xCF)
+                bench.machine.record_pins("PF2")
                 bench.reset("power-on")
                 self.assert_reads(bench, "SYSC", 0xC3, 0xCF)
+                self.assertTrue(any(change.level == 0 for change in bench.machine.log))
                 self.assertIsNone(bench.pin("PF2").output)
                 self.assertEqual(bench.pin("PF2").level, 1)
 
