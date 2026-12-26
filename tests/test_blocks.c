@@ -17,11 +17,14 @@ static uint32_t failures;
                     (reg), (unsigned)(value), #ok); \
     } while (0)
 
+/* With a crystal, so that nothing is refused for want of one. */
 static f2mc8 *made(const char *chip)
 {
     f2mc8 *m;
 
-    if (f2mc8_create(chip, 1, &m) != F2MC8_OK || f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL)) {
+    if (f2mc8_create(chip, 1, &m) != F2MC8_OK ||
+        f2mc8_set_option(m, F2MC8_OPT_CRYSTAL_HZ, 4000000) != F2MC8_OK ||
+        f2mc8_reset(m, F2MC8_RESET_POWER_ON, NULL, NULL)) {
         fprintf(stderr, "no machine for %s\n", chip);
         exit(1);
     }
@@ -307,8 +310,9 @@ static void try_services(const char *chip, f2mc8 *m)
 {
     static f2mc8 one, before;
     const struct use *use = m->chip->uses;
+    uint32_t level;
 
-    while (use->block->slots == 0)
+    while (use->block != &f2mc8_test)
         use++;
     copy(&one, m);
     f2mc8_book(&one, use, 0, one.time_ps + 1000000);
@@ -327,13 +331,42 @@ static void try_services(const char *chip, f2mc8 *m)
     NOTHING(f2mc8_set_level(&one, 2, 1));
     NOTHING(f2mc8_ask_reset(&one, F2MC8_RESET_WATCHDOG));
     NOTHING(f2mc8_sleep(&one));
+    NOTHING(f2mc8_give_crystal_pins(&one, true));
+    NOTHING(f2mc8_need_crystal(&one, true));
     NOTHING(f2mc8_drive(&one, 0, 1, 2));
     NOTHING(f2mc8_pull_up(&one, 0, 1));
     NOTHING(f2mc8_close_inputs(&one, 0, 1));
     NOTHING(f2mc8_claim(&one, use, 0, true));
+    NOTHING(f2mc8_claim_at(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_drive_pin(&one, use, 0, F2MC8_HIGH));
     NOTHING(f2mc8_listen(&one, use, TEST_PIN_IN, true));
     NOTHING(f2mc8_sample(&one, use, TEST_PIN_IN));
+
+    /* What a listener begins with is what it would be told, and the same in a rehearsal. */
+    for (level = 0; level < 5; level++) {
+        static const uint8_t wanted[] = {F2MC8_LOW, F2MC8_HIGH, F2MC8_FLOATING, F2MC8_FLOATING,
+                                         F2MC8_LOW};
+        const uint32_t pin = use->pins[TEST_PIN_IN], port = pin / 8;
+        const uint8_t bit = (uint8_t)(1u << pin % 8);
+
+        /* Low, high, floating, in conflict; and high with the input switched off. */
+        one.pins.closed[port] = 0;
+        one.pins.pull_up[port] = one.pins.board_up[port] = one.pins.board_down[port] = 0;
+        one.pins.board_low[port] = level == 0 || level == 3 ? bit : 0;
+        one.pins.board_high[port] = level == 1 || level >= 3 ? bit : 0;
+        one.pins.low[port] = 0;
+        one.pins.high[port] = level == 3 ? bit : 0;
+        one.pins.wired[pin] = (uint8_t)pin;
+        one.pins.on_wires[port] = 0;
+        one.pins.attended[port] = 0;
+        one.pins.listeners[pin] = 0;
+        one.pins.closed[port] = level == 4 ? bit : 0;
+        one.rehearsal = true;
+        CHECK(f2mc8_listen(&one, use, TEST_PIN_IN, true) == wanted[level], "listen", level);
+        one.rehearsal = false;
+        CHECK(f2mc8_listen(&one, use, TEST_PIN_IN, true) == wanted[level], "listen", level + 10);
+        copy(&one, &before);
+    }
 
     /* This one only answers, and the same in a rehearsal. */
     f2mc8_claim(&one, use, TEST_PIN_0 + 1, true);
@@ -346,6 +379,79 @@ static void try_services(const char *chip, f2mc8 *m)
     one.rehearsal = false;
     CHECK(alike(&one, &before), "claimed", 3);
 #undef NOTHING
+}
+
+/*
+ * A write of SYSC that takes the crystal's pins away, before and after the wait for the
+ * crystal is over: main clock mode can be only selected when admit is asked, and run when the
+ * write is made.
+ */
+static void try_crystal(const char *chip, const f2mc8 *start)
+{
+    static f2mc8 before, after;
+    const uint16_t sycc = 0x0007, sysc = 0x0FE8;
+    struct work w;
+
+    memset(&w, 0, sizeof w);
+    copy(&before, start);
+    f2mc8_write_special(&before, &w, sysc, 0x83);
+    f2mc8_write_special(&before, &w, sycc, 0x08);
+    CHECK(before.crystal_pins && before.crystal_needed, "SYCC", 8);
+    copy(&after, &before);
+    /* Longer than the wait: nothing else that is due then changes what is allowed. */
+    while (after.time_ps < before.time_ps + 5000000000u)
+        f2mc8_doze(&after, &w, before.time_ps + 5000000000u, UINT64_MAX);
+    CHECK(after.clocks.source == SOURCE_MAIN, "SYCC", 8);
+    still_allows(chip, &before, &after);
+    CHECK(!f2mc8_admit_write(&before, &w, sysc, 0xC3), "SYSC", 0xC3);
+}
+
+/*
+ * A log without room holds back the end of a reset output, as it does with any event. So this
+ * is a machine whose reset pin is low, and a snapshot of it goes on as the machine does.
+ */
+static void try_reset_output(const char *chip, const f2mc8 *start)
+{
+    static f2mc8 one, two;
+    static f2mc8_log_entry out[LOG_SIZE];
+    static uint8_t image[sizeof(f2mc8) + 256];
+    f2mc8_run_args args = {.size = sizeof args, .until_ps = 1};
+    f2mc8_stop stop = {.size = sizeof stop};
+    f2mc8 *const both[] = {&one, &two};
+    uint32_t pf2, level = F2MC8_RELEASED, i;
+    size_t taken;
+
+    one = *start;
+    two = *start;
+    CHECK(f2mc8_pin_find(&one, "PF2", &pf2) == F2MC8_OK, "PF2", 0);
+    f2mc8_pin_record(&one, pf2, 1);
+    f2mc8_pin_pull(&one, pf2, F2MC8_HIGH, 0);
+    one.log_count = LOG_SIZE - LOG_EVENT;
+    CHECK(f2mc8_reset(&one, F2MC8_RESET_POWER_ON, NULL, NULL) == F2MC8_OK, "PF2", 0);
+    CHECK(one.log_count == LOG_SIZE - LOG_EVENT + 1, "PF2", 1);
+    f2mc8_pin_output(&one, pf2, &level);
+    CHECK(level == F2MC8_LOW, "PF2", level);
+    f2mc8_pin_level(&one, pf2, &level);
+    CHECK(level == F2MC8_LOW, "PF2", level);
+
+    CHECK(f2mc8_snapshot_size() <= sizeof image, "snapshot", 0);
+    CHECK(f2mc8_snapshot(&one, image, sizeof image) == F2MC8_OK, "snapshot", 1);
+    CHECK(f2mc8_restore(&two, image, f2mc8_snapshot_size()) == F2MC8_OK, "snapshot", 2);
+    CHECK(same(&one, &two), "snapshot", 3);
+    for (i = 0; i < 2; i++) {
+        f2mc8 *m = both[i];
+
+        f2mc8_log_take(m, out, sizeof out[0], LOG_SIZE, &taken);
+        CHECK(out[taken - 1].id == pf2 && out[taken - 1].value == F2MC8_LOW, "PF2", 2);
+        CHECK(f2mc8_idle(m, &args, &stop) == F2MC8_OK, "PF2", 3);
+        f2mc8_pin_level(m, pf2, &level);
+        CHECK(level == F2MC8_HIGH && m->log_count == 1, "PF2", level);
+        f2mc8_log_take(m, out, sizeof out[0], LOG_SIZE, &taken);
+        /* Its time is the end of the waits, 7 cycles ago. */
+        CHECK(out[0].value == F2MC8_RELEASED && out[0].time_ps == m->time_ps - 7 * m->whole,
+              "PF2", 4);
+    }
+    CHECK(same(&one, &two), "PF2", 5);
 }
 
 /* ---- A chip ---- */
@@ -407,8 +513,12 @@ static void try_chip(const char *chip)
     }
     try_pairs(chip, m);
     try_events(chip, m);
-    if (strcmp(chip, "test") == 0)
+    if (strcmp(chip, "test") == 0) {
         try_services(chip, m);
+    } else {
+        try_crystal(chip, m);
+        try_reset_output(chip, m);
+    }
     f2mc8_destroy(m);
 }
 
@@ -472,47 +582,98 @@ static void try_pin_table(void)
     f2mc8_destroy(m);
 }
 
+static void wait_cycles(f2mc8 *m, uint32_t cycles)
+{
+    f2mc8_run_args args;
+    f2mc8_stop stop;
+
+    memset(&args, 0, sizeof args);
+    args.max_cycles = cycles;
+    args.size = sizeof args;
+    stop.size = sizeof stop;
+    if (f2mc8_idle(m, &args, &stop) != F2MC8_OK || stop.reason != F2MC8_STOP_CYCLES)
+        exit(1);
+}
+
+struct input {
+    const char *block;
+    uint32_t pin;
+    uint16_t data;                     /* PDR0 and PDR1 */
+    bool is_analogue;
+    struct {
+        uint16_t reg;
+        uint8_t value;
+    } setup[3];                        /* 8 bits, and 8 cycles to a bit */
+    uint16_t control;                  /* SCR and SMC20 */
+    uint8_t enabled, disabled;         /* RXE there */
+    uint16_t status;                   /* SSR and SSR0 */
+    uint8_t received;                  /* RDRF there */
+    uint16_t byte;                     /* RDR and RDR0 */
+};
+
 /*
- * The inputs of the two serial ports, P04 and P16, by what their blocks will ask. A program can
+ * What a serial port makes of eight bits of one level, or -1 if no byte comes in. Its registers
+ * say it all. The pin is left with that level.
+ */
+static int32_t received_level(f2mc8 *m, struct work *w, const struct input *in, uint32_t high,
+                              bool enabled)
+{
+    int32_t data;
+    uint32_t n;
+
+    f2mc8_pin_drive(m, in->pin, F2MC8_HIGH, 0);
+    for (n = 0; n < 3; n++)
+        f2mc8_write_special(m, w, in->setup[n].reg, in->setup[n].value);
+    f2mc8_write_special(m, w, in->control, enabled ? in->enabled : in->disabled);
+    wait_cycles(m, 8);
+    f2mc8_pin_drive(m, in->pin, F2MC8_LOW, 0);
+    wait_cycles(m, 8);
+    f2mc8_pin_drive(m, in->pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    wait_cycles(m, 64);
+    f2mc8_pin_drive(m, in->pin, F2MC8_HIGH, 0);
+    wait_cycles(m, 8);
+    data = f2mc8_read_special(m, w, in->status, false) & in->received
+               ? f2mc8_read_special(m, w, in->byte, false) : -1;
+    f2mc8_write_special(m, w, in->control, in->disabled);
+    f2mc8_pin_drive(m, in->pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
+    return data;
+}
+
+/*
+ * The inputs of the two serial ports, P04 and P16, by what their blocks receive. A program can
  * read them through the port meanwhile, MN702-00009 p. 84. P04 is an analogue input as well, so
- * both need its bit of AIDRL; P16 isn't. No direction bit is needed.
+ * both need its bit of AIDRL: without it the line is low for ever, and no start bit comes. P16
+ * isn't. No direction bit is needed.
  */
 static void try_serial_inputs(void)
 {
-    static const struct {
-        const char *block;
-        uint32_t pin;
-        uint16_t data;                 /* PDR0 and PDR1 */
-        bool is_analogue;
-    } inputs[] = {{"LIN-UART", 4, 0x0000, true}, {"UART/SIO", 8 + 6, 0x0002, false}};
+    static const struct input inputs[] = {
+        {"LIN-UART", 4, 0x0000, true, {{0x0FBC, 0}, {0x0FBD, 7}, {0x0051, 0}},
+         0x0050, 0x12, 0x10, 0x0052, 0x10, 0x0053},
+        {"UART/SIO", 8 + 6, 0x0002, false, {{0x0056, 0x0C}, {0x0FBF, 2}, {0x0FBE, 0x04}},
+         0x0057, 0x30, 0x20, 0x0058, 0x04, 0x005A},
+    };
     const char *chip = "mb95f636k";
     uint32_t i, n, round;
 
     for (i = 0; i < 2; i++) {
         f2mc8 *m = made(chip);
-        const struct use *use = NULL;
         const uint8_t bit = (uint8_t)(1u << inputs[i].pin % 8);
 
-        for (n = 0; n < m->chip->use_count; n++)
-            if (strcmp(m->chip->uses[n].block->name, inputs[i].block) == 0)
-                use = &m->chip->uses[n];
-        if (use == NULL)
-            exit(1);
         for (n = 0; n < 8; n++)
             f2mc8_pin_drive(m, inputs[i].pin / 8 * 8 + n, F2MC8_LOW, 0);
         for (round = 0; round < 8; round++) {
-            const uint32_t high = round & 1, on = round >> 1 & 1, claims = round >> 2;
-            const uint8_t seen = high && (on || !inputs[i].is_analogue) ? bit : 0;
+            const uint32_t high = round & 1, on = round >> 1 & 1, enabled = round >> 2;
+            const bool open = on || !inputs[i].is_analogue;
             struct work w;
 
             memset(&w, 0, sizeof w);
             f2mc8_write_special(m, &w, 0x0FC3, on ? bit : 0);                /* AIDRL */
-            f2mc8_claim(m, use, 0, claims);
-            f2mc8_pin_drive(m, inputs[i].pin, high ? F2MC8_HIGH : F2MC8_LOW, 0);
-            CHECK(f2mc8_sample(m, use, 0) == (seen != 0), use->block->name, round);
-            CHECK(f2mc8_admit_read(m, &w, inputs[i].data, false), use->block->name, round);
-            CHECK(f2mc8_read_special(m, &w, inputs[i].data, false) == seen,
-                  use->block->name, round);
+            CHECK(received_level(m, &w, &inputs[i], high, enabled) ==
+                  (enabled && open ? (int32_t)high * 0xFF : -1), inputs[i].block, round);
+            CHECK(f2mc8_admit_read(m, &w, inputs[i].data, false), inputs[i].block, round);
+            CHECK(f2mc8_read_special(m, &w, inputs[i].data, false) == (high && open ? bit : 0),
+                  inputs[i].block, round);
         }
         f2mc8_destroy(m);
     }

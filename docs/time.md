@@ -4,7 +4,8 @@ A machine keeps the time that has passed on the chip, in picoseconds. Blocks of 
 use it to do things by themselves, between two instructions or in the middle of one. This
 page says what time is made of, in which order things happen, and what a test can do with it.
 
-The [clocks](clocks.md), the time-base timer and the watchdog use all of this;
+The [clocks](clocks.md), the time-base timer, the watchdog, the
+[composite timers](composite-timer.md) and the [UART/SIO](uart-sio.md) use all of this;
 [`blocks.md`](blocks.md) says what else is modelled. The chip `test`, which nobody makes, has a
 block that books events and raises requests; this project's own tests use it, and
 `tests/test_time.py` describes it.
@@ -99,7 +100,9 @@ Between two instructions, in this order:
 3. Every event of a block that was due before the end of that step, and every change that the
    board makes to a pin [at a given time](board.md#times), the earliest first. At one time the
    board comes before the blocks, and their events have a fixed order, which doesn't depend on
-   which was booked first.
+   which was booked first. The receiver of a serial port keeps to that order too, but a level that
+   changes at the very moment of its sample is seen by the next sample only, unless the line
+   floated until then.
 4. The writes of that step to registers.
 5. The events that are due exactly at its end.
 

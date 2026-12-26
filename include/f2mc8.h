@@ -235,7 +235,7 @@ typedef struct f2mc8_run_args {
  * 1. A run ends if it has to: not started, a reset by a block, log full, a watched pin that has changed, trouble with
  *    a pin, max_cycles, max_instructions, until_ps. So the run in which a block reset the chip says so, whatever else
  *    it meets, and no other run does. A conflict that the caller ends before the next run, at the moment at which it
- *    began, is none.
+ *    began, is none. One that an event of the last step has begun counts from the end of that step.
  * 2. One step: an interrupt entry if one is due, otherwise the end of the run at stop_pc, otherwise one instruction.
  *    While the processor sleeps, time goes on to the next event instead. Reads see the chip as it was when the step
  *    began, and what a read does besides, such as clearing a flag, is done with it.
@@ -293,7 +293,8 @@ typedef struct f2mc8_step_info {
    while a pin is in conflict, or the first one after a reset that a block caused or a change of a watched pin. The
    reasons are those of f2mc8_run. */
 int f2mc8_step(f2mc8 *m, uint32_t what, uint32_t request, f2mc8_step_info *info, f2mc8_stop *stop);
-/* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. */
+/* With no valid mode byte the reset still happens; stop then has reason NOT_STARTED, otherwise NONE. Resets log changes
+ * of pins too, and don't tell of a full log: take the log now and then if you reset many times without a run. */
 int f2mc8_reset(f2mc8 *m, uint32_t cause, f2mc8_step_info *info, f2mc8_stop *stop);
 
 /* The request that would be taken before the next instruction, or F2MC8_NO_REQUEST. Changes nothing. */

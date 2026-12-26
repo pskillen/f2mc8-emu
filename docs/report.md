@@ -49,7 +49,12 @@ Always true of this emulator:
   assumption 20  The time-base counter when its clock changes (not relied on)
   assumption 21  Several oscillators to wait for (not relied on)
   assumption 24  How soon a sleep begins and ends (not relied on)
+  assumption 30  How many counts a period of the composite timer has (not relied on)
+  assumption 31  The first period of the composite timer, and one with a clear in it (not relied on)
   assumption 37  When the LIN-UART begins a byte, and raises TDRE (not relied on)
+  assumption 40  When the UART/SIO begins to send (not relied on)
+  assumption 44  The first pulses of the UART/SIO's baud rate generator (not relied on)
+  assumption 45  How long a reset holds the reset pin low (not relied on)
 This run did something unusual:
   assumption 5: DAA where its table has no line (once)
 ```
@@ -127,7 +132,7 @@ missing can let a wrong result pass. So an assumption is in the second half if i
 what a program computes or does, also when sound programs rely on it at times, as with 1
 and 2. The first half has those that change only the count of cycles (11 and 14), an image
 that was never meant to start by itself (13), the new bank pointers (15), and those about
-the moment of an event or an interrupt (3, 12, 16 to 21, 24, and 37).
+the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31, 37, 40, 44 and 45).
 
 | Assumption | Half | Why |
 |---|---|---|
@@ -160,14 +165,29 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, and 37).
 | 27 Port register bits without a pin | second | the program sees bits that may not be there |
 | 28 Data 0 for the reset pin while it can't output a reset | second | the chip might never start |
 | 29 The reset pin changes its function while its data bit is 0 | second | the chip could reset itself, or not take the new function |
+| 30 How many counts a period of the composite timer has | first | every use of the timer rests on it, and a long period is hardly another one |
+| 31 The first period of the composite timer, and one with a clear in it | first | only these periods are shorter or longer, by one count |
+| 32 Settings of a composite timer that runs or is just being started | second | an interrupt could come that stays away here, or a pin start at the other level |
+| 33 The upper composite timer in 16-bit operation | second | the timer could run in another mode, or a pin move that stands still here |
+| 34 What the data registers of a composite timer take and give | second | the program reads another number, or a period has another length |
 | 35 Where the LIN-UART samples a bit | second | a bit could be read the other way: the two rates are too far apart, or the line is noisy |
 | 36 The LIN-UART after the first stop bit | second | an error could be missing, or bytes be cut out of the line at other places |
 | 37 When the LIN-UART begins a byte, and raises TDRE | first | each byte sent rests on it, and only its time does |
 | 38 The LIN-UART disturbed in the middle of a byte | second | a byte could be lost or garbled, and the manual warns of it |
 | 39 The LIN-UART's received data after an error | second | the byte could be another one |
+| 40 When the UART/SIO begins to send | first | a byte leaves earlier or later by a part of a bit; every program that sends rests on it |
+| 41 Where the UART/SIO samples a bit | second | another byte could be received; only a disturbed line or a wrong rate leads there |
+| 42 Settings of the UART/SIO that change in the middle of a byte | second | the byte could be lost or become another one, and the manual forbids it |
+| 44 The first pulses of the UART/SIO's baud rate generator | first | what is sent right after the setup can move, by less than 256 counts, and a byte that comes in then can be lost |
+| 45 How long a reset holds the reset pin low | first | what the board sees ends earlier or later; the program starts at the same time |
+| 46 A crystal without its pins | second | a program that waits for the main clock hangs, and most likely SYSC was forgotten |
+| 47 The reset output of a member whose pin can't be a port pin | second | the rest of the board could be reset with the chip, or not |
 
 Some of these were close:
 
+- **30** matters for a short period: with a compare value of 1 a chip could take twice as long.
+  With 100 it is one percent, about what the oscillator is off anyway. But the mark can't be avoided
+  by any program that uses the timer. If a test rests on a short period, look at its count.
 - **13** keeps a program from starting, but only until the test calls a routine or sets a
   register. From then on `run` runs the program as if it had started. So a wrong byte in an
   image must be seen: the report shows it as soon as the image is loaded, and goes on when
@@ -185,6 +205,9 @@ Some of these were close:
   such an H, without harm, and so isn't marked. The doubt stays with the stacked byte and
   comes back with RETI: a DAA after it is marked, and so is a routine that reads the
   stacked PS.
+- **41 is marked by sound lines too**: when the other side's rate is a few percent off, or with a
+  small value in BRSR0, an edge falls between the samples of a bit at times. The bit is right then,
+  but a receiver that looks a little earlier or later might not have it.
 - **3, 12 and 16 can change a result** as well, but only through the moment at which an
   interrupt or an event comes. A sound program has to stand that in any case, since on a chip it
   can come one instruction earlier or later for many reasons. In the second half they would

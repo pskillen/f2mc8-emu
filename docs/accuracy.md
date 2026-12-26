@@ -94,15 +94,24 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-250 faults are in the parts that those two can't see: the run loop, stops, registers,
-memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench,
-the clocks and the watchdog, which have 45, and the LIN-UART, which has 66. The other tests
-must catch these.
-Another 11 are about the order of stops in C, a rule for blocks or a table of the chip, which only
+223 faults are in the parts that those two can't see: the run loop, stops, registers,
+memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
+the clocks and the watchdog, which have 45, and SYSC, which has 29. The other tests must
+catch these.
+Another 61 are in the composite timers and in how a device answers them, and only the tests of the
+timers run against them.
+Another 48 are in the UART/SIO, and only its own tests run against them.
+Another 66 are in the LIN-UART, and only its own tests run against them.
+Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
+
+The tests most likely to catch a fault run first, so most faults are caught in a second or
+two. A fault counts as missed only after all the tests for its kind have passed. Before the
+first fault, each run of tests that the faults will go through must pass without one.
 
 ```sh
 make -j2 faults                             # all, in two halves
+make -j4 FAULT_PARTS=4 faults               # in as many parts as there are processors to use
 python3 -m tests.faults --only 7            # one, with what it was caught by
 ```
 
@@ -146,22 +155,54 @@ machines, each at a random place of a random program, and wants the restored one
 as the first, byte for byte, both at once and after another 2,000 cycles.
 
 `tests/test_pins.py` has a table of all combinations of what the chip and the board can do to a
-pin. `tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same
-times on the [bench](bench.md), and compares registers, pins, requests and logs.
+pin. It also plays 120 random stories of blocks, board and devices with eight seeds each: up to the
+first stop or note about a pin without a level they must be the same.
+
+`tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same times on the
+[bench](bench.md), and compares registers, pins, requests and logs.
 
 `tests/test_clock.py` has the [clocks](clocks.md), the time-base timer, the watchdog, sleep and
 resets, with times that are worked out by hand from the manual's pages, to the picosecond. It
 moves an event through an instruction that changes the clock, one cycle at a time, and compares
 60 random programs that change clock, divider and trim with a small model of its own that uses
-Python's fractions.
+Python's fractions. `tests/test_sysc.py` has what SYSC decides for the clocks and for resets: all
+256 values in each clock mode, and the pulse on PF2 for each cause and setting.
 
-`tests/test_clock_from_the_manual.py` has 53 more tests of the same. A model of another maker than
+`tests/test_clock_from_the_manual.py` has 54 more tests of the same. A model of another maker than
 the emulator's wrote them from the manuals alone, without sight of the code. They found one mistake
-in the emulator, which is corrected. They were changed since, in four ways that comments there
+in the emulator, which is corrected. They were changed since, in three ways that comments there
 explain. Where a page leaves a point open, or a time is rounded, some expected values are wider.
 What CRTH, CRTL and CRTDA hold without bytes in flash is now this emulator's own choice, so it
 isn't checked against anything. One test has another image, whose trim leaves the clock above 0 Hz.
-And the test of the reset output is left out until [that](blocks.md#pins) is modelled.
+
+`tests/test_ctimer.py` has the [composite timers](composite-timer.md), with times from the manual's
+pages. A small model in Python that counts one by one runs beside them through 60 random sequences
+of settings, starts, stops and changes of the clock, and through all 256 values of each register in
+nine states of the timers.
+
+`tests/test_ctimer_from_the_manual.py` has 24 more, written in the same way as those for the clocks.
+They found no mistake in the count or the times. Three were changed to run here: two read the count
+in a way that no program can, and one had the noise filter stop, which p. 168 and 169 of the manual
+don't ask for. A fourth has one more step before it starts, the write to SYSC that gives a crystal
+its pins. What it expects is as it was.
+
+`tests/test_timers_and_pins.py` has the timers' outputs on a board: devices that answer them, a port
+that is read while a timer has its pin, pull-ups, and snapshots.
+
+`tests/test_uartsio.py` has the [UART/SIO](uart-sio.md): each edge and flag by hand from the pages,
+the limits of the other side's rate from both sides, and all 256 values of each register in eight
+states. A second UART in Python, made in another way, agrees with it over 120 random sequences of
+bytes, formats, rates, gaps, disturbances and wrong frames.
+
+`tests/test_uartsio_from_the_manual.py` has 37 more, written from the manuals alone by a model of
+another maker, without sight of the code. They found no mistake in the emulator. Three were changed
+since, where they expected something that no page says: that 00 or 01 in BRSR0 is refused while the
+UART is off, that a new setting in the middle of a frame is refused, and what a plain read shows of
+an output.
+
+`tests/test_timers_and_uart.py` has the UART and a timer at work together: their interrupts, one
+inside the other, their pins, a device that answers, and snapshots in the middle. A program and the
+bench do the same there.
 
 `tests/test_linuart.py` has the [LIN-UART](lin-uart.md): edges, flags and requests at times that are
 worked out by hand, how far the two rates may differ, from both sides of each limit, and a program

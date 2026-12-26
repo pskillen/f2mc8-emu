@@ -153,7 +153,7 @@ class HalvesTest(unittest.TestCase):
         self.assertEqual((m.assumed, whats(m)), ({4: 1, 13: 1}, [4]))
 
     def test_notes(self):
-        m = called("MOV A,0x100\nMOV A,0x56\nMOV A,0x56", "read-unwritten")
+        m = called("MOV A,0x100\nMOV A,0x60\nMOV A,0x60", "read-unwritten")
         self.assertEqual(whats(m), ["read-unwritten", "unbuilt-read"])
         self.assertEqual([item.count for item in m.report().unusual], [1, 2])
         m = called("DIVU A\n.db 0x44", "divide-by-zero", "undefined-opcode", a=0, t=1)
@@ -175,7 +175,7 @@ class HalvesTest(unittest.TestCase):
 class EndingTest(unittest.TestCase):
     def test_a_run_that_ended_quietly_is_remembered(self):
         m = Machine(image=assemble(
-            f".org {CODE}\nNOP\nMOV 0x56,#1\nRET\n.org 0x9100\nRET{START}"))
+            f".org {CODE}\nNOP\nMOV 0x60,#1\nRET\n.org 0x9100\nRET{START}"))
         m.run(max_instructions=1)
         self.assertEqual(whats(m), [])
         self.assertEqual(m.run(max_cycles=100).reason, "unbuilt")
@@ -183,37 +183,37 @@ class EndingTest(unittest.TestCase):
         item, = m.report().unusual
         self.assertEqual((item.what, item.count), ("ending", 1))
         self.assertTrue(str(item).startswith(
-            "a run ended with unbuilt at PC 9001 (MOV 0x56,#0x01): write of 01 to SMC10"))
+            "a run ended with unbuilt at PC 9001 (MOV 0x60,#0x01): write of 01 to IBCR00"))
         # The same again is the same line, also while it is an error that was raised.
         m.run(max_cycles=100)
         self.assertEqual([item.count for item in m.report().unusual], [2])
         self.assertRaises(StopError, m.run_for, cycles=100)
         self.assertEqual([item.count for item in m.report().unusual], [3])
         # Neither a reset nor going on afterwards takes it back.
-        m.log_register(0x56)
+        m.log_register(0x60)
         m.reset()
         m.run_for(cycles=3)
         self.assertEqual([item.count for item in m.report().unusual], [2])
 
     def test_other_places_are_other_lines(self):
-        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,#1\nMOV 0x57,#1\nRET{START}"))
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x60,#1\nMOV 0x61,#1\nRET{START}"))
         m.run(max_cycles=100)
-        m.log_register(0x56)
+        m.log_register(0x60)
         m.run(max_cycles=100)
         self.assertEqual([(item.what, item.count) for item in m.report().unusual],
                          [("ending", 1)] * 2)
 
     def test_an_ending_that_was_raised_goes_with_the_next_run(self):
-        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,#1\nRET{START}"))
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x60,#1\nRET{START}"))
         self.assertRaises(StopError, m.run_for, cycles=100)
         self.assertRaises(StopError, m.run_until, pc=0x9003)
         self.assertEqual(whats(m), ["ending"])
-        m.log_register(0x56)
+        m.log_register(0x60)
         m.run_for(cycles=4)
         self.assertEqual(whats(m), [])
 
     def test_an_ending_that_was_allowed_is_remembered(self):
-        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,#1\nRET{START}"))
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x60,#1\nRET{START}"))
         m.run_for(cycles=100, allow="unbuilt")
         m.run_until(pc=0x9003, allow="unbuilt")
         self.assertEqual([item.count for item in m.report().unusual], [2])
@@ -226,11 +226,11 @@ class EndingTest(unittest.TestCase):
 
     def test_the_text_is_that_of_the_moment(self):
         m = Machine()
-        m.ram[0x0100:0x0103] = b"\x85\x56\x01"  # MOV 0x56,#1
+        m.ram[0x0100:0x0103] = b"\x85\x60\x01"  # MOV 0x60,#1
         m.reg.pc = 0x0100
         m.run(max_cycles=100)
         m.ram[0x0100:0x0103] = bytes(3)
-        self.assertIn("PC 0100 (MOV 0x56,#0x01): write of 01", str(m.report()))
+        self.assertIn("PC 0100 (MOV 0x60,#0x01): write of 01", str(m.report()))
 
     def test_an_interrupted_run_has_no_ending(self):
         m = Machine(image=assemble(f".org {CODE}\n.db 0x44{START}"))
@@ -241,8 +241,8 @@ class EndingTest(unittest.TestCase):
         self.assertEqual(whats(m), [])
 
     def test_a_call_that_is_refused(self):
-        m = Machine(image=assemble(f".org {CODE}\nMOV 0x56,A\nRET{START}"), log_limit=1)
-        m.log_register(0x56)
+        m = Machine(image=assemble(f".org {CODE}\nMOV 0x60,A\nRET{START}"), log_limit=1)
+        m.log_register(0x60)
         m.call(CODE, sp=0x0480)
         self.assertEqual(whats(m), [])
         with self.assertRaisesRegex(StopError, "^log-limit"):
@@ -264,9 +264,9 @@ class EndingTest(unittest.TestCase):
         self.assertEqual(whats(m), [])
         m.run(max_cycles=1)
         self.assertIn("ended with not-started", m.report().unusual[0].text)
-        m = Machine(image=assemble(f".org {CODE}\nx: XOR A\nMOV 0x56,A\nJMP x{START}"),
+        m = Machine(image=assemble(f".org {CODE}\nx: XOR A\nMOV 0x60,A\nJMP x{START}"),
                     log_limit=1)
-        m.log_register(0x56)
+        m.log_register(0x60)
         self.assertEqual(m.run(max_cycles=1_000_000).reason, "log-limit")
         self.assertIn("ended with log-limit", m.report().unusual[0].text)
         # Whoever goes on has seen it, and nothing is lost.
@@ -302,12 +302,12 @@ class TextTest(unittest.TestCase):
         m.stop_on("read-unwritten")
         m.stop_on("unbuilt-read")
         m.log_register(0x0002)
-        m.log_register(0x0056, reads=0x40)
+        m.log_register(0x0060, reads=0x40)
         self.assertEqual(m.report().settings, (
             "seed 7", "stack floor 0200", "log limit 1,000,000 entries", *CLOCKS, *MORE_CLOCKS,
             "read-unwritten stops",
             "unbuilt-read stops", "writes to PDR1 logged",
-            "writes to SMC10 logged, reads give 40"))
+            "writes to IBCR00 logged, reads give 40"))
         # A setting that was refused isn't one.
         before = m.report()
         for refused in (lambda: m.note("unbuilt"), lambda: m.log_register(0x0002, reads=1),

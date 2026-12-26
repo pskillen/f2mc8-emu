@@ -4,9 +4,10 @@ A pin has two sides. The chip drives it or lets it go, and so does whatever is o
 This page says how the two make a level, how a test plays the board, and how a device in Python
 answers what the chip does.
 
-Programs read pins through their ports. No peripheral with pins is modelled yet
-([`blocks.md`](blocks.md)); the chip `test`, which nobody makes, has blocks that stand in for
-one, and `tests/test_pins.py` describes them.
+Programs read pins through their ports. Of the peripherals with pins only the
+[UART/SIO](uart-sio.md) and the outputs of the [composite timers](composite-timer.md) are modelled
+yet ([`blocks.md`](blocks.md)). The chip `test`, which nobody makes, has blocks that stand in for the
+others, and `tests/test_pins.py` describes them.
 
 ## The level of a pin
 
@@ -55,13 +56,19 @@ left open (002-04627 p. 15), and no page gives a level for them. So they are tro
 
 - **`pin-conflict`** ends a run before the next instruction, as long as it lasts. A conflict that
   began and ended inside an instruction is told once. One that begins and ends at the same
-  moment is none. So a device that lets go of a line when it is told that the program now drives
-  it causes no conflict.
+  moment is none. So a device that lets go of a line when it is told that the chip now drives
+  it causes no conflict. If a peripheral drives it from the middle of an instruction on, or a
+  planned change of the board (`at=`) does, a device or a function of `Machine.at` can answer only
+  at the instruction's end, and causes none either.
 - **`pin-floating`** ends a run if a register would have shown the level, and that instruction
   hasn't happened then. If a peripheral has read the pin by itself, the run ends after that,
-  once. A floating pin that nobody reads is no trouble. `m.note("pin-floating")` has such reads
-  counted instead, and they give 0 or 1 by the machine's seed.
+  once for each such pin, or once for all pins of a wire that it has read. A floating pin that
+  nobody reads is no trouble. `m.note("pin-floating")` has such reads counted instead, and they
+  give 0 or 1 by the machine's seed.
 - **`reserved-setting`** with a pin means that two peripherals want to drive it.
+
+An answer comes too late if a peripheral has read the pin in the conflict, as it got 0 or 1 by the
+seed. So that conflict is told, even if it began and ended at the same moment.
 
 `Stop.pin` has the pin's name, and `Stop.pins` all of them if a read of a port found several that
 float. `Stop.addr` is `None` if the trouble didn't come from an access of the instruction that is
@@ -112,8 +119,10 @@ none.
 
 Without `at`, a change happens at once. With it, it happens at exactly that picosecond, also in
 the middle of an instruction. Changes for the same time are made in the order in which they
-were given. If a peripheral does something at that time too, the board comes first. Up to 1,024
-changes can wait. A reset of the chip leaves the board's side and what waits alone.
+were given. If a peripheral does something at that time too, the board comes first; only the
+receiver of a serial port still samples [the level before](uart-sio.md#in-a-test). Up to 1,024
+changes can wait. A reset of the chip leaves the board's side and what waits alone. It can hold
+PF2 low itself for that time ([reset output](blocks.md#pins)).
 
 ## Devices
 

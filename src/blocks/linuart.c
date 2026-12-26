@@ -232,7 +232,7 @@ static void begin_frame(f2mc8 *m, struct state *s)
     s->ssr |= TDRE;
     f2mc8_assume(m, ASSUME_START_OF_SENDING);
     if (s->reload < LEAST)             /* the page asks for more, not only to receive */
-        f2mc8_assume(m, ASSUME_SAMPLES);
+        f2mc8_assume(m, ASSUME_FIVE_SAMPLES);
 }
 
 /* The counter is loaded: a bit is over, or a byte can begin. */
@@ -393,7 +393,7 @@ static void sample(f2mc8 *m, const struct use *u, struct state *s, uint64_t edge
         const bool majority = 2 * s->highs > samples;
 
         if (samples < SAMPLES || (s->highs != 0 && s->highs != samples))
-            f2mc8_assume(m, ASSUME_SAMPLES);
+            f2mc8_assume(m, ASSUME_FIVE_SAMPLES);
         /* The next bit begins when the counter is loaded, which may be with a new value. */
         load(&s->receive, s->reload, s->receive.loaded + s->receive.from + 1);
         receive(m, s, majority);

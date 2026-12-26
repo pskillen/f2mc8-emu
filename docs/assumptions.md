@@ -210,8 +210,9 @@ and titles below, and says which of them a test should worry about.
   (MN702-00009 p. 57-59). For the time-base timer p. 92 and 93 say it.
 - **Choice:** both start from 0 at the end of the waits, like the time-base timer.
 - **Why:** nothing says that they run through a reset.
-- **Marked when:** a watchdog on the sub-CR clock starts, by software or by hardware. The
-  prescaler has no user on these chips yet.
+- **Marked when:** a watchdog on the sub-CR clock starts, by software or by hardware, or
+  a composite timer that counts one of the prescaler's outputs, or the UART/SIO's baud rate
+  generator on one of them.
 - **Chip test:** let a hardware watchdog reset the chip again and again without feeding it,
   and measure from reset to reset: always two whole periods, if this is right.
 
@@ -277,6 +278,84 @@ and titles below, and says which of them a test should worry about.
 - **Marked when:** a program goes to sleep by STBC.
 - **Chip test:** wake by a timer that also drives a pin, and measure until the program sets
   another.
+
+### 30. How many counts a period of the composite timer has
+
+- **Open:** whether a compare value of n makes periods of n or of n + 1 counts. The drawings
+  for the interval timer (MN702-00009 p. 145-149) let the count drop to 00 as it reaches n,
+  but don't show how long n itself lasts.
+- **Choice:** n. The match comes with the edge that would make the count n, and with the same
+  edge a continuous timer is back at 00. In free-run mode the match comes with that edge too,
+  and a turn has 256 counts, or 65,536 in 16-bit operation.
+- **Why:** the drawings for PWM have the numbers. On p. 151 a pulse with the value 80 is half of a
+  cycle of 256 counts, which only a match at the beginning of 80 gives. On p. 153 the values 40
+  and 80 make exactly 50 %, so the cycle has 80 counts. And a value of 00, which would then be a
+  period without length, is the one that is forbidden (p. 146).
+- **Marked when:** the count of an interval timer matches.
+- **Chip test:** let a timer with the value 2 drive its pin, and compare that with one of 4.
+
+### 31. The first period of the composite timer, and one with a clear in it
+
+- **Open:** how long it is. The timer catches a clock that is running already, so there is an
+  error of up to one count (MN702-00009 p. 59). Whether the first edge that it sees makes the
+  count 00 or 01, p. 144 leaves open. And whether a timer that counts the time-base timer gets an
+  edge when that is cleared: all its bits go to 1 (p. 92 and 97), and the one that is counted may
+  have been 0.
+- **Choice:** the count is 00 from the write that starts the timer, and the first edge makes it
+  01. So the first period has n counts too, but the first of them is cut short, by up to its whole
+  length. An edge at the very end of the instruction counts. A clear is no edge.
+- **Why:** p. 150 says about PWM that the first pulse comes out short, by one count.
+  About a clear p. 98 only says that it can change the cycles of what counts this clock.
+- **Marked when:** a composite timer starts, or the time-base timer is cleared, also by a change to
+  sub-CR clock mode, in the second half of a count of a composite timer that runs with it.
+- **Chip test:** start a timer with a slow count clock and a small value at different phases of
+  the prescaler, and measure from another pin's edge to its own first one.
+
+### 32. Settings of a composite timer that runs or is just being started
+
+- **Open:** what becomes of a write to IFE and C2 to C0 while STA is 1. MN702-00009 p. 160 and 161
+  say that it does nothing to the operation, not whether the register takes it, for a
+  read or for later. For F3 to F0 p. 162 has no such gap. And whether SO works if the same
+  write that starts or stops the timer changes it: p. 163 wants it set before.
+- **Choice:** T00CR0 and its like keep all their bits while STA is 1. So an interrupt that is
+  enabled by IFE only after the start never comes. SO counts in the write that starts the timer,
+  and is stored by the one that stops it.
+- **Why:** IFE and C2 to C0 have the same sentence, and a clock that changed in mid-run would
+  contradict it. A write that sets SO and STA together is the natural way to start.
+- **Marked when:** a write would change IFE or C2 to C0 of a timer that runs, or changes SO of
+  one that runs, or together with its start.
+- **Chip test:** set IFE while a timer runs, read it back, and see whether the interrupt comes.
+
+### 33. The upper composite timer in 16-bit operation
+
+- **Open:** what some of its own bits do, while the lower timer controls both: F3 to F0 if they
+  differ from the lower timer's, a 1 in STA, and OE. MN702-00009 p. 161-166 say it for the other
+  bits.
+- **Choice:** F3 to F0 do nothing. STA of the upper timer follows the lower one's, and a 1 written
+  there starts nothing; a 0 stops both, as p. 163 says. OE gives the upper timer its pin, which
+  shows TO1, and that stands still.
+- **Why:** p. 163 has the lower timer's bit for starting, and p. 142 has only its pin for the
+  output.
+- **Marked when:** the timers start with different modes, or a write to the upper timer has STA at
+  1 while they stand still, or OE at 1.
+- **Chip test:** run both as one timer with each of these set, and look at both pins.
+
+### 34. What the data registers of a composite timer take and give
+
+- **Open:** whether a read gives the compare value or the count then. MN702-00009 p. 170 says that
+  the count can be read, not when. And in 16-bit operation, what the lower register's write
+  puts into the upper one if nothing was written there before (p. 172). And whether they take 00
+  while the timer stands still: p. 146 forbids it while it counts, p. 144, 148 and 170 don't say
+  when. All of them speak of the register, not of the two bytes of a 16-bit value.
+- **Choice:** always the count, which is 00 while STA is 0. The upper one gets the byte that was
+  last written to it, in 8-bit operation too. 00 is taken while STA is 0, and as one byte of a
+  16-bit value also while it is 1; a start with 00 or 0000 stops with `reserved-setting`.
+- **Why:** p. 163 says that stopping clears the count, and p. 170 has no exception. 00 is also what a
+  reset leaves there, and it can do harm only once the timer runs. A 16-bit timer that couldn't
+  have a byte of 00 would lack every value below 100 hex.
+- **Marked when:** a data register is read while the timer stands still, or 00 is written to one,
+  or in 16-bit operation the lower one is written, and the upper one wasn't since MOD was set.
+- **Chip test:** write a data register, read it, start the timer, stop it, and read again.
 
 ### 4. A store into the next instruction
 
@@ -350,7 +429,8 @@ and titles below, and says which of them a test should worry about.
 - **Choice:** the stored bit. With the direction bit at 0 the read shows the pin.
 - **Why:** then both documents can be right, as the direction bits are 0 after a reset and a
   peripheral's output doesn't need them. With the pin's level the drawings would be wrong.
-- **Marked when:** the stored bit differs from the pin's level in such a read.
+- **Marked when:** the stored bit differs from the pin's level in such a read, or the pin has no
+  level.
 - **Chip test:** have a timer toggle its output with the direction bit at 1 and the data bit at
   0, and read the port in a loop.
 
@@ -398,9 +478,47 @@ and titles below, and says which of them a test should worry about.
 - **Chip test:** clear bit 0 of SYSC right after a reset, and read PDRF and SYSC then. Do the
   same with the direction bit at 1, which drives the pin low.
 
-## LIN-UART
+### 45. How long a reset holds the reset pin low
 
-Its page is [`lin-uart.md`](lin-uart.md). v is the reload value, so a bit takes v + 1 cycles.
+- **Open:** when the reset output on PF2 ends. MN702-00009 p. 63 has it last while the chip is
+  being reset, which there is up to the end of the wait for the main CR clock, and p. 104 has it
+  go on during such a wait. The drawing on p. 64 ends the reset before the main CR clock's
+  wait. Page 33 has a software reset make a signal of 3 machine cycles. 002-04627 has no time.
+- **Choice:** from the end of the instruction in which the reset comes, when all other pins are
+  released, to the end of the waits. The 7 cycles in which the processor starts come after it.
+- **Why:** two pages have it in words, and one drawing is against them.
+- **Marked when:** it happens while PF2 is recorded or watched, or after the board has driven,
+  pulled or wired that pin, or if it does so before the output ends. A change that comes later
+  marks nothing, as no page has the output last longer than here.
+- **Chip test:** measure the pulse on PF2 after a software reset and after a power-on.
+
+### 46. A crystal without its pins
+
+- **Open:** what the main clock does while PF0 and PF1 are port pins, as after every reset.
+  MN702-00009 p. 606 has bit 6 of SYSC give them to the oscillator, and MOSCE in SYCC2 switch
+  that on. Pages 28 and 35, on SYCC and SYCC2, don't mention SYSC.
+- **Choice:** the crystal doesn't run. MRDY stays 0 and the old clock runs on. The wait begins
+  when the program has done both, in either order.
+- **Why:** the drawing in 002-04627 p. 12 has one signal for both: it lets the port have the
+  pins, or the oscillator. MRDY is 0 while an oscillation has stopped, p. 34.
+- **Marked when:** a program selects main clock mode or sets MOSCE while bit 6 is 1, or sets bit 6
+  while MOSCE is 1.
+- **Chip test:** set MOSCE with a crystal connected and SYSC untouched, and look at MRDY and at
+  the crystal.
+
+### 47. The reset output of a member whose pin can't be a port pin
+
+- **Open:** whether RSTOE in SYSC still counts there while RSTEN is 0. MN702-00009 p. 607 has the
+  reset input always on for the members with `h`, and the reset output off while the reset
+  input is, for which it names RSTEN at 0.
+- **Choice:** it counts: the reset output is on.
+- **Why:** the input itself is what the output is said to depend on, and that one is on.
+- **Marked when:** such a member is reset with that setting, as in 45.
+- **Chip test:** write C2 to SYSC on a member with `h`, make a software reset and look at the pin.
+
+## Serial ports
+
+In 35 to 39, on the LIN-UART, v is the reload value: a bit takes v + 1 cycles.
 
 ### 35. Where the LIN-UART samples a bit
 
@@ -481,6 +599,69 @@ Its page is [`lin-uart.md`](lin-uart.md). v is the reload value, so a bit takes 
 - **Why:** p. 209 has the next data transferred before the old one is read.
 - **Marked when:** a program reads RDR while PE, ORE or FRE is 1.
 - **Chip test:** send two different bytes, then read once.
+
+### 40. When the UART/SIO begins to send
+
+- **Open:** how long after a write to TDR0 the start bit begins. MN702-00009 p. 469 gives one
+  machine cycle until the byte is in the shift register. After that its two drawings show a short
+  gap without a number, much shorter than a bit. Nor does a page say whether there is a gap
+  between two bytes if the second one is waiting.
+- **Choice:** the start bit begins with the next pulse of the baud rate clock, of which a bit has
+  four, and is as long as any other bit. A waiting byte follows the last stop bit without a gap.
+- **Why:** the baud rate clock is the only one that this part has. The start bit in the drawings has
+  its full length, so its beginning can't be cut short by a counter that runs freely. For a
+  waiting byte, p. 468 has the register free again at the very end of the last bit.
+- **Marked when:** the UART/SIO begins a start bit.
+- **Chip test:** write bytes at different phases of the baud rate clock while another pin shows the
+  write, and measure up to the falling edge. Then keep the register full, and measure ten bytes.
+
+### 41. Where the UART/SIO samples a bit
+
+- **Open:** the exact places of the three samples whose majority makes a bit. MN702-00009 p. 467
+  has them in a drawing, but no numbers. The third one lies on the pulse of another clock, DSCLK,
+  which the drawing puts between two pulses of the baud rate clock.
+- **Choice:** as in the drawing. The low sample that completes a start bit is the third pulse after
+  the last high one; the first bit is sampled at the sixth pulse, halfway to the seventh, and at the
+  seventh, and each later bit four pulses after the one before. A level that changes at the very
+  moment of a pulse comes too late for it. The search for the next start bit begins inside the stop
+  bit: its first and its last sample count, so that a high one there and three low ones are enough.
+- **Why:** the drawing on p. 466 agrees: it has the error flags a little after the middle of the stop
+  bit. A search that began later would lose bytes without a gap from a side that is 3 % fast, which
+  p. 463 allows.
+- **Marked when:** the three samples of a bit aren't the same, so that a chip which looks somewhat
+  earlier or later could see another bit.
+- **Chip test:** send bytes with one short pulse of the wrong level at different places of a bit, and
+  see which of them change what is received.
+
+### 42. Settings of the UART/SIO that change in the middle of a byte
+
+- **Open:** what becomes of a byte that is being sent or received while the program writes SMC10,
+  PSSR0 or BRSR0. MN702-00009 p. 465, 468 and 478 warn of unpredictable operation after a
+  write to SMC10, and p. 491 wants the UART stopped before one to BRSR0.
+- **Choice:** the byte ends in the format in which it began, which a receiver takes with the third low
+  sample of the start bit. A new value in BRSR0 counts from the next
+  pulse of the baud rate clock on. A write to PSSR0 with BRGE at 1 starts the generator anew, and
+  one with BRGE at 0 stops it: the byte then waits, and goes on where it was.
+- **Why:** some rule is needed, and with this one the mark tells more than a stop would: the byte
+  can begin by itself just before the write.
+- **Marked when:** a program makes such a write while a byte is on its way. For SMC10 it is from
+  the moment on at which the byte leaves TDR0. A byte that comes in counts from the first low sample
+  of its start bit. Before that sample the UART/SIO can't know of it.
+- **Chip test:** none is worth it. A program shouldn't do this.
+
+### 44. The first pulses of the UART/SIO's baud rate generator
+
+- **Open:** what the generator does while BRGE is 1 and BRSR0 still holds 00 or 01, which are not
+  for a UART (MN702-00009 p. 488 and 491). The order of work on p. 462 leads there: it sets the
+  prescaler first. Also when a new value in BRSR0 takes effect while the generator runs.
+- **Choice:** it counts 256 for 00, as in clocked mode (p. 470), and 1 for 01. A new value counts from
+  the next pulse on. With RXE or TXE at 1 as well, 00 and 01 stop the run with `reserved-setting`.
+- **Why:** the register is said to set the length of the counter's cycle, so a cycle that has begun
+  keeps its length.
+- **Marked when:** the generator starts with 00 or 01, or the value changes while it runs and no byte
+  is on its way.
+- **Chip test:** follow the order on p. 462, send a byte at once, and measure from the write
+  of BRSR0 to the start bit: up to 256 counts, if this is right.
 
 ## Slips in the documents
 

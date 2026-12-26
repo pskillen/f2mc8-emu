@@ -32,6 +32,8 @@ LEVELS = "src/blocks/interrupts.c"
 PINS, SNAPSHOT = "src/pins.c", "src/snapshot.c"
 CLOCKS, RESETS, NVR = "src/blocks/clock.c", "src/blocks/reset.c", "src/blocks/nvr.c"
 TBT, WDT = "src/blocks/tbt.c", "src/blocks/wdt.c"
+CTIMER = "src/blocks/ctimer.c"
+UARTSIO = "src/blocks/uartsio.c"
 
 METHODS = {
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
@@ -39,14 +41,63 @@ METHODS = {
     "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
+                    "tests.test_ports_from_the_manual",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
-                    "tests.test_clocks_and_pins", "tests.test_linuart",
-                    "tests.test_linuart_from_the_manual"],
+                    "tests.test_clocks_and_pins", "tests.test_sysc"],
+    "timer tests": ["-m", "unittest", "-f", "tests.test_ctimer",
+                    "tests.test_ctimer_from_the_manual", "tests.test_timers_and_pins"],
+    "LIN-UART tests": ["-m", "unittest", "-f", "tests.test_linuart",
+                       "tests.test_linuart_from_the_manual"],
+    "UART tests": ["-m", "unittest", "-f", "tests.test_uartsio",
+                   "tests.test_uartsio_from_the_manual", "tests.test_timers_and_uart"],
 }
 C_TESTS = {"C tests": ("test_blocks", "test_interface")}
 PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
 INSIDE = ("C tests",)
+TIMERS = ("timer tests",)
+UART = ("UART tests",)
+LIN_UART = ("LIN-UART tests",)
+
+# The tests most likely to catch a fault in a file, or the quickest of them. Each runs alone
+# before the method as a whole does. This only saves time: a file or a test that isn't here
+# loses nothing.
+CLOCK_TESTS = ("tests.test_clock_from_the_manual", "tests.test_clock")
+FIRST = {
+    CPU: ("tests.test_running", "tests.test_time", "tests.test_pins", "tests.test_bench",
+          "tests.test_devices"),
+    MACHINE: ("tests.test_running", "tests.test_time"),
+    HEADER: ("tests.test_time",),
+    ACCESS: ("tests.test_time",),
+    CLOCK: ("tests.test_time", *CLOCK_TESTS),
+    SCHED: ("tests.test_time", "tests.test_pins"),
+    LEVELS: ("tests.test_time",),
+    TEST_BLOCK: ("tests.test_pins",),
+    PORT: ("tests.test_ports_from_the_manual", "tests.test_ports"),
+    PINS: ("tests.test_pins", "tests.test_ports"),
+    SNAPSHOT: ("tests.test_snapshots",),
+    CLOCKS: CLOCK_TESTS,
+    RESETS: CLOCK_TESTS,
+    NVR: CLOCK_TESTS,
+    TBT: CLOCK_TESTS,
+    WDT: CLOCK_TESTS,
+}
+
+# Every other module of tests is in METHODS: one that is in neither stops the run.
+LEFT_OUT = {
+    "tests.test_arithmetic": "the processor, which has methods of its own",
+    "tests.test_asm": "the assembler, which is in Python",
+    "tests.test_case_format": "the format of the cases",
+    "tests.test_cases": "the processor",
+    "tests.test_docs": "the documentation",
+    "tests.test_f2mc8dasm": "the comparison with another disassembler",
+    "tests.test_faults": "this file",
+    "tests.test_images": "the reading of images, which is in Python",
+    "tests.test_instructions": "the processor, against the table in which faults are planted",
+    "tests.test_library": "the version and which library is loaded",
+    "tests.test_report": "the report, which is in Python",
+    "tests.test_second_model": "the comparison, which is a method itself",
+}
 
 
 class Fault(NamedTuple):
@@ -342,14 +393,14 @@ AROUND_IT = [
     Fault("a reset leaves the listeners", PINS,
           "    memset(p->listeners, 0, sizeof p->listeners);\n", ""),
     Fault("a conflict inside an instruction goes unnoticed", PINS,
-          "before == F2MC8_CONFLICT && p->clashed_since[pin] == f2mc8_now(m)",
-          "before == F2MC8_CONFLICT"),
+          "    } else if (p->clashed_since[pin] == f2mc8_now(m)) {",
+          "    } else if (level != F2MC8_CONFLICT) {"),
     Fault("a conflict that is over is told for ever", PINS,
           "            p->clashed &= ~MARK(pin);\n", "            (void)p;\n"),
     Fault("a conflict is told once, however long it lasts", PINS,
           "if (p->level[pin] == F2MC8_CONFLICT)\n", "if (p->level[pin] > F2MC8_CONFLICT)\n"),
     Fault("a block that samples a floating pin isn't stopped", PINS,
-          "m->pins.floated = (uint8_t)pin;", "m->pins.floated = NO_PIN;"),
+          "m->pins.floated |= MARK(pin);", "m->pins.floated |= 0;"),
     Fault("a floating pin that a register shows isn't noticed", PINS,
           "if ((undecided & pins) == 0 ||", "if (w != NULL ||"),
     Fault("a floating pin always reads the same", PINS, "f2mc8_next_random(&x) >> 63",
@@ -443,6 +494,20 @@ AROUND_IT = [
     Fault("a sample in a conflict counts as one of a floating pin", PINS,
           "} else if (level_of(m, pin) == F2MC8_FLOATING) {",
           "} else if (heard(level_of(m, pin), false) == F2MC8_FLOATING) {"),
+    Fault("whoever ends a conflict hides that a block has sampled in it", PINS,
+          "m->pins.fought_over |= MARK(pin); ", "m->pins.fought_over |= 0; "),
+    Fault("of two conflicts that blocks have sampled only one is told", PINS,
+          "p->fought_over &= ~wire_of(p, w->detail);", "p->fought_over = 0;"),
+    Fault("of two floating pins that blocks have sampled only one is told", PINS,
+          "p->floated &= ~wire_of(p, w->detail);", "p->floated = 0;"),
+    Fault("one floating wire is told once for each pin", PINS,
+          "p->floated &= ~wire_of(p, w->detail);", "p->floated &= ~MARK(w->detail);"),
+    Fault("a conflict on one wire is told once for each pin that was sampled", PINS,
+          "p->fought_over &= ~wire_of(p, w->detail);", "p->fought_over &= ~MARK(w->detail);"),
+    Fault("a reset leaves the news of a floating pin that a block has sampled", PINS,
+          "    m->pins.floated = m->pins.fought_over = 0;\n", "    m->pins.fought_over = 0;\n"),
+    Fault("a reset leaves the news of a conflict that a block has sampled", PINS,
+          "    m->pins.floated = m->pins.fought_over = 0;\n", "    m->pins.floated = 0;\n"),
     Fault("a limit hides a conflict", CPU,
           "        if (has_news(m) && is_held_up(m, &w, trouble)) {",
           "        if ((m->cycles + m->slept < last_cycle || !m->pins.trouble) &&\n"
@@ -498,7 +563,7 @@ IN_THE_PORTS = [
     Fault("a reset leaves AIDRL", PORT, "    s->aidrl = m->chip->aidrl;\n",
           "    s->aidrl |= m->chip->aidrl;\n"),
     Fault("a reset pin resets all of SYSC", PORT,
-          "taken = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;", "taken = 0 * cause;"),
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;", "kept = 0 * cause;"),
     Fault("AIDRL switches the inputs off with a 1", PORT, "(port->analogue & (uint8_t)~s->aidrl)",
           "(port->analogue & s->aidrl)"),
     Fault("AIDRL has no effect until something else is set", PORT,
@@ -518,7 +583,7 @@ IN_THE_PORTS = [
     Fault("the rule for the reset pin holds for its data 1", PORT,
           "ports[n].reset & (uint8_t)~s->data[n])\n", "ports[n].reset & s->data[n])\n"),
     Fault("SYSC moves the pins only with the next write to the port", PORT,
-          "            drive(m, s, n);\n", ""),
+          "            drive(m, s, n);\n            pull(", "            pull("),
     Fault("PFSEL and PGSEL change places", CHIP, "sysc & 0x40 ? 0x03", "sysc & 0x80 ? 0x03"),
     Fault("the reset pin with a reset output counts as an assumption", PORT,
           "s->sysc & SYSC_RSTOE ? 0 :", "s->sysc & SYSC_RSTOE ? port->reset :"),
@@ -526,6 +591,13 @@ IN_THE_PORTS = [
           ".pull_up_only = 0x00"),
     Fault("a read of the latch instead of the pin isn't marked", PORT,
           "            f2mc8_rests_on(w, ASSUME_LATCH_OR_PIN);", "            (void)w;"),
+    Fault("a read of the latch over a pin without a level is marked by chance", PINS,
+          "((((high & open) ^ bits) | (undecided & open)) & pins) == 0",
+          "(((f2mc8_peek_pins(m, port, pins) | (high & open & 0)) ^ bits) & pins) == 0"),
+    Fault("a read of the latch is compared with the high level behind a closed input", PINS,
+          "((high & open) ^ bits)", "(high ^ bits)"),
+    Fault("a read of the latch is compared with no level behind a closed input", PINS,
+          "(undecided & open)", "undecided"),
     Fault("a high level behind a closed input isn't marked", PINS,
           "        f2mc8_rests_on(w, ASSUME_CLOSED_INPUT);", "        (void)w;"),
     Fault("a peripheral at a high pin that it can't see isn't marked", PINS,
@@ -558,6 +630,9 @@ IN_THE_PORTS = [
 ]
 
 SEEN_FROM_C = [
+    Fault("whoever makes single steps can't answer an event inside one", CPU,
+          "    f2mc8_let_answer(m, begun);\n    tell_step(",
+          "    (void)begun;\n    tell_step("),
     Fault("a run that was held up at its start stops at its stop address", CPU,
           "m->paused = moved && (reason", "m->paused = (reason"),
     Fault("trouble with a pin comes before the change that a device waits for", CPU,
@@ -567,6 +642,9 @@ SEEN_FROM_C = [
           "    } else if (m->pins.moved_first != NO_PIN) {\n"),
     Fault("a full log hides a reset", CPU, "    if (m->reset_untold != NO_RESET) {",
           "    if (m->reset_untold != NO_RESET && !f2mc8_log_is_full(m)) {"),
+    Fault("a listener begins with a conflict, or with the level behind a closed input", PINS,
+          "    return heard(m->pins.level[pin], is_set(m->pins.closed, pin));",
+          "    return m->pins.level[pin];"),
     Fault("a pin's change makes a value refused that was allowed", TEST_BLOCK,
           "    if (s->in & ANSWERS) {\n",
           "    if (s->in & ANSWERS) {\n        s->setting[SLOTS - 1] |= BOOKED;\n"),
@@ -725,6 +803,430 @@ IN_THE_CLOCKS = [
     Fault("sub-CR mode doesn't clear a watchdog on the time-base timer", WDT,
           "    } else if (what & CLOCK_TIMEBASE_CLEARED) {",
           "    } else if (what == CLOCK_TIMEBASE_CLEARED) {"),
+]
+
+# The composite timers, whose tests aren't run for any other fault.
+# An event moves a pin inside an instruction, and a device answers at its end.
+WITH_A_DEVICE = [
+    Fault("a device's answer to an event comes too late in a program", CPU,
+          "        f2mc8_let_answer(m, 0);\n", "        (void)0;\n"),
+    Fault("a device's answer to an event comes too late on the bench", CPU,
+          "    f2mc8_let_answer(m, begun);\n    tell_stop(",
+          "    (void)begun;\n    tell_stop("),
+    Fault("a conflict from before an access is forgotten in it", PINS,
+          "p->clashed_since[pin] > begun ? m->time_ps : LASTED", "m->time_ps + 0 * begun"),
+    Fault("a conflict that was over is forgotten if another follows at once", PINS,
+          "        p->clashed_since[pin] = LASTED; ", "        (void)LASTED; "),
+]
+
+IN_THE_TIMERS = [
+    Fault("a period has n + 1 counts", CTIMER,
+          "        t->match += t->latch;",
+          "        t->match += t->latch + 1u;"),
+    Fault("the first period of a timer has a whole count more", CTIMER,
+          "    t->from = last - t->held;\n"
+          "    t->match = last + distance",
+          "    t->from = last + 1 - t->held;\n"
+          "    t->match = last + 1 + distance"),
+    Fault("a start waits for the edge after the one at its end", CTIMER,
+          "    const uint64_t last = f2mc8_next_edge(m, clock_of(t)) - 1;",
+          "    const uint64_t last = f2mc8_edges(m, clock_of(t), f2mc8_now(m));"),
+    Fault("the prescaler starts with the timer", CTIMER,
+          "    t->from = last - t->held;",
+          "    if (clock_of(t) <= MCLK_32) {\n"
+          "        t->from = t->held = 0;\n"
+          "        f2mc8_book(m, u, n, f2mc8_now(m) + ((uint64_t)t->latch << clock_of(t))"
+          " * m->whole);\n"
+          "        return;\n"
+          "    }\n"
+          "    t->from = last - t->held;"),
+    Fault("the time-base timer gives twice the clock", CTIMER,
+          "TIMEBASE(6) : (enum",
+          "TIMEBASE(5) : (enum"),
+    Fault("the time-base timer gives the prescaler's other tap", CTIMER,
+          "TIMEBASE(6) : (enum",
+          "TIMEBASE(7) : (enum"),
+    Fault("the codes of the count clock begin with the slowest", CTIMER,
+          "TIMEBASE(6) : (enum clock)code;",
+          "TIMEBASE(6) : (enum clock)(5 - code);"),
+    Fault("a free-running timer starts again at its match", CTIMER,
+          "    default:\n"
+          "        t->match += distance(s, t->latch, latch);",
+          "    default:\n"
+          "        t->from = t->match;\n"
+          "        t->match += distance(s, t->latch, latch);"),
+    Fault("a free-running timer keeps its first compare value", CTIMER,
+          "    t->latch = (uint16_t)compare_value(s, slot);\n"
+          "    switch",
+          "    if ((t->select & F) != FREE_RUN)\n"
+          "        t->latch = (uint16_t)compare_value(s, slot);\n"
+          "    switch"),
+    Fault("a new compare value waits for one more period", CTIMER,
+          "    case CONTINUOUS:\n"
+          "        t->from = t->match;\n"
+          "        t->match += t->latch;",
+          "    case CONTINUOUS:\n"
+          "        t->from = t->match;\n"
+          "        t->match += latch;"),
+    Fault("a single run goes on", CTIMER,
+          "        t->control &= (uint8_t)~STA;\n"
+          "        if (is_wide(s))",
+          "        t->control &= (uint8_t)~HO;\n"
+          "        if (is_wide(s))"),
+    Fault("a single 16-bit run leaves the upper STA at 1", CTIMER,
+          "            s->timers[CTIMER_UPPER].control &= (uint8_t)~STA;",
+          "            s->timers[CTIMER_UPPER].control &= (uint8_t)~HO;"),
+    Fault("SO never gets to the output", CTIMER,
+          "    t->output = (t->control & SO) != 0;\n",
+          ""),
+    Fault("a match sets the output instead of turning it", CTIMER,
+          "    t->output ^= 1;",
+          "    t->output = 1;"),
+    Fault("the output bit stays when another mode is selected", CTIMER,
+          "t->output && t->ran == (t->select & F)",
+          "t->output"),
+    Fault("a stop clears the output", CTIMER,
+          "            f2mc8_cancel(m, u, leader);\n",
+          "            f2mc8_cancel(m, u, leader), lead->output = 0;\n"),
+    Fault("a new clock doesn't move a timer's match", CTIMER,
+          "    if (!(what & (CLOCK_RATE | CLOCK_TIMEBASE_CLEARED)))",
+          "    if (!(what & CLOCK_TIMEBASE_CLEARED))"),
+    Fault("clearing the time-base timer doesn't move a match", CTIMER,
+          "    if (!(what & (CLOCK_RATE | CLOCK_TIMEBASE_CLEARED)))",
+          "    if (!(what & CLOCK_RATE))"),
+    Fault("a new clock starts the period again", CTIMER,
+          "        book(m, u, s, n);\n    }\n",
+          "        go_on(m, u, f2mc8_state(m, u), n);\n    }\n"),
+    Fault("a new clock books the upper timer in 16 bits too", CTIMER,
+          "(is_wide(s) ? CTIMER_LOWER : CTIMER_UPPER); n++",
+          "CTIMER_UPPER; n++"),
+    Fault("a timer goes on from 00 after it was suspended", CTIMER,
+          "    f2mc8_cancel(m, u, n);\n"
+          "}",
+          "    t->held = 0;\n"
+          "    f2mc8_cancel(m, u, n);\n"
+          "}"),
+    Fault("a suspended timer still has its match", CTIMER,
+          "    f2mc8_cancel(m, u, n);\n"
+          "}",
+          "    (void)u, (void)n;\n}"),
+    Fault("a second STA = 1 starts the timer anew", CTIMER,
+          "    } else if (!(was & STA)) {\n"
+          "        start",
+          "    } else if (!((value ^ was) & HO)) {\n"
+          "        start"),
+    Fault("C2 to C0 change while the timer runs", CTIMER,
+          "        if (!(t->control & STA))\n"
+          "            t->select = value;",
+          "        if (!(t->control & STA))\n"
+          "            t->select = value;\n"
+          "        else if (((t->select ^ value) & ~C) == 0)\n"
+          "            t->select = value;"),
+    Fault("IFE changes while the timer runs", CTIMER,
+          "        else if ((t->select ^ value) & (IFE | C))\n"
+          "            f2mc8_assume(m, ASSUME_WRITE_WHILE_RUNNING);",
+          "        else\n"
+          "            t->select = (uint8_t)((t->select & ~IFE) | (value & IFE));"),
+    Fault("SO changes while the timer runs", CTIMER,
+          "            value ^= SO;",
+          "            value ^= 0;"),
+    Fault("MOD changes while the timer runs", CTIMER,
+          "& STA ? MOD : 0)",
+          "& STA ? 0 : 0)"),
+    Fault("the filter bits change while the timer runs", CTIMER,
+          "(lower->control & STA ? FE0 : 0)",
+          "(lower->control & STA ? 0 : 0)"),
+    Fault("00 is taken as a compare value", CTIMER,
+          "        return refuse(w, F2MC8_STOP_RESERVED_SETTING, 0xFF);",
+          "        return true;"),
+    Fault("a timer starts without a compare value", CTIMER,
+          "        return compare_value(s, reg - CTIMER_T00CR1) != 0 ||",
+          "        return compare_value(s, reg - CTIMER_T00CR1) != 0x100 ||"),
+    Fault("PWM is taken for free-run mode", CTIMER,
+          "(value & F) >= MODES",
+          "(value & F) > MODES"),
+    Fault("the external clock is taken for another", CTIMER,
+          "(value & C) >> C_SHIFT == EXTERNAL",
+          "(value & C) >> C_SHIFT > EXTERNAL"),
+    Fault("both channels have the LIN-UART's signal", CTIMER,
+          "u == m->chip->uses || u[-1].block != u->block",
+          "u != m->chip->uses"),
+    Fault("a bit instruction reads IF as it is", CTIMER,
+          "(rmw ? IR | IF : t->flag)",
+          "(rmw ? IR | t->flag : t->flag)"),
+    Fault("a 1 clears IF", CTIMER,
+          "    t->flag &= value;  ",
+          "    t->flag &= (uint8_t)~value;  "),
+    Fault("an interrupt needs no IFE", CTIMER,
+          "t->flag && (t->control & IE) && (t->select & IFE)",
+          "t->flag && (t->control & IE)"),
+    Fault("the halves of a 16-bit value are in reverse", CTIMER,
+          "(uint32_t)s->timers[CTIMER_UPPER].data << 8 | s->timers[CTIMER_LOWER].data",
+          "(uint32_t)s->timers[CTIMER_LOWER].data << 8 | s->timers[CTIMER_UPPER].data"),
+    Fault("the lower count is read as it is now in 16 bits", CTIMER,
+          "(count_of(m, s, CTIMER_LOWER) >> 8) : s->read;",
+          "(count_of(m, s, CTIMER_LOWER) >> 8)\n"
+          "                                   : (uint8_t)count_of(m, s, CTIMER_LOWER);"),
+    Fault("the upper compare value doesn't wait for the lower one", CTIMER,
+          "        if (is_wide(s))\n"
+          "            return;\n"
+          "    } else",
+          "        if (false)\n"
+          "            return;\n"
+          "    } else"),
+    Fault("the upper timer's STA starts both", CTIMER,
+          "            value &= (uint8_t)~STA;    /* only",
+          "            value |= STA;              /* only"),
+    Fault("the upper timer's 0 in STA doesn't stop the lower one", CTIMER,
+          "    if (is_helper) {\n"
+          "        if ((value & STA) && !(was & STA)) {",
+          "    if (is_helper) {\n"
+          "        value = (uint8_t)((value & ~STA) | (was & STA));\n"
+          "        if (false) {"),
+    Fault("HO holds for one of the two only", CTIMER,
+          "(other->control & ~(STA | HO)) | (value & (STA | HO)))",
+          "(other->control & ~STA) | (value & STA))"),
+    Fault("the upper flag outlives the change to 16 bits", CTIMER,
+          "            upper->flag = 0;           /* p. 165 */",
+          "            upper->flag &= IF;"),
+    Fault("a timer's pin stays claimed", CTIMER,
+          "        f2mc8_claim(m, u, n, false);", "        (void)claimed;"),
+    Fault("a 16-bit count is read without its top four bits", CTIMER,
+          "        return t->held;\n    return (uint16_t)(",
+          "        return t->held;\n    return (uint16_t)(0x0FFF & "),
+    Fault("a read of the lower count fills the read buffer", CTIMER,
+          "    if (reg == CTIMER_T01DR && is_wide(s))\n        s->read",
+          "    if (is_wide(s))\n        s->read"),
+    Fault("an 8-bit read of the upper count fills the read buffer", CTIMER,
+          "    if (reg == CTIMER_T01DR && is_wide(s))\n        s->read",
+          "    if (reg == CTIMER_T01DR)\n        s->read"),
+    Fault("a match in free-run mode doesn't mark assumption 30", CTIMER,
+          "    f2mc8_assume(m, ASSUME_COUNTS_PER_PERIOD);",
+          "    if ((t->select & F) != FREE_RUN)\n"
+          "        f2mc8_assume(m, ASSUME_COUNTS_PER_PERIOD);"),
+    Fault("the slowest clock of the prescaler doesn't mark assumption 19", CTIMER,
+          "clock > MCLK && clock <= MCLK_32", "clock > MCLK && clock < MCLK_32"),
+    Fault("a stop that changes SO doesn't mark assumption 32", CTIMER,
+          "((value | was) & STA)", "(value & STA)"),
+    Fault("a match with the last edge before sub-CR mode is lost", CTIMER,
+          ">= t->match ? now :", ">= t->match && false ? now :"),
+    Fault("a clear marks assumption 31 in the first half of a count", CLOCK,
+          "return m->cleared >> (clock - FIRST_TIMEBASE - 1) & 1;",
+          "return !(m->cleared >> (clock - FIRST_TIMEBASE - 1) & 1);"),
+    Fault("a byte from 8-bit operation counts as written for 16 bits", CTIMER,
+          "        s->waiting = is_wide(s);", "        s->waiting = true;"),
+    Fault("a timer that stands still refuses 00", CTIMER,
+          "        if (value != 0 || !(s->timers[reg - CTIMER_T00DR].control & STA) ||",
+          "        if (value != 0 ||"),
+    Fault("00 is taken without a mark", CTIMER,
+          "    if (value == 0)\n        f2mc8_assume(m, ASSUME_DATA_REGISTERS);\n", ""),
+    Fault("a timer's pin is released before it is driven", CTIMER,
+          "f2mc8_claim_at(m, u, n, level_of(t));", "f2mc8_claim(m, u, n, true);"),
+    Fault("the output pin waits for the start", CTIMER,
+          "    return output_of(t) ? F2MC8_HIGH : F2MC8_LOW;",
+          "    return output_of(t)          ? F2MC8_HIGH\n"
+          "           : t->control & STA ? F2MC8_LOW\n"
+          "                              : F2MC8_RELEASED;"),
+]
+
+IN_SYSC = [
+    Fault("a reset by the pin itself makes a reset output", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc", "    if (!(sysc"),
+    Fault("a power-on makes no reset output", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc",
+          "    if (cause == F2MC8_RESET_PIN || cause == F2MC8_RESET_POWER_ON || !(sysc"),
+    Fault("the reset output is on without RSTOE", PORT,
+          "    if (cause == F2MC8_RESET_PIN || !(sysc & SYSC_RSTOE))",
+          "    if (cause == F2MC8_RESET_PIN)"),
+    Fault("a reset pulls a port pin low", PORT,
+          "    return m->chip->ports[n].reset & (uint8_t)~m->chip->own_pins(n, sysc);",
+          "    return m->chip->ports[n].reset;"),
+    Fault("without RSTEN there is no reset output on any member", PORT,
+          "!(sysc & SYSC_RSTOE))", "(sysc & 3) != 3)"),
+    Fault("a power-on's reset output goes by the old SYSC", PORT,
+          "    const uint8_t sysc = sysc_after(s, cause);\n\n    if",
+          "    const uint8_t sysc = s->sysc;\n\n    if"),
+    Fault("a software or watchdog reset sets all of SYSC", PORT,
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 :", "kept = cause != F2MC8_RESET_PIN ? 0 :"),
+    Fault("a watchdog reset sets all of SYSC", PORT,
+          "kept = cause == F2MC8_RESET_POWER_ON ? 0 :",
+          "kept = cause == F2MC8_RESET_POWER_ON || cause == F2MC8_RESET_WATCHDOG ? 0 :"),
+    Fault("the reset output lasts for the 7 cycles as well", PORT,
+          "        f2mc8_book(m, u, 0, f2mc8_now(m));",
+          "        f2mc8_book(m, u, 0, f2mc8_now(m) + 7 * m->whole);"),
+    Fault("the reset output isn't marked", PORT,
+          "            f2mc8_assume(m, ASSUME_RESET_OUTPUT);", "            (void)u;"),
+    Fault("the reset output is marked though nobody sees it", PORT,
+          "        if (low & f2mc8_followed(m, n)) {", "        if (low) {"),
+    Fault("the reset output of a member with h isn't marked", PORT,
+          "                f2mc8_assume(m, ASSUME_RESET_OUTPUT_H);", "                (void)u;"),
+    Fault("a board that only connects something to a pin doesn't follow it", PINS,
+          " | p->watched[port] | p->attended[port];", " | p->watched[port];"),
+    Fault("what the board does during a reset output isn't marked", PINS,
+          "    for (; change < end && change->due_ps < f2mc8_now(m); change++)",
+          "    for (; change < end && change->due_ps < m->reset_ps; change++)"),
+    Fault("whatever the board has planned for the reset pin marks the output", PINS,
+          "change < end && change->due_ps < f2mc8_now(m); change++", "change < end; change++"),
+    Fault("a change of the board at the end of the reset output is marked", PINS,
+          "change->due_ps < f2mc8_now(m); change++", "change->due_ps <= f2mc8_now(m); change++"),
+    Fault("what the board does to any pin during a reset output is marked", PINS,
+          "            pins |= (uint8_t)BIT(change->pin);", "            pins |= 0xFF;"),
+    Fault("a crystal runs without its pins", CLOCKS,
+          "    if (!m->crystal_pins)\n        oscillators &=",
+          "    if (!m && !m->crystal_pins)\n        oscillators &="),
+    Fault("the crystal stays ready without its pins", CLOCKS,
+          "    if (!m->crystal_pins)\n        s->ready &=",
+          "    if (!m && !m->crystal_pins)\n        s->ready &="),
+    Fault("a write of SYSC doesn't start the crystal", CLOCKS,
+          "    if (what & CLOCK_CRYSTAL_PINS) {\n",
+          "    if (what & CLOCK_CRYSTAL_PINS & 1) {\n"),
+    Fault("the crystal's pins go by PGSEL", PORT,
+          "f2mc8_give_crystal_pins(m, !(value & SYSC_PFSEL));",
+          "f2mc8_give_crystal_pins(m, !(value & 0x80));"),
+    Fault("a reset leaves the crystal its pins", CLOCK,
+          "    m->crystal_pins = m->crystal_needed = false;", "    m->crystal_needed = false;"),
+    Fault("the main clock's pins can be taken as soon as it isn't running yet", CLOCKS,
+          "    f2mc8_need_crystal(m, is_mode(s, MODE_MAIN));",
+          "    f2mc8_need_crystal(m, s->mode == MODE_MAIN);"),
+    Fault("MOSCE alone keeps SYSC from taking the pins back", CLOCKS,
+          "    f2mc8_need_crystal(m, is_mode(s, MODE_MAIN));",
+          "    f2mc8_need_crystal(m, (s->enabled & BIT(MAIN_CLOCK)) != 0);"),
+    Fault("main clock mode without the pins isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);", "        (void)value;"),
+    Fault("MOSCE without the pins isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, value & MOSCE);", "        (void)value;"),
+    Fault("any write of SYCC while the crystal is on without its pins is marked", CLOCKS,
+          "look_at_crystal_pins(m, s, s->wanted == MODE_MAIN);",
+          "look_at_crystal_pins(m, s, true);"),
+    Fault("the crystal's pins have no effect in PLL mode", CLOCKS,
+          "    if (what & CLOCK_CRYSTAL_PINS) {",
+          "    if ((what & CLOCK_CRYSTAL_PINS) && s->wanted != MODE_PLL) {"),
+    Fault("taking the pins back while MOSCE is on isn't marked", CLOCKS,
+          "        look_at_crystal_pins(m, s, true);\n", ""),
+]
+
+# The UART/SIO, whose tests are run for these only.
+IN_THE_UART_SIO = [
+    # The baud rate generator
+    Fault("a bit has 8 pulses", UARTSIO, "#define PULSES 4u ", "#define PULSES 8u "),
+    Fault("the prescaler divides by 1, 2, 3 and 4", UARTSIO, "s->period = counts << shift;",
+          "s->period = counts * (shift + 1);"),
+    Fault("00 in BRSR0 counts nothing", UARTSIO, "s->brs == 0 ? 0x100 : s->brs;",
+          "s->brs == 0 ? 1 : s->brs;"),
+    Fault("BRGE starts the prescaler as well", UARTSIO,
+          "s->next = (f2mc8_next_edge(m, (enum clock)(MCLK + shift)) + counts - 1) << shift;",
+          "s->next = f2mc8_next_edge(m, MCLK) - 1 + (counts << shift);"),
+    Fault("a new BRSR0 loads the counter at once", UARTSIO,
+          "    s->next = pulse_from(s, f2mc8_next_edge(m, MCLK));\n",
+          "    s->next = f2mc8_next_edge(m, MCLK) + value;\n"),
+    Fault("BRGE at 0 doesn't stop the pulses", UARTSIO,
+          "        if (waits_for_pulse(s, side))\n            f2mc8_cancel(m, u, side);",
+          "        if (waits_for_pulse(s, side) && side == RECEIVER)\n"
+          "            f2mc8_cancel(m, u, side);"),
+    Fault("a new clock leaves the pulses where they were", UARTSIO,
+          "    if (!(what & CLOCK_RATE))", "    if (what & CLOCK_RATE)"),
+    Fault("01 in BRSR0 is taken for a UART that runs", UARTSIO, "#define LEAST_BRS 2u",
+          "#define LEAST_BRS 1u"),
+    Fault("BRGE isn't looked at when RXE comes last", UARTSIO,
+          "too_fast(value, s->prescaler, s->brs)", "too_fast(value, 0, s->brs)"),
+    # Receiving
+    Fault("two low samples make a start bit", UARTSIO, "HIGH_LOW, HIGH_LOW_LOW, START_BIT }",
+          "HIGH_LOW, START_BIT, HIGH_LOW_LOW }"),
+    Fault("a start bit needs no high sample before it", UARTSIO,
+          "s->searched == NO_HIGH ? NO_HIGH : s->searched + 1", "s->searched + 1"),
+    Fault("the last sample alone makes a bit", UARTSIO,
+          "votes == 7 || votes == 6 || votes == 5 || votes == 3", "(votes & 1)"),
+    Fault("one high sample of three is enough", UARTSIO,
+          "votes == 7 || votes == 6 || votes == 5 || votes == 3", "votes != 0"),
+    Fault("the second sample comes with the third", UARTSIO,
+          "s->due[side] = 2 * pulse - (what == MIDDLE ? s->period : 0);",
+          "s->due[side] = 2 * pulse;"),
+    Fault("the first bit is sampled a pulse late", UARTSIO,
+          "        wait_for_pulse(m, u, s, RECEIVER, FIRST,\n"
+          "                       s->pulse[RECEIVER] + (PULSES - 1) * (uint64_t)s->period);\n"
+          "        return;\n    }\n    s->votes",
+          "        wait_for_pulse(m, u, s, RECEIVER, FIRST,\n"
+          "                       s->pulse[RECEIVER] + PULSES * (uint64_t)s->period);\n"
+          "        return;\n    }\n    s->votes"),
+    Fault("the search begins after the stop bit's samples", UARTSIO,
+          "votes & 1 ? HIGH : votes & 4 ? HIGH_LOW : NO_HIGH;", "NO_HIGH;"),
+    Fault("a level that changes with a pulse is seen by it", UARTSIO,
+          "s->changed_ps == f2mc8_now(m) && s->before != F2MC8_FLOATING",
+          "s->changed_ps == NEVER && s->before != F2MC8_FLOATING"),
+    Fault("the line isn't watched after a byte", UARTSIO,
+          "    if (s->waits[RECEIVER] == STILL)\n", "    if (s->changed_ps == NEVER)\n"),
+    Fault("RDRF comes in the second stop bit", UARTSIO,
+          "if (s->received <= data_bits(s->format) + !!(s->format & PEN))",
+          "if (s->received <= data_bits(s->format) + !!(s->format & PEN) + !!(s->format & SBL))"),
+    Fault("odd parity is taken for even", UARTSIO, "((s->bits >> count & 1) ^ !!(s->format & TDP))",
+          "(s->bits >> count & 1)"),
+    Fault("a byte with an error gets into RDR0", UARTSIO, "if ((errors | already) == 0) {",
+          "if (already == 0) {"),
+    Fault("a byte after an error gets into RDR0", UARTSIO, "if ((errors | already) == 0) {",
+          "if (errors == 0 || already == 0xFF) {"),
+    Fault("a full RDR0 isn't an overrun", UARTSIO, "errors |= OVE;", "errors |= 0;"),
+    Fault("received bits aren't reversed", UARTSIO,
+          "s->format & BDS ? reversed(data, count) : data", "data"),
+    Fault("a new SMC10 counts for the byte that comes in", UARTSIO,
+          "const uint32_t count = data_bits(s->format);", "const uint32_t count = data_bits(s->mode);"),
+    Fault("reading RDR0 leaves RDRF up", UARTSIO, "        s->flags &= (uint8_t)~RDRF;\n", ""),
+    Fault("the errors don't make a request", UARTSIO, "s->control & RIE ? ERRORS | RDRF : 0",
+          "s->control & RIE ? RDRF : 0"),
+    Fault("1 in RERC clears the errors as well", UARTSIO, "    if (!(value & RERC))\n        s->flags",
+          "    if (value != 0)\n        s->flags"),
+    # Sending
+    Fault("a frame has one stop bit less", UARTSIO, "(s->mode & SBL ? 2 : 1) + 1)",
+          "(s->mode & SBL ? 2 : 1))"),
+    Fault("always one stop bit", UARTSIO, "(s->mode & SBL ? 2 : 1) + 1)", "2)"),
+    Fault("the parity is the other one", UARTSIO,
+          "frame |= (is_odd(data) ^ !!(s->mode & TDP))", "frame |= (is_odd(data) ^ !(s->mode & TDP))"),
+    Fault("the byte moves on a cycle late", UARTSIO,
+          "s->due[SENDER] = 2 * (f2mc8_edges(m, MCLK, f2mc8_now(m)) + 1);",
+          "s->due[SENDER] = 2 * (f2mc8_edges(m, MCLK, f2mc8_now(m)) + 2);"),
+    Fault("TCPL goes up although a byte waits", UARTSIO, "        load(s);\n        tell(m, u, s);\n    }",
+          "        load(s);\n        s->flags |= TCPL;\n        tell(m, u, s);\n    }"),
+    Fault("TXE at 0 sets TCPL without a byte on its way", UARTSIO,
+          "    if (s->waits[SENDER] == SEND)\n        s->flags |= TCPL;",
+          "    s->flags |= TCPL;"),
+    Fault("TXE at 0 leaves the output low", UARTSIO, "        s->out = F2MC8_HIGH;\n    }", "    }"),
+    Fault("a full TDR0 takes another byte", UARTSIO, "        if (!(s->flags & TDRE))\n            return;",
+          "        if (value == s->tdr)\n            return;"),
+    Fault("a 1 clears TCPL", UARTSIO, "s->flags &= value | (uint8_t)~TCPL;",
+          "s->flags &= (uint8_t)~(value & TCPL);"),
+    Fault("the output is released before it is driven", UARTSIO,
+          "f2mc8_claim_at(m, u, UARTSIO_UO, s->out);", "f2mc8_claim(m, u, UARTSIO_UO, true);"),
+    Fault("a sender that is switched off leaves its last level on the pin", UARTSIO,
+          "    put_out(m, u, s, s->out);\n", "    ;\n"),
+    # Clocks and settings that change
+    Fault("a new clock leaves the loading where it was", UARTSIO,
+          "if (s->waits[side] == LOAD || (waits", "if ((waits"),
+    Fault("a new BRSR0 moves the half pulse", UARTSIO,
+          "if (waits_for_pulse(s, side) && s->waits[side] != MIDDLE)",
+          "if (waits_for_pulse(s, side))"),
+    Fault("the same BRSR0 again counts as a change", UARTSIO,
+          "    if (value == s->brs)\n        return;\n", ""),
+    Fault("BRGE at 1 again doesn't load the counter", UARTSIO,
+          "    if (in_a_byte(s) && ((s->prescaler | value) & BRGE))",
+          "    if (value == s->prescaler)\n        return;\n"
+          "    if (in_a_byte(s) && ((s->prescaler | value) & BRGE))"),
+    Fault("a start bit isn't part of a byte until its third low sample", UARTSIO,
+          "s->searched >= HIGH_LOW : ", "s->searched >= START_BIT : "),
+    # Moments
+    Fault("the level between two changes at one moment counts", UARTSIO,
+          "    if (s->changed_ps != time_ps) {\n        s->changed_ps = time_ps;\n"
+          "        s->before = s->level;\n    }",
+          "    s->changed_ps = time_ps;\n    s->before = s->level;"),
+    Fault("half pulses only at whole cycles", UARTSIO,
+          "    if (s->due[side] % 2)\n"
+          "        time += (f2mc8_edge_time(m, MCLK, edge + 1) - time) / 2;\n", ""),
+    Fault("a line that floated a moment ago is low", UARTSIO,
+          "s->changed_ps == f2mc8_now(m) && s->before != F2MC8_FLOATING",
+          "s->changed_ps == f2mc8_now(m)"),
+    Fault("a line that floats when RXE is set gets a level by chance", UARTSIO,
+          "    s->level = (uint8_t)level;\n    wait_from",
+          "    (void)level;\n"
+          "    s->level = f2mc8_peek_pin(m, u->pins[UARTSIO_UI]) ? F2MC8_HIGH : F2MC8_LOW;\n"
+          "    wait_from"),
 ]
 
 LINUART = "src/blocks/linuart.c"
@@ -981,33 +1483,41 @@ FAULTS += [(fault, AROUND) for fault in AROUND_IT]
 FAULTS += [(fault, AROUND) for fault in IN_THE_PORTS]
 FAULTS += [(fault, INSIDE) for fault in SEEN_FROM_C]
 FAULTS += [(fault, AROUND) for fault in IN_THE_CLOCKS]
-FAULTS += [(fault, AROUND) for fault in IN_THE_LIN_UART]
+FAULTS += [(fault, TIMERS) for fault in IN_THE_TIMERS + WITH_A_DEVICE]
+FAULTS += [(fault, AROUND) for fault in IN_SYSC]
+FAULTS += [(fault, UART) for fault in IN_THE_UART_SIO]
+FAULTS += [(fault, LIN_UART) for fault in IN_THE_LIN_UART]
 
 
 class Broken(Exception):
     """The fault or a check didn't work as it should."""
 
 
-def build(folder, fault=None, c_tests=()):
+def build(folder, fault=None, c_tests=(), sound=None):
     """Copy the sources into `folder`, plant the fault and return the library's path.
 
     c_tests: build these as well.
+    sound: a folder that build has made without a fault. The copy is made from it, so that
+    only what the fault changes is compiled.
     """
-    for name in ("src", "include", "isa", "tools", "tests"):
-        shutil.copytree(ROOT / name, folder / name)
-    shutil.copy(ROOT / "Makefile", folder)
+    if sound:
+        shutil.copytree(sound, folder)  # with the times of the files, which make goes by
+    else:
+        for name in ("src", "include", "isa", "tools", "tests"):
+            shutil.copytree(ROOT / name, folder / name)
+        shutil.copy(ROOT / "Makefile", folder)
     if fault:
         path = folder / fault.file
         text = path.read_text(encoding="utf-8")
         if text.count(fault.old) != 1:
             raise Broken(f"{text.count(fault.old)} places in {fault.file} for: {fault.old}")
         path.write_text(text.replace(fault.old, fault.new), encoding="utf-8")
-    command = ["make", "-s", "CFLAGS=-O1", f"PYTHON={sys.executable}", "build/libf2mc8.so"]
-    command += [f"build/{name}" for name in c_tests]
+    command = ["make", "-s", "CFLAGS=-O1", f"PYTHON={sys.executable}", "build/planted/libf2mc8.so"]
+    command += [f"build/planted/{name}" for name in c_tests]
     result = subprocess.run(command, cwd=folder, capture_output=True, text=True)
     if result.returncode:
         raise Broken(f"it doesn't build:\n{result.stderr}")
-    return folder / "build/libf2mc8.so"
+    return folder / "build/planted/libf2mc8.so"
 
 
 def fails_an_assertion(result):
@@ -1031,13 +1541,21 @@ def c_tests_catch(names, library):
     return None
 
 
-def catches(method, library):
-    """What `method` says against the library, or None if it has no objection."""
-    if method in C_TESTS:
-        return c_tests_catch(C_TESTS[method], library)
+def runs(method, file=None):
+    """The arguments of each run of Python that a fault in the file goes through, in order.
+
+    The tests that FIRST has for the file run one module at a time, then the whole method.
+    """
+    whole = METHODS[method]
+    options = [name for name in whole if not name.startswith("tests.")]
+    return [[*options, name] for name in FIRST.get(file, ()) if name in whole] + [whole]
+
+
+def objection(method, arguments, library):
+    """What one run of `method` says against the library, or None."""
     try:
         result = subprocess.run(
-            [sys.executable, "-B", *METHODS[method]],
+            [sys.executable, "-B", *arguments],
             cwd=ROOT,
             env={**os.environ, "F2MC8_LIBRARY": str(library)},
             capture_output=True,
@@ -1058,6 +1576,50 @@ def catches(method, library):
     return text
 
 
+def catches(method, library, file):
+    """What `method` says against the library with a fault in the file, or None."""
+    if method in C_TESTS:
+        return c_tests_catch(C_TESTS[method], library)
+    for arguments in runs(method, file):
+        said = objection(method, arguments, library)
+        if said:
+            return said
+    return None
+
+
+def check_modules():
+    """Stop if a module of tests is neither in METHODS nor in LEFT_OUT."""
+    used = [".".join(name.split(".")[:2]) for arguments in METHODS.values() for name in arguments]
+    forgotten = [f"tests.{path.stem}" for path in sorted((ROOT / "tests").glob("test_*.py"))
+                 if f"tests.{path.stem}" not in (*used, *LEFT_OUT)]
+    if forgotten:
+        sys.exit(f"neither in METHODS nor in LEFT_OUT of tests/faults.py: {', '.join(forgotten)}")
+
+
+def check_without_a_fault(chosen, library):
+    """Stop unless every run that these faults go through passes against a sound library.
+
+    A run that fails anyway, such as that of a module which needs another one before it,
+    would seem to catch each fault.
+    """
+    needed = list(METHODS.items())
+    for number in chosen:
+        fault, methods = FAULTS[number - 1]
+        for method in methods:
+            if method in METHODS:
+                needed += [(method, arguments) for arguments in runs(method, fault.file)]
+    for n, (method, arguments) in enumerate(needed):
+        if (method, arguments) in needed[:n]:
+            continue
+        said = objection(method, arguments, library)
+        if said:
+            sys.exit(f"{method} fails without a fault, run as {' '.join(arguments)}:\n{said}")
+    for method, names in C_TESTS.items():
+        said = c_tests_catch(names, library)
+        if said:
+            sys.exit(f"{method} fails without a fault:\n{said}")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m tests.faults")
     parser.add_argument("--part", type=part_of, default=(1, 1), help="such as 1/2")
@@ -1069,33 +1631,42 @@ def main():
     if options.only is not None:
         chosen = [options.only]
 
+    check_modules()
     with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-        library = build(Path(folder) / "none", c_tests=C_TESTS["C tests"])
-        for method in (*METHODS, *C_TESTS):
-            objection = catches(method, library)
-            if objection:
-                sys.exit(f"{method} fails without a fault:\n{objection}")
+        try_all(chosen, Path(folder), options.only is not None)
+
+
+def try_all(chosen, folder, in_full):
+    """Try the faults with these numbers, in folders inside `folder`, and print the results.
+
+    in_full: also print what each method says.
+    """
+    sound = folder / "none"
+    library = build(sound, c_tests=C_TESTS["C tests"])
+    check_without_a_fault(chosen, library)
 
     survived, broken = [], []
     caught_by = dict.fromkeys((*METHODS, *C_TESTS), 0)
     for number in chosen:
         fault, methods = FAULTS[number - 1]
-        with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
-            try:
-                c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
-                library = build(Path(folder) / "copy", fault, c_tests)
-                answers = {method: catches(method, library) for method in methods}
-            except Broken as error:
-                broken.append(number)
-                print(f"{number:3} {fault.what}: NO RESULT, {error}", flush=True)
-                continue
+        copy = folder / "copy"
+        try:
+            c_tests = [name for method in methods for name in C_TESTS.get(method, ())]
+            library = build(copy, fault, c_tests, sound)
+            answers = {method: catches(method, library, fault.file) for method in methods}
+        except Broken as error:
+            broken.append(number)
+            print(f"{number:3} {fault.what}: NO RESULT, {error}", flush=True)
+            continue
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
         caught = [method for method in methods if answers[method]]
         for method in caught:
             caught_by[method] += 1
         if not caught:
             survived.append(number)
         print(f"{number:3} {fault.what}: {' and '.join(caught) or 'SURVIVED'}", flush=True)
-        if options.only is not None:
+        if in_full:
             for method in caught:
                 print(f"--- {method}\n{answers[method]}")
 

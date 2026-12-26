@@ -15,7 +15,9 @@
 #define SYSC_RESET    0xC3u
 #define SYSC_KEPT     0x03u        /* only a power-on resets these, p. 607 */
 #define SYSC_RESERVED 0x30u        /* always to be 0, p. 606 */
+#define SYSC_PFSEL    0x40u        /* 0: PF0 and PF1 are the crystal's */
 #define SYSC_RSTOE    0x02u
+#define SYSC_RSTEN    0x01u
 
 struct ports {
     uint8_t data[PORTS], direction[PORTS], pull_up[PORTS];
@@ -82,19 +84,73 @@ static void choose_pins(f2mc8 *m, struct ports *s)
     }
 }
 
+static uint8_t sysc_after(const struct ports *s, uint32_t cause)
+{
+    const uint8_t kept = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;
+
+    return (uint8_t)((s->sysc & kept) | (SYSC_RESET & ~kept));
+}
+
+/*
+ * The reset output, p. 63 and 607: the reset pin of a port is low during each reset that
+ * doesn't come from there, if it is the reset pin and its output is switched on.
+ */
+static uint8_t reset_output(const f2mc8 *m, const struct ports *s, uint32_t cause, uint32_t n)
+{
+    const uint8_t sysc = sysc_after(s, cause);
+
+    if (cause == F2MC8_RESET_PIN || !(sysc & SYSC_RSTOE))
+        return 0;
+    return m->chip->ports[n].reset & (uint8_t)~m->chip->own_pins(n, sysc);
+}
+
+static void begin_reset(f2mc8 *m, const struct use *u, uint32_t cause, uint8_t *low)
+{
+    const struct ports *s = f2mc8_state(m, u);
+    uint32_t n;
+
+    for (n = 0; n < PORTS; n++)
+        low[n] |= reset_output(m, s, cause, n);
+}
+
 /* The core has released all pins already, pull-ups included, before the wait for a clock: p. 62. */
 static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
 {
     struct ports *s = f2mc8_state(m, u);
-    const uint8_t kept = cause == F2MC8_RESET_POWER_ON ? 0 : s->sysc & SYSC_KEPT;
-    const uint8_t taken = cause == F2MC8_RESET_POWER_ON ? 0 : SYSC_KEPT;
     uint32_t n;
+
+    /* What the board does during the waits is still to come: the pin is let go after that. */
+    for (n = 0; n < PORTS; n++) {
+        const uint8_t low = reset_output(m, s, cause, n);
+
+        if (low == 0)
+            continue;
+        f2mc8_book(m, u, 0, f2mc8_now(m));
+        if (low & f2mc8_followed(m, n)) {
+            f2mc8_assume(m, ASSUME_RESET_OUTPUT);
+            if (!(sysc_after(s, cause) & SYSC_RSTEN))
+                f2mc8_assume(m, ASSUME_RESET_OUTPUT_H);
+        }
+    }
+    s->sysc = sysc_after(s, cause);
 
     for (n = 0; n < PORTS; n++)
         s->data[n] = s->direction[n] = s->pull_up[n] = 0;
     s->aidrl = m->chip->aidrl;
-    s->sysc = (uint8_t)(kept | (SYSC_RESET & ~taken));
     choose_pins(m, s);
+}
+
+/* The end of a reset output. No program has run since the reset. */
+static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
+{
+    const struct ports *s = f2mc8_state(m, u);
+    uint32_t n;
+
+    (void)slot;
+    (void)due_ps;
+    for (n = 0; n < PORTS; n++)
+        if (m->chip->ports[n].reset)
+            drive(m, s, n);
 }
 
 /*
@@ -107,12 +163,12 @@ static uint8_t shown(const f2mc8 *m, const struct ports *s, uint32_t n)
     return m->chip->ports[n].pins & (uint8_t)~s->direction[n];
 }
 
-/* Where that reads otherwise than the level of a pin that a peripheral drives. */
+/* Where that isn't the level of a pin that a peripheral has, or that pin has none. */
 static bool hides_an_output(const f2mc8 *m, const struct ports *s, uint32_t n)
 {
     const uint8_t both = s->direction[n] & f2mc8_claimed(m, n);
 
-    return both != 0 && ((f2mc8_peek_pins(m, n, both) ^ s->data[n]) & both);
+    return both != 0 && !f2mc8_pins_are(m, n, both, s->data[n]);
 }
 
 __attribute__((noinline)) static uint8_t peek_data(const f2mc8 *m, const struct ports *s,
@@ -169,6 +225,15 @@ __attribute__((noinline)) static bool admit_sysc(const f2mc8 *m, const struct po
         w->reason = F2MC8_STOP_RESERVED_SETTING;
         return false;
     }
+    /*
+     * No page says what becomes of a chip that loses its clock. It is refused from the time
+     * when main clock mode is selected, as the wait for the crystal can end before the write.
+     */
+    if ((value & SYSC_PFSEL) && m->crystal_pins && m->crystal_needed) {
+        w->detail = SYSC_PFSEL;
+        w->reason = F2MC8_STOP_UNBUILT_MODE;
+        return false;
+    }
     /* By p. 607 the reset pin's data bit is 1 before the pin changes hands. */
     for (n = 0; n < PORTS; n++) {
         const uint8_t moved = m->chip->own_pins(n, value) ^ m->chip->own_pins(n, s->sysc);
@@ -215,6 +280,7 @@ __attribute__((noinline)) static void set_up(f2mc8 *m, struct ports *s, struct w
             pull(m, s, n);
             look_at_reset_pin(w, s, n);
         }
+        f2mc8_give_crystal_pins(m, !(value & SYSC_PFSEL));
     }
 }
 
@@ -235,8 +301,11 @@ const struct block f2mc8_port = {
     .name = "ports",
     .built = (1u << (PORT_SYSC + 1)) - 1,
     .state_size = sizeof(struct ports),
+    .slots = 1,
     .reset = reset,
+    .begin_reset = begin_reset,
     .admit = admit,
     .peek = peek,
     .write = write,
+    .event = event,
 };

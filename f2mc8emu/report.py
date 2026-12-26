@@ -40,11 +40,23 @@ ASSUMPTIONS = {
     27: Assumption("Port register bits without a pin", False),
     28: Assumption("Data 0 for the reset pin while it can't output a reset", False),
     29: Assumption("The reset pin changes its function while its data bit is 0", False),
+    30: Assumption("How many counts a period of the composite timer has", True),
+    31: Assumption("The first period of the composite timer, and one with a clear in it", True),
+    32: Assumption("Settings of a composite timer that runs or is just being started", False),
+    33: Assumption("The upper composite timer in 16-bit operation", False),
+    34: Assumption("What the data registers of a composite timer take and give", False),
     35: Assumption("Where the LIN-UART samples a bit", False),
     36: Assumption("The LIN-UART after the first stop bit", False),
     37: Assumption("When the LIN-UART begins a byte, and raises TDRE", True),
     38: Assumption("The LIN-UART disturbed in the middle of a byte", False),
     39: Assumption("The LIN-UART's received data after an error", False),
+    40: Assumption("When the UART/SIO begins to send", True),
+    41: Assumption("Where the UART/SIO samples a bit", False),
+    42: Assumption("Settings of the UART/SIO that change in the middle of a byte", False),
+    44: Assumption("The first pulses of the UART/SIO's baud rate generator", True),
+    45: Assumption("How long a reset holds the reset pin low", True),
+    46: Assumption("A crystal without its pins", False),
+    47: Assumption("The reset output of a member whose pin can't be a port pin", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it

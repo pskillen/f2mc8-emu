@@ -18,6 +18,7 @@ their pins from.
 Slot n toggles PAn or PBn, high first. PB3 is an open-drain pin.
 """
 
+import random
 import unittest
 
 from f2mc8emu import Machine, PinChange, StopError
@@ -581,6 +582,351 @@ class Echo:
         when = None if self.delay is None else change.time_ps + self.delay
         if change.level is not None:
             machine.pin(self.answer).drive(change.level, at=when)
+
+
+class LetsGo:
+    """Lets go of a pin, or pulls it up as well, as soon as another one has moved."""
+
+    stateless = True
+
+    def __init__(self, pin, pull=None):
+        self.pin, self.pull = pin, pull
+
+    def on_pin(self, machine, change):
+        machine.pin(self.pin).release()
+        machine.pin(self.pin).pull(self.pull)
+
+
+SEEDS = range(8)
+LONG = 17  # cycles of the longest instruction
+
+
+class ChanceTest(unittest.TestCase):
+    """002-04627 p. 15: nothing says what a pin that floats or is fought over shows. A program or
+    a peripheral gets 0 or 1 by the seed then, and it must never get it without a word."""
+
+    def for_all_seeds(self, story, wanted):
+        """What the story tells has to be this with every seed."""
+        for seed in SEEDS:
+            with self.subTest(seed=seed):
+                self.assertEqual(story(Bench("test", seed=seed)), wanted)
+
+    def stops(self, bench, act, times=4):
+        """The troubles that this ends with, until it goes on."""
+        told = []
+        for turn in range(times):
+            try:
+                if turn == 0:
+                    act()
+                else:
+                    bench.idle(1)
+                break
+            except StopError as error:
+                told.append((error.stop.reason, error.stop.pin))
+        return told
+
+    def answered(self, bench, toggles, samples):
+        """PA0 goes high against the board, and whoever holds it lets go when he is told."""
+        bench.wire("PA0", "P06")
+        bench.pin("P06").drive(0)
+        bench.machine.attach(LetsGo("P06"), "PA0")
+        bench.write("DLYLA", toggles)
+        bench.write("SLOT0A", TOGGLE)
+        bench.write("DLYLA", samples)
+        bench.write("SLOT1A", SAMPLE)
+
+    def test_a_sample_before_the_answer(self):
+        def story(bench):
+            self.answered(bench, 3, 5)
+            return self.stops(bench, lambda: bench.write("HEARDA", 0, cycles=LONG))
+
+        self.for_all_seeds(story, [(CLASH, "P06")])
+
+    def test_a_sample_after_the_answer(self):
+        def story(bench):
+            self.answered(bench, 3, LONG + 1)
+            told = self.stops(bench, lambda: bench.write("HEARDA", 0, cycles=LONG))
+            bench.idle(1)
+            return told, bench.read("SAMPLESA")
+
+        self.for_all_seeds(story, ([], 1))
+
+    def test_a_program_with_a_sample_before_the_answer(self):
+        for seed in SEEDS:
+            m = chip("MOV 0x11,#8\nMOV 0x12,#0xb0\nMOV 0x13,#0xd0\nDIVU A\nMOV A,0x1D\nNOP",
+                     seed=seed)
+            m.reg.a = 1
+            m.wire("PA0", "P06")
+            m.pin("P06").drive(0)
+            m.attach(LetsGo("P06"), "PA0")
+            stop = m.run(max_instructions=6)
+            self.assertEqual((stop.reason, stop.pin, stop.pc), (CLASH, "P06", 0x900A), seed)
+            self.assertEqual(m.run(max_instructions=1).reason, "instruction-limit")
+
+    def test_a_sample_in_a_conflict_of_one_moment(self):
+        # Slot 0 begins it, slot 1 samples and slot 2 ends it, all at the same time.
+        def story(bench, first=SAMPLE):
+            for slot in (0, 2):
+                for _ in range(2):
+                    bench.write(f"SLOT{slot}A", TOGGLE)  # high, and low again
+            bench.wire("PA0", "PA2")
+            bench.wire("PA0", "P06")
+            bench.write("DLYLA", 3)
+            for slot, setting in ((0, TOGGLE), (1, first), (2, TOGGLE)):
+                bench.write(f"SLOT{slot}A", setting)
+            return self.stops(bench, lambda: bench.write("HEARDA", 0, cycles=LONG))
+
+        self.for_all_seeds(story, [(CLASH, "P06")])
+        self.for_all_seeds(lambda bench: story(bench, 0x80), [])  # slot 1 only counts
+
+    def test_a_sample_in_the_step_that_fills_the_log_and_reaches_a_limit(self):
+        # The core stops for its full log then, and the trouble still comes before the limit.
+        # PA0 fills the log, an entry each cycle, and a sample falls on each cycle around the end.
+        def run(when, fought, **limit):
+            lines = ["MOV 0x10, #0x10"]
+            if fought:  # PA1 goes high against the board, and slot 2 samples that
+                lines += [f"MOV 0x11, #{when + 8}", f"MOV 0x13, #{TOGGLE}"]
+            lines += [f"MOV 0x11, #{when}", f"MOV 0x14, #{SAMPLE}"]
+            lines += ["MOV 0x10, #0", "MOV 0x11, #1", f"MOV 0x12, #{TOGGLE | 0x08}"]
+            m = chip("\n".join([*lines, "loop: NOP", "NOP", "NOP", "NOP", "JMP loop"]))
+            m.record_pins("PA0")
+            if fought:
+                m.wire("PA1", "P06")
+                m.pin("P06").drive(0)
+            m.run(max_instructions=len(lines))
+            stop = m.run(**limit)
+            return m, stop
+
+        for fought in (False, True):
+            for limit in ({"max_cycles": 4097}, {"max_ms": 4097 * CYCLE / 10**9}):
+                ends = set()
+                for when in range(40):
+                    with self.subTest(fought=fought, limit=limit, when=when):
+                        m, stop = run(when, fought, **limit)
+                        ends.add(stop.reason)
+                        if stop.reason in ("pin-floating", CLASH):
+                            continue
+                        now = m.time_ps
+                        late = m.run(max_cycles=1)
+                        self.assertFalse(
+                            late.reason in ("pin-floating", CLASH) and late.time_ps == now,
+                            f"{stop.reason} hid {late.reason}")
+                self.assertEqual(len(ends), 2, ends)  # some samples before the end, some after
+
+    def test_two_samples_in_one_instruction(self):
+        # P06 for the first block and PA0 for the second.
+        def story(bench):
+            for block in "AB":
+                bench.write(f"DLYL{block}", 3)
+                bench.write(f"SLOT1{block}", SAMPLE)
+            return self.stops(bench, lambda: bench.write("HEARDA", 0, cycles=LONG))
+
+        self.for_all_seeds(story, [("pin-floating", "P06"), ("pin-floating", "PA0")])
+
+        def fought(bench):
+            bench.write("DDR0", 0x40)
+            bench.write("DDRA", 0x01)
+            for name in ("P06", "PA0"):
+                bench.pin(name).drive(1, at=bench.time_ps + 2 * CYCLE)
+                bench.pin(name).release(at=bench.time_ps + 9 * CYCLE)
+            return story(bench)
+
+        self.for_all_seeds(fought, [(CLASH, "P06"), (CLASH, "PA0")])
+
+        def on_one_wire(bench):
+            bench.wire("P06", "PA0")
+            return story(bench)
+
+        self.for_all_seeds(on_one_wire, [("pin-floating", "P06")])
+
+        def fought_on_one_wire(bench):
+            bench.write("DDR0", 0x40)
+            bench.pin("PA0").drive(1, at=bench.time_ps + 2 * CYCLE)
+            bench.pin("PA0").release(at=bench.time_ps + 9 * CYCLE)
+            return on_one_wire(bench)
+
+        self.for_all_seeds(fought_on_one_wire, [(CLASH, "P06")])
+
+    def test_a_reset_by_the_caller_forgets_what_was_sampled(self):
+        # The peripheral that got the bit has been reset too. An error in a device ends the call
+        # before the trouble is told.
+        class Failing:
+            def on_pin(self, machine, change):
+                raise KeyError("broken")
+
+        def story(bench, level, reset):
+            if level is not None:
+                bench.wire("PA0", "P06")
+                bench.pin("P06").drive(level)
+            bench.machine.attach(Failing(), "PA0")
+            bench.write("DLYLA", 3)
+            bench.write("SLOT0A", TOGGLE)
+            bench.write("DLYLA", 5)
+            bench.write("SLOT1A", SAMPLE)
+            with self.assertRaises(KeyError):
+                bench.write("HEARDA", 0, cycles=LONG)
+            if level is not None:
+                bench.pin("P06").release()
+            if reset:
+                with self.assertRaises(KeyError):
+                    bench.reset("pin")
+            return self.stops(bench, lambda: bench.idle(1))
+
+        self.for_all_seeds(lambda bench: story(bench, 0, False), [(CLASH, "P06")])
+        self.for_all_seeds(lambda bench: story(bench, 0, True), [])
+        self.for_all_seeds(lambda bench: story(bench, 1, False), [])
+        floating = [("pin-floating", "P06")]
+        self.for_all_seeds(lambda bench: story(bench, None, False), floating)
+        self.for_all_seeds(lambda bench: story(bench, None, True), [])
+
+    def test_the_mark_for_an_output_under_the_latch(self):
+        # Assumption 25: with the direction at 1 a read gives the latch. What the pin has no
+        # level to compare with is marked too, whatever the latch holds.
+        for data in (0x00, 0x80):
+            for level, drive in ((2, None), (0, 1), (1, 0)):
+                def story(bench, data=data, level=level, drive=drive):
+                    bench.write("PDR0", data)
+                    bench.write("DDR0", 0xFF)
+                    bench.write("OUTA", 0x80 | level)
+                    if drive is not None:
+                        bench.pin("P07").drive(drive)
+                    value = bench.read("PDR0", allow=CLASH)
+                    return value, bench.machine.assumed.get(25)
+
+                self.for_all_seeds(story, (data, 1))
+
+    def test_the_mark_for_an_output_with_a_closed_input(self):
+        # 002-04627 p. 34-36: a closed input is low inside, whatever the pin does. So only a
+        # latch of 1 differs from what the pin would have shown.
+        for data, marks in ((0x00, None), (0x80, 1)):
+            for level, drive in ((2, None), (0, None), (1, None), (1, 0)):
+                def story(bench, data=data, level=level, drive=drive):
+                    bench.write("AIDRL", 0x7F)
+                    bench.write("PDR0", data)
+                    bench.write("DDR0", 0xFF)
+                    bench.write("OUTA", 0x80 | level)
+                    if drive is not None:
+                        bench.pin("P07").drive(drive)
+                    value = bench.read("PDR0", allow=CLASH)
+                    return value, bench.machine.assumed.get(25)
+
+                self.for_all_seeds(story, (data, marks))
+
+    # ---- Anything ----
+
+    NAMES = ("P06", "P07", "PA0", "PA1", "PB0", "PB3")
+
+    def moves(self, choose):
+        """Things to do with a bench that has two test blocks: the same for every seed."""
+        def delay(block):
+            return lambda bench, n=choose.randrange(1, 20): bench.write(f"DLYL{block}", n)
+
+        def slot(block):
+            action = choose.choice((TOGGLE, SAMPLE, SAMPLE, 0x80))
+            name, value = f"SLOT{choose.randrange(4)}{block}", action | choose.choice((0, 8))
+            return lambda bench: bench.write(name, value)
+
+        def meeting(_):
+            """An output changes and is sampled, in any order, all inside one instruction."""
+            events = [("A", TOGGLE), ("A", SAMPLE), ("B", SAMPLE)]
+            delays = [choose.randrange(1, 5) for _ in events]
+            level, held = choose.randrange(2), choose.random() < 0.7
+
+            def act(bench):
+                bench.write("OUTA", 0x80 | level)
+                if held:
+                    bench.pin("PA0").drive(level)
+                for number, ((block, action), delay) in enumerate(zip(events, delays, strict=True)):
+                    bench.write(f"DLYL{block}", delay + len(events) * 2 - number * 2)
+                    bench.write(f"SLOT{number}{block}", action)
+                bench.write("HEARDA", 0, cycles=LONG)
+            return act
+
+        def register(block):
+            name, values = choose.choice((
+                (f"PDR{block}", range(16)), (f"DDR{block}", (0, 1, 3)), ("PDR0", (0, 0x40, 0xC0)),
+                ("DDR0", (0, 0x40, 0xC0)), ("OUTA", (0, 0x80, 0x81, 0x82)),
+                (f"IN{block}", (0, 1, 3, 5)), (f"PULL{block}", (0, 1, 7)),
+            ))
+            value, cycles = choose.choice(values), choose.choice((0, 0, 4, LONG))
+            return lambda bench: bench.write(name, value, cycles=cycles)
+
+        def board(_):
+            name, level = choose.choice(self.NAMES), choose.choice((0, 1, 1, None))
+            pull, when = choose.random() < 0.6, choose.choice((0, 0, 1, 3, 9)) * CYCLE
+
+            def act(bench):
+                pin, at_ps = bench.pin(name), bench.time_ps + when
+                if pull:
+                    pin.pull(level, at=at_ps)
+                elif level is None:
+                    pin.release(at=at_ps)
+                else:
+                    pin.drive(level, at=at_ps)
+            return act
+
+        def look(block):
+            name = choose.choice((f"LEVEL{block}", f"PDR{block}", "PDR0"))
+            cycles = choose.choice((0, 3, LONG))
+            return lambda bench: bench.read(name, cycles=cycles)
+
+        def idle(_):
+            return lambda bench, n=choose.choice((1, 5, 20)): bench.idle(n)
+
+        kinds = (delay, slot, slot, slot, meeting, register, register, board, look, idle)
+        return [choose.choice(kinds)(choose.choice("AB")) for _ in range(20)]
+
+    def test_any_story_is_the_same_for_every_seed(self):
+        # Up to the first word about it, and with that word.
+        told = {}
+        for number in range(self.STORIES):
+            choose = random.Random(number)
+            wires = [choose.sample(self.NAMES, 2) for _ in range(choose.randrange(3))]
+            pulls = [(name, choose.choice((0, 1, 1, 1, None))) for name in self.NAMES]
+            answers = [(LetsGo(choose.choice(self.NAMES), choose.choice((0, 1, None))), name)
+                       for name in choose.sample(self.NAMES, choose.randrange(3))]
+            if choose.random() < 0.7:
+                answers.append((LetsGo("PA0", choose.choice((0, 1, None))), "PA0"))
+            notes = choose.random() < 0.2
+            moves = self.moves(choose)
+            stories = []
+            for seed in SEEDS:
+                bench = Bench("test", seed=seed)
+                for device, name in answers:
+                    bench.machine.attach(LetsGo(device.pin, device.pull), name)
+                for name, level in pulls:
+                    bench.pin(name).pull(level)
+                for pair in wires:
+                    bench.wire(*pair)
+                if notes:
+                    bench.machine.note("pin-floating")
+                bench.write("DLYLA", 2)
+                bench.write("DLYLB", 3)
+                stories.append(self.tell(bench, moves))
+            for seed, story in zip(SEEDS, stories, strict=True):
+                self.assertEqual(story, stories[0], f"story {number}, seed {seed}")
+            told[stories[0][-1][0]] = told.get(stories[0][-1][0], 0) + 1
+        # There was something to tell, and there were also stories without it.
+        for end in ("pin-conflict", "pin-floating", "noted", "the end"):
+            self.assertGreater(told.get(end, 0), self.STORIES // 50, told)
+
+    STORIES = 120
+    SHOWN = [f"{name}{block}" for name in ("SAMPLES", "HEARD") for block in "AB"]
+
+    def tell(self, bench, moves):
+        """What each move leaves behind, up to the first trouble or note."""
+        machine, story = bench.machine, []
+        machine.record_pins(*self.NAMES)
+        for move in moves:
+            try:
+                value = move(bench)
+                seen = [bench.read(name) for name in self.SHOWN]
+            except StopError as error:
+                return [*story, (error.stop.reason, error.stop.pin, error.stop.time_ps)]
+            if machine.notes:
+                return [*story, ("noted", machine.notes, bench.time_ps)]
+            story.append((value, seen, bench.requests))
+        return [*story, ("the end", machine.assumed, machine.log)]
 
 
 class DeviceTest(unittest.TestCase):
