@@ -238,7 +238,8 @@ code.
 an AI model that hadn't seen the code, but is of the same family as the one that wrote it. All passed.
 
 `tests/test_pair.py` has [two chips side by side](pair.md): edges that must come at their exact distances,
-clocks 2 % too slow and too fast, how late an edge can be after a stop, resets and power cuts of both, and an object that isn't a chip.
+clocks 2 % too slow and too fast, how late an edge can be after a stop, resets and
+power cuts of both, and an object that isn't a chip.
 
 `make speed` measures how fast four programs run, one with a serial port at work, and two chips
 together. It fails if one of the programs runs slower than a chip at 16 MHz would.

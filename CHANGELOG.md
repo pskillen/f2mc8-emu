@@ -17,6 +17,9 @@ What changes for users of 0.1.0:
 
 - Writing to flash no longer stops with `unbuilt`. It does what the chip does,
   or stops with `flash-ignored` or `flash-command`; [`docs/flash.md`](docs/flash.md) lists all five new reasons.
+- FSR, FSR2, FSR3, FSR4 and SWRE0, the registers of flash, work: no `unbuilt`, no `unbuilt-read`, and no
+  `reads` for them in `log_register`. A test that answered for RDY in FSR has to take that out, as it
+  raises `ValueError`.
 - `Machine.restore` takes off devices that were attached to the machine after the snapshot.
 - `time_ps` in a `Stop`, a `RegisterWrite` and a `PinChange` is a number, where it was `None`.
   On the chip `cpu` it stays `None`.
@@ -27,6 +30,7 @@ What changes for users of 0.1.0:
   Writing them no longer stops a run with `unbuilt`, reading them is no longer counted as
   `unbuilt-read`, and `log_register` takes no `reads` for them. A program that waits for a bit in
   SYCC needs no help any more: take `log_register(0x07, reads=...)` out, it raises `ValueError`.
+  A write that changes CRTDA ends a run with `unbuilt-mode`.
 - The 14 registers of the composite timers, T00CR0 to TMCR1, work too, with the same consequences:
   no `unbuilt`, no `unbuilt-read`, and no `reads` for them in `log_register`. A program that sets up
   PWM, PWC, input capture or an external clock ends with `unbuilt-mode`.
