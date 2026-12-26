@@ -255,10 +255,11 @@ struct pins {
     uint16_t listeners[PINS];
 
     /* What a run still has to end with. */
-    bool trouble;                  /* one of the next three */
+    bool trouble;                  /* one of the next four */
     uint64_t clashed;              /* pins with a conflict that goes on, or that was missed */
     uint64_t doubled;              /* pins that two uses have claimed */
-    uint8_t floated;               /* a floating pin that a block has sampled, or NO_PIN */
+    /* Pins that a block has sampled while they floated, or in a conflict: it got a bit by chance. */
+    uint64_t floated, fought_over;
     uint8_t moved_first;           /* the first watched pin that has moved, or NO_PIN */
     uint64_t clashed_since[PINS];
 
@@ -654,7 +655,8 @@ void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on);
 
 /*
  * The level that a block sees at f2mc8_now, true for high. If the pin floats, the run ends
- * after the step, or it is a note and the bit comes from the seed.
+ * after the step, or it is a note, and the bit comes from the seed. A conflict gives such a bit
+ * too: it ends the run after the step, even if it is over by then.
  */
 bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role);
 /*

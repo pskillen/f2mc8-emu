@@ -152,7 +152,8 @@ machines, each at a random place of a random program, and wants the restored one
 as the first, byte for byte, both at once and after another 2,000 cycles.
 
 `tests/test_pins.py` has a table of all combinations of what the chip and the board can do to a
-pin. `tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same
+pin. It also plays 120 random stories of blocks, board and devices with eight seeds each: up to the
+first stop or note about a pin without a level they must be the same. `tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same
 times on the [bench](bench.md), and compares registers, pins, requests and logs.
 
 `tests/test_clock.py` has the [clocks](clocks.md), the time-base timer, the watchdog, sleep and
