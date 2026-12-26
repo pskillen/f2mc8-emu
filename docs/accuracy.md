@@ -99,7 +99,7 @@ memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, th
 the clocks and the watchdog, which have 45. The other tests must catch these.
 Another 61 are in the composite timers and in how a device answers them, and only the tests of the
 timers run against them.
-Another 38 are in the UART/SIO, and only its own tests run against them.
+Another 46 are in the UART/SIO, and only its own tests run against them.
 Another 12 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
 
@@ -185,6 +185,12 @@ a chip at 16 MHz would.
 the limits of the other side's rate from both sides, and all 256 values of each register in eight
 states. A second UART in Python, made in another way, agrees with it over 120 random sequences of
 bytes, formats, rates, gaps, disturbances and wrong frames.
+
+`tests/test_uartsio_from_the_manual.py` has 37 more, written from the manuals alone by a model of
+another maker, without sight of the code. They found no mistake in the emulator. Three were changed
+since, where they expected something that no page says: that 00 or 01 in BRSR0 is refused while the
+UART is off, that a new setting in the middle of a frame is refused, and what a plain read shows of
+an output.
 
 ## The chip around the processor
 
