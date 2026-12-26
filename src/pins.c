@@ -415,7 +415,15 @@ uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port)
 
 uint8_t f2mc8_followed(const f2mc8 *m, uint32_t port)
 {
-    return m->pins.recorded[port] | m->pins.watched[port] | m->pins.attended[port];
+    const struct pins *p = &m->pins;
+    const struct board_change *change = &p->queue[p->queue_first];
+    const struct board_change *end = change + p->queue_count;
+    uint8_t pins = p->recorded[port] | p->watched[port] | p->attended[port];
+
+    for (; change < end && change->due_ps < f2mc8_now(m); change++)
+        if (change->pin / 8 == port)
+            pins |= (uint8_t)BIT(change->pin);
+    return pins;
 }
 
 void f2mc8_listen(f2mc8 *m, const struct use *u, uint32_t role, bool on)

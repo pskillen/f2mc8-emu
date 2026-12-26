@@ -683,7 +683,10 @@ bool f2mc8_sample(f2mc8 *m, const struct use *u, uint32_t role);
  * changes nothing. Within a step it answers for the time before the step's writes, as reads do.
  */
 uint8_t f2mc8_claimed(const f2mc8 *m, uint32_t port);
-/* Pins of a port that somebody outside the chip follows, or has ever connected anything to. */
+/*
+ * Pins of a port that somebody outside the chip follows, or has ever connected anything to. In
+ * reset that includes what the board does during the waits, which is still to be made.
+ */
 uint8_t f2mc8_followed(const f2mc8 *m, uint32_t port);
 /*
  * The same for a register that shows a pin: the first in admit, for each pin, and the

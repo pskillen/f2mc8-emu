@@ -541,6 +541,35 @@ loop:   MOV 0x90,#1
         self.assertEqual(marks(lambda bench: bench.pin("PF2").pull(1)), 1)
         self.assertEqual(marks(lambda bench: bench.wire("PF2", "P00")), 1)
 
+    def test_a_board_that_first_touches_it_during_the_output(self):
+        # Then what the board meets depends on the length, and after the end it doesn't.
+        end = 256 * US
+        for how, level in (("drive", 1), ("drive", 0), ("pull", 1), ("pull", 0)):
+            for pin, at, marked in (("PF2", 0, 1), ("PF2", 100 * US, 1), ("PF2", end - 1, 1),
+                                    ("PF2", end, 0), ("PF2", end + 1, 0), ("PF2", 300 * US, 0),
+                                    ("PF1", 100 * US, 0), ("P02", 100 * US, 0)):
+                with self.subTest(how=how, level=level, pin=pin, at=at):
+                    m = Machine(image=program("NOP\n" * 20 + "MOV 0x08,#0x10"))
+                    begin = m.time_ps + 24 * 4 * US
+                    m.pin("P00").pull(1, at=begin + 50 * US)  # another change comes first
+                    getattr(m.pin(pin), how)(level, at=begin + at)
+                    m.pin(pin).release(at=begin + at + 20 * US)
+                    self.assertEqual(m.run(max_cycles=100).reason, "reset")
+                    short = marked and (how, level) == ("drive", 1)
+                    self.assertEqual(m.run(max_cycles=15).reason,
+                                     "pin-conflict" if short else "cycle-limit")
+                    self.assertEqual(m.assumed.get(45, 0), marked)
+
+    def test_a_board_that_touches_it_on_a_member_with_h(self):
+        for at, marked in ((100, 1), (300, 0)):
+            bench = Bench("mb95f636h")
+            bench.write("PDRF", 0x04)
+            bench.write("SYSC", 0xC2)
+            bench.pin("PF2").drive(0, at=bench.time_ps + at * US)
+            bench.write("STBC", 0x10, allow="reset")
+            self.assertEqual((bench.machine.assumed.get(45, 0), bench.machine.assumed.get(47, 0)),
+                             (marked, marked))
+
     def test_what_the_port_did_before(self):
         # The port drives PF2 low. A power-on makes it the reset pin, and it stays low; another
         # reset leaves it a port pin, which is released as all others.

@@ -486,7 +486,8 @@ and titles below, and says which of them a test should worry about.
   released, to the end of the waits. The 7 cycles in which the processor starts come after it.
 - **Why:** two pages have it in words, and one drawing is against them.
 - **Marked when:** it happens while PF2 is recorded or watched, or after the board has driven,
-  pulled or wired that pin. Nothing else could depend on it.
+  pulled or wired that pin, or if it does so before the output ends. A change that comes later
+  marks nothing, as no page has the output last longer than here.
 - **Chip test:** measure the pulse on PF2 after a software reset and after a power-on.
 
 ### 46. A crystal without its pins

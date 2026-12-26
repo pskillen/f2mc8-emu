@@ -109,14 +109,8 @@ static void begin_reset(f2mc8 *m, const struct use *u, uint32_t cause, uint8_t *
     const struct ports *s = f2mc8_state(m, u);
     uint32_t n;
 
-    for (n = 0; n < PORTS; n++) {
+    for (n = 0; n < PORTS; n++)
         low[n] |= reset_output(m, s, cause, n);
-        if (low[n] & f2mc8_followed(m, n)) {
-            f2mc8_assume(m, ASSUME_RESET_OUTPUT);
-            if (!(sysc_after(s, cause) & SYSC_RSTEN))
-                f2mc8_assume(m, ASSUME_RESET_OUTPUT_H);
-        }
-    }
 }
 
 /* The core has released all pins already, pull-ups included, before the wait for a clock: p. 62. */
@@ -126,9 +120,18 @@ static void reset(f2mc8 *m, const struct use *u, uint32_t cause)
     uint32_t n;
 
     /* What the board does during the waits is still to come: the pin is let go after that. */
-    for (n = 0; n < PORTS; n++)
-        if (reset_output(m, s, cause, n))
-            f2mc8_book(m, u, 0, f2mc8_now(m));
+    for (n = 0; n < PORTS; n++) {
+        const uint8_t low = reset_output(m, s, cause, n);
+
+        if (low == 0)
+            continue;
+        f2mc8_book(m, u, 0, f2mc8_now(m));
+        if (low & f2mc8_followed(m, n)) {
+            f2mc8_assume(m, ASSUME_RESET_OUTPUT);
+            if (!(sysc_after(s, cause) & SYSC_RSTEN))
+                f2mc8_assume(m, ASSUME_RESET_OUTPUT_H);
+        }
+    }
     s->sysc = sysc_after(s, cause);
 
     for (n = 0; n < PORTS; n++)
