@@ -39,6 +39,7 @@ METHODS = {
     "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
                     "tests.test_time", "tests.test_pins", "tests.test_snapshots",
                     "tests.test_bench", "tests.test_ports", "tests.test_devices",
+                    "tests.test_ports_from_the_manual",
                     "tests.test_keypad", "tests.test_clock", "tests.test_clock_from_the_manual",
                     "tests.test_clocks_and_pins"],
 }
@@ -47,28 +48,44 @@ PROCESSOR = ("cases", "comparison")
 AROUND = ("other tests",)
 INSIDE = ("C tests",)
 
-# The tests most likely to catch a fault in a file, or the quickest of them, run first. This
-# only saves time: all others of the method follow, and a file or a test that isn't here
+# The tests most likely to catch a fault in a file, or the quickest of them. Each runs alone
+# before the method as a whole does. This only saves time: a file or a test that isn't here
 # loses nothing.
+CLOCK_TESTS = ("tests.test_clock_from_the_manual", "tests.test_clock")
 FIRST = {
     CPU: ("tests.test_running", "tests.test_time", "tests.test_pins", "tests.test_bench",
           "tests.test_devices"),
     MACHINE: ("tests.test_running", "tests.test_time"),
     HEADER: ("tests.test_time",),
     ACCESS: ("tests.test_time",),
-    CLOCK: ("tests.test_time", "tests.test_clock_from_the_manual", "tests.test_clock"),
+    CLOCK: ("tests.test_time", *CLOCK_TESTS),
     SCHED: ("tests.test_time", "tests.test_pins"),
     LEVELS: ("tests.test_time",),
     TEST_BLOCK: ("tests.test_pins",),
-    CHIP: ("tests.test_machine", "tests.test_ports"),
-    PORT: ("tests.test_ports",),
+    PORT: ("tests.test_ports_from_the_manual", "tests.test_ports"),
     PINS: ("tests.test_pins", "tests.test_ports"),
     SNAPSHOT: ("tests.test_snapshots",),
-    CLOCKS: ("tests.test_clock_from_the_manual", "tests.test_clock"),
-    RESETS: ("tests.test_clock_from_the_manual", "tests.test_clock"),
-    NVR: ("tests.test_clock_from_the_manual", "tests.test_clock"),
-    TBT: ("tests.test_clock_from_the_manual", "tests.test_clock"),
-    WDT: ("tests.test_clock_from_the_manual", "tests.test_clock"),
+    CLOCKS: CLOCK_TESTS,
+    RESETS: CLOCK_TESTS,
+    NVR: CLOCK_TESTS,
+    TBT: CLOCK_TESTS,
+    WDT: CLOCK_TESTS,
+}
+
+# Every other module of tests is in METHODS: one that is in neither stops the run.
+LEFT_OUT = {
+    "tests.test_arithmetic": "the processor, which has methods of its own",
+    "tests.test_asm": "the assembler, which is in Python",
+    "tests.test_case_format": "the format of the cases",
+    "tests.test_cases": "the processor",
+    "tests.test_docs": "the documentation",
+    "tests.test_f2mc8dasm": "the comparison with another disassembler",
+    "tests.test_faults": "this file",
+    "tests.test_images": "the reading of images, which is in Python",
+    "tests.test_instructions": "the processor, against the table in which faults are planted",
+    "tests.test_library": "the version and which library is loaded",
+    "tests.test_report": "the report, which is in Python",
+    "tests.test_second_model": "the comparison, which is a method itself",
 }
 
 
@@ -809,24 +826,21 @@ def c_tests_catch(names, library):
     return None
 
 
-def in_order(arguments, file):
-    """The arguments of a method, with the tests that FIRST has for the file before the others."""
-    first = [name for name in FIRST.get(file, ()) if name in arguments]
-    rest = [name for name in arguments if name not in first]
-    start = next((n for n, name in enumerate(rest) if name.startswith("tests.")), len(rest))
-    return rest[:start] + first + rest[start:]
+def runs(method, file=None):
+    """The arguments of each run of Python that a fault in the file goes through, in order.
 
-
-def catches(method, library, file=None):
-    """What `method` says against the library, or None if it has no objection.
-
-    file: where the fault is, which decides what runs first.
+    The tests that FIRST has for the file run one module at a time, then the whole method.
     """
-    if method in C_TESTS:
-        return c_tests_catch(C_TESTS[method], library)
+    whole = METHODS[method]
+    options = [name for name in whole if not name.startswith("tests.")]
+    return [[*options, name] for name in FIRST.get(file, ()) if name in whole] + [whole]
+
+
+def objection(method, arguments, library):
+    """What one run of `method` says against the library, or None."""
     try:
         result = subprocess.run(
-            [sys.executable, "-B", *in_order(METHODS[method], file)],
+            [sys.executable, "-B", *arguments],
             cwd=ROOT,
             env={**os.environ, "F2MC8_LIBRARY": str(library)},
             capture_output=True,
@@ -847,6 +861,50 @@ def catches(method, library, file=None):
     return text
 
 
+def catches(method, library, file):
+    """What `method` says against the library with a fault in the file, or None."""
+    if method in C_TESTS:
+        return c_tests_catch(C_TESTS[method], library)
+    for arguments in runs(method, file):
+        said = objection(method, arguments, library)
+        if said:
+            return said
+    return None
+
+
+def check_modules():
+    """Stop if a module of tests is neither in METHODS nor in LEFT_OUT."""
+    used = [".".join(name.split(".")[:2]) for arguments in METHODS.values() for name in arguments]
+    forgotten = [f"tests.{path.stem}" for path in sorted((ROOT / "tests").glob("test_*.py"))
+                 if f"tests.{path.stem}" not in (*used, *LEFT_OUT)]
+    if forgotten:
+        sys.exit(f"neither in METHODS nor in LEFT_OUT of tests/faults.py: {', '.join(forgotten)}")
+
+
+def check_without_a_fault(chosen, library):
+    """Stop unless every run that these faults go through passes against a sound library.
+
+    A run that fails anyway, such as that of a module which needs another one before it,
+    would seem to catch each fault.
+    """
+    needed = list(METHODS.items())
+    for number in chosen:
+        fault, methods = FAULTS[number - 1]
+        for method in methods:
+            if method in METHODS:
+                needed += [(method, arguments) for arguments in runs(method, fault.file)]
+    for n, (method, arguments) in enumerate(needed):
+        if (method, arguments) in needed[:n]:
+            continue
+        said = objection(method, arguments, library)
+        if said:
+            sys.exit(f"{method} fails without a fault, run as {' '.join(arguments)}:\n{said}")
+    for method, names in C_TESTS.items():
+        said = c_tests_catch(names, library)
+        if said:
+            sys.exit(f"{method} fails without a fault:\n{said}")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m tests.faults")
     parser.add_argument("--part", type=part_of, default=(1, 1), help="such as 1/2")
@@ -858,6 +916,7 @@ def main():
     if options.only is not None:
         chosen = [options.only]
 
+    check_modules()
     with tempfile.TemporaryDirectory(prefix="f2mc8-faults-") as folder:
         try_all(chosen, Path(folder), options.only is not None)
 
@@ -869,10 +928,7 @@ def try_all(chosen, folder, in_full):
     """
     sound = folder / "none"
     library = build(sound, c_tests=C_TESTS["C tests"])
-    for method in (*METHODS, *C_TESTS):
-        objection = catches(method, library)
-        if objection:
-            sys.exit(f"{method} fails without a fault:\n{objection}")
+    check_without_a_fault(chosen, library)
 
     survived, broken = [], []
     caught_by = dict.fromkeys((*METHODS, *C_TESTS), 0)

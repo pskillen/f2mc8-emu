@@ -101,7 +101,8 @@ Another 11 are about the order of stops in C, a rule for blocks or a table of th
 the C tests see.
 
 The tests most likely to catch a fault run first, so most faults are caught in a second or
-two. A fault counts as missed only after all the tests for its kind have passed.
+two. A fault counts as missed only after all the tests for its kind have passed. Before the
+first fault, each run of tests that the faults will go through must pass without one.
 
 ```sh
 make -j2 faults                             # all, in two halves
