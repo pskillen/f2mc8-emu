@@ -94,7 +94,7 @@ that leaves RP and DP as they were (both 9).
 A check that can't fail proves nothing. [`tests/faults.py`](../tests/faults.py) changes
 one thing in a copy of the C sources, builds it, and runs the checks against it. The
 instruction cases or the comparison must catch each fault in the processor. Another
-184 faults are in the parts that those two can't see: the run loop, stops, registers,
+190 faults are in the parts that those two can't see: the run loop, stops, registers,
 memory areas, ports, the log, time, events, requests, sleep, pins, snapshots, the bench, and
 the clocks and the watchdog, which have 45. The other tests must catch these.
 Another 61 are in the composite timers and in how a device answers them, and only the tests of the
@@ -153,8 +153,10 @@ as the first, byte for byte, both at once and after another 2,000 cycles.
 
 `tests/test_pins.py` has a table of all combinations of what the chip and the board can do to a
 pin. It also plays 120 random stories of blocks, board and devices with eight seeds each: up to the
-first stop or note about a pin without a level they must be the same. `tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same
-times on the [bench](bench.md), and compares registers, pins, requests and logs.
+first stop or note about a pin without a level they must be the same.
+
+`tests/test_bench.py` lets 150 random programs run, makes the same accesses at the same times on the
+[bench](bench.md), and compares registers, pins, requests and logs.
 
 `tests/test_clock.py` has the [clocks](clocks.md), the time-base timer, the watchdog, sleep and
 resets, with times that are worked out by hand from the manual's pages, to the picosecond. It
