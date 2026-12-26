@@ -335,11 +335,11 @@ def sender():
     ], RATE)
 
 
-def starts_a_program(machine):
-    """After a cut the chip has to start the old program or the new one, and take an update."""
+def starts_a_program(machine, programs=(OLD, NEW)):
+    """After a cut the chip has to start one of these programs, and take an update."""
     machine.run_for(ms=60)
     said = machine.serial("sio").sent(RATE, since=machine.reset_ps)
-    if said not in (OLD, NEW):
+    if said not in programs:
         raise AssertionError(f"the chip says {said}")
     machine.reset("pin")
     again = sender()
@@ -347,9 +347,20 @@ def starts_a_program(machine):
     again.finish(machine)
 
 
-def try_it(checks=True, points=40, cause="power-on", **settings):
-    """Cut or reset the chip at so many points of an update. Returns what the sweep has found."""
+def try_it(checks=True, points=40, cause="power-on", slot=b"B", **settings):
+    """Cut or reset the chip at so many points of an update. Returns what the sweep has found.
+
+    slot: the one that the update goes to. For A the chip gets another before it, which goes to B:
+    then both hold the new program, and the old one must not come back.
+    """
     machine = chip(checks)
+    programs = (OLD, NEW)
+    if slot == b"A":
+        before = sender()
+        before.attach(machine)
+        before.finish(machine)
+        machine.reset("pin")
+        programs = (NEW,)
     peer = sender()
     peer.attach(machine)
 
@@ -357,12 +368,13 @@ def try_it(checks=True, points=40, cause="power-on", **settings):
         peer.stop(machine)  # as if both had lost their power
         machine.reset(cause, unknown=unknown)
 
-    return sweep(machine, done=lambda machine: peer.done, check=starts_a_program, cut=cut,
-                 points=points, **settings)
+    return sweep(machine, done=lambda machine: peer.done, cut=cut, points=points,
+                 check=lambda machine: starts_a_program(machine, programs), **settings)
 
 
 def main():
-    print("With a CRC:", try_it())
+    for slot in SLOTS:
+        print(f"With a CRC, into slot {slot.decode()}:", try_it(slot=slot))
     print("Without:", try_it(checks=False))
 
 

@@ -6,8 +6,9 @@ each kind of [unknown byte](flash.md#power-cuts-and-resets). After each cut your
 has become of the chip.
 
 [`examples/update.py`](../examples/update.py) has a small boot loader that takes a program over a
-serial port into one of two slots, and `python3 -m examples.update` tries it, in about a minute. Then it
-does the same with a loader that has a mistake: it takes a program for whole before all of it has come.
+serial port into one of two slots, and `python3 -m examples.update` tries both slots, in about a
+minute. Then it does the same with a loader that has a mistake: it takes a program for whole before all of
+it has come.
 
 ```python
 from examples.update import chip, sender, starts_a_program
@@ -60,6 +61,9 @@ between two instructions of your program depends on the program, so a small chan
 
 ## What to keep in mind
 
+- **A sweep covers one update, from one state of the chip.** A loader with two slots takes other ways when it
+  writes the other slot, and a mistake there shows only in a sweep of its own. `examples/update.py` has
+  `try_it(slot=b"A")` for that.
 - **Only what is in a [snapshot](board.md#snapshots) goes back** after each cut: the machine and the devices
   attached to it. A list that `done` or `check` fills in doesn't.
 - `check` may attach something new to the machine, such as another `Peer`. It is taken off again.
