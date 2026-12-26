@@ -69,7 +69,8 @@ struct state {
     uint8_t left;                  /* so many bits of it */
     uint8_t sending;
     uint8_t scr, soe, ssr, escr;
-    uint8_t to_send, received;     /* TDR and RDR. The bit that goes first is the lowest */
+    uint8_t to_send, received;     /* TDR and RDR. The bit that goes first is the lowest. TDR
+                                      has all eight: the format counts when the byte begins */
     /* The frame that is being received */
     uint8_t place;                 /* 0: none. 1 is its start bit, and so on */
     uint8_t format;                /* the bits of SCR that it began with */
@@ -220,13 +221,14 @@ static bool sent_level(const struct state *s)
 static void begin_frame(f2mc8 *m, struct state *s)
 {
     const uint32_t length = length_of(s->scr);
+    const uint32_t data = s->to_send & ((1u << length) - 1);
     uint32_t ones = s->scr & ODD ? 1 : 0, n;
 
     s->left = (uint8_t)(1 + length);
-    s->frame = (uint16_t)(s->to_send << 1);
+    s->frame = (uint16_t)(data << 1);
     if (s->scr & PEN) {
         for (n = 0; n < length; n++)
-            ones += s->to_send >> n & 1;
+            ones += data >> n & 1;
         s->frame |= (uint16_t)((ones & 1) << s->left++);
     }
     s->frame |= (uint16_t)(3u << s->left);
@@ -565,7 +567,7 @@ static void write(f2mc8 *m, const struct use *u, struct work *w, uint32_t reg, u
     case LINUART_DATA:
         if (!(s->ssr & TDRE))
             f2mc8_assume(m, ASSUME_DISTURBED);
-        s->to_send = in_order(s, value);
+        s->to_send = in_order(s, value) | (value & (uint8_t)(0xFFu << length_of(s->scr)));
         s->ssr &= (uint8_t)~TDRE;
         break;
     case LINUART_ESCR:                 /* unused in this mode, but for LBD they are kept: p. 235 */

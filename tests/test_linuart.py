@@ -757,6 +757,33 @@ class DisturbedTest(unittest.TestCase):
         bench.idle(3000)
         self.assertEqual((bench.pin("P03").output, bench.read("SSR")), (1, TDRE | RIE | TIE))
 
+    def test_a_byte_waits_with_all_its_bits(self):
+        """P. 224 and 251: with seven bits, bit 7 isn't used, and no more than that. So it isn't in
+        the parity either, and it is there if the length has changed before the byte begins."""
+        for order in (0, MSB_FIRST):
+            for before, after, bits, parity in (
+                (EIGHT, PEN, 7, "even"), (EIGHT, PEN | ODD, 7, "odd"), (0, EIGHT, 8, None),
+                (0, EIGHT | PEN, 8, "even"),
+            ):
+                for byte in (0x83, 0xA5):
+                    bench = fast(99, before | TXE)
+                    bench.write("SSR", order)
+                    bench.machine.record_pins("P03")
+                    bench.write("TDR", byte)
+                    bench.write("SCR", after | TXE)
+                    start = bench.time_ps + 100 * CYCLE
+                    bench.idle(1300)
+                    # BDS swaps the bits of the length at the write: p. 249. Bit 7 is the last then.
+                    data = [byte >> n & 1 for n in range(8)]
+                    if order:
+                        data = data[::-1] if before else [*data[6::-1], data[7]]
+                    sent = levels_of(sum(one << n for n, one in enumerate(data)), bits=bits,
+                                     parity=parity)
+                    with self.subTest(order=order, before=before, after=after, byte=byte):
+                        self.assertEqual(log_of(bench.machine),
+                                         edges_of(sent, start, 100 * CYCLE))
+                        self.assertEqual(bench.machine.assumed[DISTURBED], 1)
+
     def test_another_format(self):
         """A byte keeps the format that it began with."""
         bench, start = self.sending(byte=0xF0)
