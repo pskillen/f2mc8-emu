@@ -465,15 +465,19 @@ static bool may_fetch(const f2mc8 *m, struct work *w, uint16_t addr)
     return false;
 }
 
-static bool fetch(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
+static bool fetch_slowly(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
 {
-    if (m->info[addr] & MAY_FETCH) {
-        *byte = m->mem[addr];
-        return true;
-    }
     if (!may_fetch(m, w, addr))
         return false;
     *byte = f2mc8_peek_special(m, addr, false);
+    return true;
+}
+
+static inline bool fetch(const f2mc8 *m, struct work *w, uint16_t addr, uint8_t *byte)
+{
+    if (!(m->info[addr] & MAY_FETCH))
+        return fetch_slowly(m, w, addr, byte);
+    *byte = m->mem[addr];
     return true;
 }
 
