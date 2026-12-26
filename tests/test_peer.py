@@ -387,6 +387,32 @@ class PeerTest(unittest.TestCase):
         b = peer.received[1]
         self.assertEqual(b.end_ps - b.time_ps, 11 * 2 * BIT)
 
+    def test_another_rate_without_a_gap(self):
+        # 0.98: the chip's next byte begins before the end of the last one is due.
+        for chip in (0.98, 1, 1.02):
+            with self.subTest(chip):
+                bench, fast = quiet_bench(), Format(5_000, bits=7, parity="odd")
+                peer = Peer("sio", [
+                    Expect(b"ab"), Rate(fast), Expect(b"c"), Rate(BAUD), Expect(b"d"),
+                ], BAUD)
+                peer.attach(bench.machine)
+                slow = Format(BAUD / chip)
+                chip_sends(bench, b"ab", format=slow)
+                chip_sends(bench, b"c", format=fast)
+                chip_sends(bench, b"d", format=slow)
+                bench.idle(200)
+                self.assertTrue(peer.done, peer.waiting)
+                self.assertEqual(bytes(frame.value for frame in peer.received), b"abcd")
+
+    def test_a_byte_from_before_the_rate_changed_is_kept(self):
+        bench, fast = quiet_bench(), Format(5_000)
+        peer = Peer("sio", [Pause(6), Rate(fast), Expect(b"ab")], BAUD)
+        peer.attach(bench.machine)
+        chip_sends(bench, b"a", Gap(10))
+        chip_sends(bench, b"b", format=fast)
+        bench.idle(20)
+        self.assertTrue(peer.done, peer.waiting)
+
     def test_trouble_that_the_script_makes(self):
         m, peer = echo(), Peer("sio", [Send([BadStop(0x41), Break(), Gap(5), 0x42])], BAUD)
         peer.attach(m)

@@ -7,8 +7,10 @@ all rates are 2,500 baud, 100 cycles a bit, which both baud rate generators can 
 
 import itertools
 import unittest
+from fractions import Fraction
 
-from f2mc8emu import BadParity, BadStop, Break, Cut, Format
+from f2mc8emu import BadParity, BadStop, Break, Cut, Expect, Format, Machine, Peer
+from f2mc8emu.asm import assemble
 from f2mc8emu.testing import Bench
 
 CYCLE = 4_000_000
@@ -219,6 +221,32 @@ class UartTests:
 
 class UartSioTest(UartTests, unittest.TestCase):
     port = UartSio
+
+    def test_bits_that_are_shorter_than_an_instruction(self):
+        """DIVU takes 17 cycles, and here a bit has 8 and more."""
+        for reload in (2, 3, 4, 5):
+            with self.subTest(reload):
+                m = Machine(image=assemble(f"""
+        .org 0x9000
+start:  MOV 0x56, #0x0C         ; SMC10: 8 bits, no parity, 1 stop bit
+        MOV A, #{reload}
+        MOV 0x0FBF, A           ; BRSR0
+        MOV A, #0x04
+        MOV 0x0FBE, A           ; PSSR0
+        MOV 0x57, #0x78         ; SMC20
+loop:   MOVW A, #1000
+        MOVW A, #7
+        DIVU A
+        BBC 0x58:0, loop        ; SSR0: until TDR0 is empty
+        MOV 0x59, #0x55
+        JMP loop
+        .org 0xFFFD
+        .db 0
+        .dw start
+"""))
+                peer = Peer("sio", [Expect(b"\x55" * 20)], Fraction(250_000, 4 * reload))
+                peer.attach(m)
+                peer.finish(m, 100)
 
 
 class LinUartTest(UartTests, unittest.TestCase):

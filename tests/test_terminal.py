@@ -7,7 +7,7 @@ import unittest
 from examples import terminal
 from examples.keypad import Keypad
 from examples.terminal import COLUMNS, LABELS, RATES, ROWS, program
-from f2mc8emu import Answer, Break, Cut, Expect, Machine, Pause, Peer, Send, StopError
+from f2mc8emu import Answer, Break, Cut, Expect, Machine, Pause, Peer, Rate, Send, StopError
 
 MS = 10**9
 
@@ -113,6 +113,17 @@ class TerminalTest(unittest.TestCase):
                 wrong.append(number)
             m.restore(there)
         self.assertEqual(wrong, [])
+
+    def test_the_same_rate_again_without_a_gap(self):
+        rate = RATES["sio"]
+        for number in range(60):
+            m = Machine(image=program(["sio"]))
+            peer = Peer("sio", [
+                Send(b"abcd", after_ms=5 + number * 0.0137), Expect(b"A"), Rate(rate),
+                Expect(b"BCD"),
+            ], rate)
+            peer.attach(m)
+            peer.finish(m)
 
     def test_the_watchdog_waits_for_its_food(self):
         """MN702-00009 p. 104 and 107: 2^16 to 2^17 cycles of 100 kHz, 655 to 1,311 ms."""

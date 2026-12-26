@@ -181,7 +181,7 @@ b'ABCcba\xd8'
 | `Expect(data, within_ms=1000)` | waits for just these bytes. Another one in their place, or a bad frame, is an error |
 | `Answer(count, function, after_ms=0, within_ms=1000)` | waits for so many bytes, calls `function` with them, and sends what it returns, if it isn't `None`. With 9 data bits it gets a list of numbers |
 | `Pause(ms)` | lets time pass |
-| `Rate(baud)` | goes on at another rate or in another format, in both directions |
+| `Rate(baud)` | goes on at another rate or in another format, in both directions, also if the chip sends on without a gap. A byte from the chip that isn't complete at that time is read in the new format, from its beginning |
 
 - **Each step begins at the exact time at which the one before ended.** For `Send` and for received
   bytes that is the end of the last stop bit. So `after_ms` counts from there, and not from when the

@@ -505,13 +505,12 @@ class _Follower(Device):
         machine.serial(self.port)
         machine.attach(self, output)
         self._alarms = set()  # the times for which `at` has been asked
-        self._listen(machine, format)
-
-    def _listen(self, machine, format):
-        self._decoder = Decoder(format, machine.pin(PORTS[self.port][1]).output)
+        self._decoder = Decoder(format, machine.pin(output).output)
         self._decoder.until(machine.time_ps)
 
     def on_pin(self, machine, change):
+        # The same instruction may have made more changes. So nothing is known about the time after
+        # this one before `_alarm`, which comes when all have been told.
         self._go_on(machine, self._decoder.feed(change.time_ps, change.level))
 
     def _alarm(self, machine):
@@ -588,6 +587,8 @@ class Peer(_Follower):
         self._read = 0  # how many of `received` the steps have taken
         self._clock = 0  # when the last step ended or will end
         self._since = None  # when the wait of this step began
+        # What the chip has done to its output, (time_ps, level), for a Rate to begin with
+        self._seen = []
 
     def _check(self):
         """Find a mistake in the script when it is given, not in the middle of a run."""
@@ -619,7 +620,17 @@ class Peer(_Follower):
     def attach(self, machine):
         self._follow(machine, self.format)
         self._clock = machine.time_ps
-        self._go_on(machine, [])
+        self._seen.append((machine.time_ps, machine.pin(PORTS[self.port][1]).output))
+        self._go_on(machine, [], settled=True)
+
+    def on_pin(self, machine, change):
+        if any(isinstance(step, Rate) for step in self.script[self._step:]):
+            self._seen.append((change.time_ps, change.level))
+        super().on_pin(machine, change)
+
+    def _alarm(self, machine):
+        self._alarms = {time_ps for time_ps in self._alarms if time_ps > machine.time_ps}
+        self._go_on(machine, [], settled=True)
 
     def save(self):
         # Not the script, as a copy of a function in it could act on a copy of its object.
@@ -659,27 +670,33 @@ class Peer(_Follower):
         since = self._clock if self._since is None else self._since
         return text + f"for {wanted} since {in_ms(since)}, and has got {got}"
 
-    def _go_on(self, machine, frames):
-        """Take the steps that can be taken now, and ask to be called for the next one."""
+    def _go_on(self, machine, frames, settled=False):
+        """Take the steps that can be taken now, and ask to be called for the next one.
+
+        settled: all that the chip has done up to now has been told.
+        """
         now = machine.time_ps
         self.received += frames
-        self.received += self._decoder.until(now)
-        while not self.failure and self._step < len(self.script) and self._take(machine, now):
+        if settled:
+            self.received += self._decoder.until(now)
+        while (not self.failure and self._step < len(self.script)
+               and self._take(machine, now, settled)):
             self._step += 1
             self._since = None
         times = []
         if self._step == len(self.script) and not self.done:
             self.done = now >= self._clock
-            times.append(self._clock)
+            if not self.done:
+                times.append(self._clock)
         elif not self.done and not self.failure:
             step = self.script[self._step]
             if isinstance(step, Rate):
                 times.append(self._clock)
             elif step.within_ms is not None:
                 times.append(self._since + _ps(step.within_ms))
-        self._wake(machine, *(time_ps for time_ps in times if time_ps > now))
+        self._wake(machine, *times)
 
-    def _take(self, machine, now):
+    def _take(self, machine, now, settled):
         """Take one step. False if it has to wait."""
         match self.script[self._step]:
             case Send(data, after_ms):
@@ -689,14 +706,15 @@ class Peer(_Follower):
             case Rate(baud):
                 if now < self._clock:
                     return False
-                self.format = _format(baud)
-                self._listen(machine, self.format)
+                self._read_again(_format(baud))
+                if settled:
+                    self.received += self._decoder.until(now)
             case Expect(data, within_ms):
                 values = _values(data, self.format)
-                frames = self._next(now, len(values), within_ms, values)
+                frames = self._next(now, settled, len(values), within_ms, values)
                 return frames is not None
             case Answer(count, function, after_ms, within_ms):
-                frames = self._next(now, count, within_ms)
+                frames = self._next(now, settled, count, within_ms)
                 if frames is None:
                     return False
                 values = [frame.value for frame in frames]
@@ -711,7 +729,28 @@ class Peer(_Follower):
         self._clock = line.send(
             machine, self.format.encode(data), self.format.duration_ps(data), start)
 
-    def _next(self, now, count, within_ms, values=None):
+    def _read_again(self, format):
+        """From now on in this format, and with it what the chip has sent since its last whole byte.
+
+        The step's end may be over by an instruction, and a chip whose rate is a bit higher begins
+        its next byte before that end. So it is from the middle of that byte's last stop bit.
+        """
+        half_a_bit = floor(self.format.bit_ps / 2)
+        self.format = format
+        end = self._clock - half_a_bit
+        while len(self.received) > self._read and self.received[-1].time_ps >= end:
+            self.received.pop()
+        begin = self._seen[0][0]
+        if self.received:
+            begin = max(begin, self.received[-1].end_ps - half_a_bit)
+        first = bisect.bisect_left(self._seen, begin, key=lambda change: change[0])
+        self._decoder = Decoder(self.format, self._seen[max(first - 1, 0)][1])
+        self._decoder.until(begin)
+        for change in self._seen[first:]:
+            self.received += self._decoder.feed(*change)
+        del self._seen[:max(first - 1, 0)]
+
+    def _next(self, now, settled, count, within_ms, values=None):
         """The next frames from the chip, or None if there aren't so many yet."""
         if self._since is None:
             self._since = max(self._clock, now)
@@ -723,7 +762,7 @@ class Peer(_Follower):
             self._read += count
             self._clock = max(self._clock, frames[-1].end_ps)
             return frames
-        if within_ms is not None and now >= self._since + _ps(within_ms):
+        if settled and within_ms is not None and now >= self._since + _ps(within_ms):
             self._fail(f"{self.waiting}, after {within_ms} ms")
         return None
 
