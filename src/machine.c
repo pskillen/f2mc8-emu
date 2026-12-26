@@ -165,7 +165,7 @@ int f2mc8_create(const char *chip, uint64_t seed, f2mc8 **out)
     m->at_level[3] = (1u << REQUESTS) - 1;
     m->parts = 1;
     m->event_ps = NEVER;
-    m->pins.floated = m->pins.moved_first = NO_PIN;
+    m->pins.moved_first = NO_PIN;
     memset(m->due, 0xFF, sizeof m->due);
     m->next_due = NEVER;
     m->reset_asked = m->reset_untold = NO_RESET;
