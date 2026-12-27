@@ -36,6 +36,11 @@ class FlashBench(Bench):
         for addr, value in writes:
             self.write(addr, value, **more)
 
+    def clear(self):
+        """Clear RDYIRQ, and send the reset command without which no command follows that."""
+        self.write("FSR", WRE)
+        self.write(0x8000, 0xF0)
+
     def program(self, addr, value, bank=None, **more):
         bank = addr & 0xF000 if bank is None else bank
         self.give((bank | 0xAAA, 0xAA), (bank | 0x554, 0x55), (bank | 0xAAA, 0xA0),
@@ -143,7 +148,7 @@ class ProgrammingTest(unittest.TestCase):
         bench = FlashBench()
         bench.program(0x9000, 0xF5)
         bench.wait()
-        bench.write("FSR", WRE)
+        bench.clear()
         bench.program(0x9000, 0x35)
         bench.wait()
         self.assertEqual(bench.read(0x9000), 0x35)
@@ -153,7 +158,8 @@ class ProgrammingTest(unittest.TestCase):
         bench = FlashBench()
         bench.program(0x9000, 0xF0)
         bench.wait()
-        bench.give(("FSR2", 0x20), ("FSR", WRE))  # PTIEN
+        bench.give(("FSR2", 0x20))  # PTIEN
+        bench.clear()
         bench.program(0x9000, 0x3F)
         bench.idle(ms=0.271)
         self.assertEqual((bench.read(0x9000) & 0x20, bench.read("FSR3")), (0, 0x02))
@@ -182,13 +188,13 @@ class ProgrammingTest(unittest.TestCase):
         for n in range(3):
             bench.give((0x8000, 0xA0), (0x9000 + n, n))
             bench.wait()
-            bench.write("FSR", WRE)
+            bench.clear()
         self.assertEqual(bench.peek(0x9000, 3), b"\x00\x01\x02")
         with self.assertRaisesRegex(StopError, "flash-command"):
             bench.write(0x8AAA, 0xAA)
         bench.give((0x8000, 0xF0), (0x8000, 0xA0), (0x9002, 0))  # F0 doesn't leave it
         bench.wait()
-        bench.write("FSR", WRE)
+        bench.clear()
         self.assertEqual(bench.peek(0x9002), b"\x00")
         bench.give((0x8000, 0x90), (0x8000, 0x00))
         with self.assertRaisesRegex(StopError, "flash-command"):
@@ -414,7 +420,7 @@ class CommandsTest(unittest.TestCase):
         bench = FlashBench(image={**START, 0x9000: b"\0"})
         bench.program(0xFFFC, 0x01)
         bench.wait()
-        bench.write("FSR", WRE)
+        bench.clear()
         bench.give((0x8AAA, 0xAA), (0x8554, 0x55), (0x8AAA, 0xA0))
         self.check(bench, "flash-ignored", 4, 0x9001, 0x00)
         self.assertIn("flash protected by 01 at fffc", bench.m.report().settings)
@@ -488,16 +494,51 @@ class RegistersTest(unittest.TestCase):
         self.assertEqual(bench.read("FSR"), RDY)
         self.assertEqual(bench.m.assumed[52], 1)
 
-    def test_a_command_after_a_cleared_flag(self):
-        for reset_command, relied in ((False, True), (True, False)):
-            bench = FlashBench()
-            bench.program(0x9000, 0)
-            bench.wait()
-            bench.write("FSR", WRE)
-            if reset_command:
-                bench.write(0x8000, 0xF0)
-            bench.program(0x9001, 0)
-            self.assertEqual(54 in bench.m.assumed, relied)
+    def test_a_command_after_a_cleared_flag_is_ignored(self):
+        """p. 563, 566, 572: any of the four flags, until a reset command."""
+        for name, value, chip in (("FSR", WRE, False), ("FSR2", 0, False), ("FSR2", 0, True),
+                                  ("FSR4", 0, "all")):
+            with self.subTest(name=name, erase=chip):
+                bench = FlashBench()
+                if chip == "all":
+                    bench.unlock_erase(UPPER)
+                    bench.write(0x8AAA, 0x10)
+                elif chip:
+                    bench.erase(0x1000)
+                else:
+                    bench.program(0x9000, 0)
+                bench.wait()
+                self.assertNotIn(54, bench.m.assumed)
+                bench.write(name, value)
+                with self.assertRaises(StopError) as caught:
+                    bench.program(0x9001, 0)
+                self.assertEqual((caught.exception.stop.reason, caught.exception.stop.detail),
+                                 ("flash-ignored", 5))
+                self.assertRegex(str(caught.exception), "no reset command, F0")
+                bench.m.note("flash-ignored")  # to end the command, which the stop left open
+                bench.write(0x9001, 0)
+                bench.clear()
+                bench.program(0x9001, 0)
+                bench.wait()
+                self.assertEqual(bench.peek(0x9001), b"\x00")
+
+    def test_a_noted_command_after_a_cleared_flag_does_nothing(self):
+        bench = FlashBench()
+        bench.program(0x9000, 0)
+        bench.wait()
+        bench.write("FSR", WRE)
+        bench.m.note("flash-ignored")
+        bench.program(0x9001, 0)
+        bench.idle(ms=1)
+        self.assertEqual((bench.peek(0x9001), bench.read("FSR")), (b"\xff", RDY | WRE))
+        self.assertEqual(bench.m.assumed[54], 1)
+
+    def test_a_flag_that_is_already_0_is_not_cleared(self):
+        bench = FlashBench()
+        bench.give(("FSR2", 0), ("FSR", WRE), ("FSR4", 0))
+        bench.program(0x9000, 0)
+        bench.wait()
+        self.assertEqual(bench.peek(0x9000), b"\x00")
 
 
 class SwapTest(unittest.TestCase):
@@ -540,6 +581,7 @@ class SwapTest(unittest.TestCase):
         bench.write("FSR", WRE)
         self.assertEqual(bench.peek(0x1900) + bench.peek(0xF900), b"\x5a\xff")
         bench.write("FSR", WRE | SSEN)
+        bench.write(0x8000, 0xF0)
         bench.program(0x9000, 0)
         self.assertNotEqual(bench.read(0x1800), bench.read(0x1800))
         self.assertEqual(bench.read(0xF800), 0x11)
@@ -757,12 +799,12 @@ class StartTest(unittest.TestCase):
         bench = FlashBench()
         bench.erase(0x8000)
         bench.wait()
-        bench.write("FSR", WRE)
+        bench.clear()
         for addr, value in ((0xFFFD, 0), (0xFFFE, 0x80), (0xFFFF, 0), (0xFFBE, 0xA5),
                             (0xFFBF, 0x96), (0x8000, 0)):
             bench.program(addr, value)
             bench.wait()
-            bench.write("FSR", WRE)
+            bench.clear()
         whole = bench.m.snapshot()
         bench.m.power_cut()
         self.assertFalse(bench.m.started)
@@ -776,7 +818,7 @@ class StartTest(unittest.TestCase):
         for addr, value in ((0xFFBC, 0x14), (0xFFBD, 0x10)):
             bench.program(addr, value)
             bench.wait()
-            bench.write("FSR", WRE)
+            bench.clear()
         bench.m.power_cut()
         self.assertTrue(bench.m.started)
         self.assertNotIn(57, bench.m.assumed)
@@ -786,12 +828,12 @@ class StartTest(unittest.TestCase):
         bench = FlashBench(coarse_step_hz=100_000, fine_step_hz=10_000)
         bench.erase(0x8000)
         bench.wait()
-        bench.write("FSR", WRE)
+        bench.clear()
         for addr, value in ((0xFFBC, 0x15), (0xFFBD, 0x0E), (0xFFBE, 0xA5), (0xFFBF, 0x96),
                             (0xFFFD, 0), (0xFFFE, 0x80), (0xFFFF, 0)):
             bench.program(addr, value)
             bench.wait()
-            bench.write("FSR", WRE)
+            bench.clear()
         bench.m.power_cut()
         self.assertEqual((bench.read("CRTH"), bench.read("CRTL")), (0x15, 0x0E))
         begun = bench.time_ps
@@ -804,12 +846,12 @@ class StartTest(unittest.TestCase):
         bench = FlashBench()
         bench.erase(0x8000)
         bench.wait()
-        bench.write("FSR", WRE)
+        bench.clear()
         for addr, value in ((0xFFBC, 0x14), (0xFFBD, 0x10), (0xFFFD, 0), (0xFFFE, 0x80),
                             (0xFFFF, 0)):
             bench.program(addr, value)
             bench.wait()
-            bench.write("FSR", WRE)
+            bench.clear()
         bench.m.power_cut()
         self.assertIn("watchdog started by hardware (ffff at ffbe)", bench.m.report().settings)
         with self.assertRaisesRegex(StopError, "the watchdog reset the chip"):
@@ -832,7 +874,7 @@ class LogTest(unittest.TestCase):
         bench.program(0x9000, 0x12)
         begun = bench.time_ps
         bench.wait()
-        bench.write("FSR", WRE)
+        bench.clear()
         bench.program(0x9001, 0x34)
         bench.idle(ms=1)
         bench.write(0x9000, 0xF0)

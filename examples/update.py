@@ -322,7 +322,8 @@ def chip(checks=True, **settings):
     count, *program, high, low = package(SLOTS[b"A"], OLD)
     slot = bytes([1, count, high, low, *program])
     loader = assemble(LOADER + (CHECK if checks else NO_CHECK))
-    machine = Machine(image={**loader, SLOTS[b"A"]: slot}, **settings)
+    # strict: stop at what a chip may refuse, so that a test of the loader hears of it
+    machine = Machine(image={**loader, SLOTS[b"A"]: slot}, **{"strict": True, **settings})
     machine.serial("sio")
     return machine
 

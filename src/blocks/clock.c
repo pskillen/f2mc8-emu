@@ -303,6 +303,10 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
         if (((value ^ s->rate) & MPMC) &&
             ((s->enabled & BIT(PLL_CLOCK)) || is_mode(s, MODE_PLL)))
             return refuse(w, F2MC8_STOP_RESERVED_SETTING, (value ^ s->rate) & MPMC);
+        /* p. 29 forbids writing the rate at all there, also the one that it has */
+        if ((s->wanted == MODE_PLL || is_mode(s, MODE_PLL)) &&
+            f2mc8_breaks(m, w, F2MC8_STRICT_PLLC_IN_PLL_MODE))
+            return false;
         break;
     case CLOCK_SYCC:
         if (f2mc8_flash_is_busy(m) && (value & SCS) >> SCS_SHIFT != s->wanted)

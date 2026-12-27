@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+From the first real use of the model: a loader that had written SWRE0 before it set WRE passed every
+test.
+
+**A program that ran under 0.2.0 can now stop:**
+
+- **A command after a job's flag was cleared is ignored** (`flash-ignored`), as MN702-00009 p. 563,
+  566 and 572 say, unless the reset command F0 came in between. 0.2.0 took the command. Send F0 after
+  you clear RDYIRQ, PGMEND, ERSEND or CEREND. A byte written to FSR with bit 5 at 0, such as
+  `MOV FSR,#0x02` after a job, clears RDYIRQ; `SETB` and `CLRB` on WRE don't.
+  [Assumption 54](docs/assumptions.md) says so now.
+- A job that gives up sets PGMTO two machine clocks after HANG and DQ5, not with them (p. 574), and
+  a failed erase sets ERSTO or CERTO the same way.
+
+New:
+
+- **[Strict rules](docs/flash.md#strict-rules)**, off by default: `Machine(strict=True)` stops a run at
+  what the manual forbids or leaves doubtful, with the new reason `strict`.
+- **`Machine.fail_flash`** makes the next write or erase fail, so that a loader's error path can be
+  tried. An erase that hangs shows SERS or CERS with HANG in FSR3.
+- The assumptions 58 to 60.
+
+In C: the option `F2MC8_OPT_STRICT`, the reason `F2MC8_STOP_STRICT`, the detail
+`F2MC8_FLASH_FLAG_CLEARED`, and `f2mc8_fail_flash`.
+
 ## 0.2.0 (2026-12-26)
 
 Version 0.1.0 could test single routines. This one runs small whole programs, from their reset on. The chip

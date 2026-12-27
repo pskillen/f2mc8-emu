@@ -20,6 +20,14 @@ bool f2mc8_stops(const f2mc8 *m, struct work *w, uint32_t reason)
     return true;
 }
 
+bool f2mc8_breaks(const f2mc8 *m, struct work *w, uint32_t rule)
+{
+    if (!(m->strict >> (rule - 1) & 1) || !f2mc8_stops(m, w, F2MC8_STOP_STRICT))
+        return false;
+    w->detail = rule;
+    return true;
+}
+
 /* ---- May it happen? ---- */
 
 static const struct io_register *register_at(const f2mc8 *m, uint16_t addr)
@@ -259,6 +267,22 @@ int f2mc8_log_flash(f2mc8 *m, uint32_t on)
     if (m->chip == NULL)
         return F2MC8_E_UNSUPPORTED;
     m->flash_logged = on != 0;
+    return F2MC8_OK;
+}
+
+int f2mc8_fail_flash(f2mc8 *m, uint32_t what, uint32_t addr)
+{
+    if (m == NULL || what > F2MC8_FAIL_ERASE)
+        return F2MC8_E_ARG;
+    if (m->chip == NULL || m->flash_use == NO_USE)
+        return F2MC8_E_UNSUPPORTED;
+    if (what == F2MC8_FAIL_NONE) {
+        m->fail_program = m->fail_erase = 0;
+        return F2MC8_OK;
+    }
+    if (addr != F2MC8_ANY_ADDRESS && (addr > 0xFFFF || (m->info[addr] & F2MC8_MEM_KIND) != F2MC8_MEM_FLASH))
+        return F2MC8_E_MEMORY;
+    *(what == F2MC8_FAIL_PROGRAM ? &m->fail_program : &m->fail_erase) = addr + 1;
     return F2MC8_OK;
 }
 

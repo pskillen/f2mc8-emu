@@ -68,6 +68,7 @@
 #define MS 1000000000u
 #define WINDOW (35u * US)          /* in which more sectors can be named, p. 554 */
 #define LONGEST_PROGRAM (272u * US)
+#define CONTINUOUS 100u            /* machine cycles between two writes of a command, assumption 59 */
 
 /* How far a sequence of commands has come. */
 enum step {
@@ -97,6 +98,9 @@ struct state {
     uint8_t fsr2, fsr, fsr4;       /* fsr without RDY */
     uint8_t enabled, locked;       /* SWRE0, and its bits that were written 0 */
     uint8_t cleared;               /* a flag was cleared after a job, and no reset command came since */
+    uint8_t fails;                 /* the job was made to fail */
+    uint64_t wrote;                /* the machine cycle of the last write of a command, */
+    uint64_t interrupts;           /* and how many interrupts had been taken by then */
 };
 
 static const struct use *use_of(const f2mc8 *m)
@@ -328,6 +332,24 @@ static uint64_t erase_time(f2mc8 *m, uint32_t sectors)
     return time;
 }
 
+/* The time of an erase that is about to start, of the sectors in s: the longest if it was made to fail. */
+static uint64_t start_erase(f2mc8 *m, struct state *s)
+{
+    const uint32_t want = m->fail_erase;
+    const uint8_t usual = m->flash_time;
+    uint64_t time;
+
+    s->fails = want == F2MC8_ANY_ADDRESS + 1 ||
+               (want != 0 && (s->sectors & sector_of(m, place(m, want - 1))) != 0);
+    if (s->fails) {
+        m->fail_erase = 0;
+        m->flash_time = F2MC8_FLASH_SLOWEST;
+    }
+    time = erase_time(m, s->sectors);
+    m->flash_time = usual;
+    return time;
+}
+
 static void begin_job(f2mc8 *m, const struct use *u, struct state *s, enum job job, uint32_t banks,
                       uint64_t time)
 {
@@ -337,10 +359,8 @@ static void begin_job(f2mc8 *m, const struct use *u, struct state *s, enum job j
     s->shows = (uint8_t)banks;
     s->ends = f2mc8_now(m) + time;
     s->step = s->bypass ? BYPASS : READY;
+    s->fails = 0;
     m->flash_busy = true;
-    if (s->cleared)
-        f2mc8_assume(m, ASSUME_FLAGS_CLEARED);
-    s->cleared = 0;
     open_banks(m, banks, false);
     f2mc8_book(m, u, SLOT_BEGIN, f2mc8_edge_time(m, MCLK, f2mc8_edges(m, MCLK, f2mc8_now(m)) + 2));
     f2mc8_book(m, u, SLOT_END, s->ends);
@@ -360,14 +380,20 @@ static void leave_job(f2mc8 *m, struct state *s)
 static void begin_program(f2mc8 *m, const struct use *u, struct state *s, uint16_t addr, uint8_t value)
 {
     const bool possible = (value & ~m->mem[addr]) == 0;
+    bool fails;
 
     s->address = place(m, addr);
     if (s->address != addr)
         f2mc8_assume(m, ASSUME_SWAPPED_ADDRESS);
     s->value = value;
     s->sectors = 0;
+    fails = m->fail_program == F2MC8_ANY_ADDRESS + 1 || m->fail_program == addr + 1u;
     begin_job(m, u, s, A_PROGRAM, banks_of(sector_of(m, s->address)),
-              possible ? program_time(m) : LONGEST_PROGRAM);
+              possible && !fails ? program_time(m) : LONGEST_PROGRAM);
+    if (fails) {
+        s->fails = 1;
+        m->fail_program = 0;
+    }
     tell_log(m, F2MC8_FLASH_PROGRAMS, s->address, value);
 }
 
@@ -400,19 +426,78 @@ static void erase_sectors(f2mc8 *m, const struct state *s)
     m->flash_erased |= s->sectors;
 }
 
+/* What a job that didn't get to its end leaves: nobody knows, assumptions 52 and 60. */
+static void spoil(f2mc8 *m, const struct state *s, uint32_t job)
+{
+    const uint32_t kind = m->unknown_kind;
+    uint32_t n, addr;
+
+    m->chance = f2mc8_next_random(&m->random);
+    if (job == A_PROGRAM) {
+        const uint16_t at = place(m, s->address);
+
+        forget(m, at, kind, m->mem[at] & s->value, true);
+        return;
+    }
+    for (n = 0; n < 3; n++) {
+        const struct area area = area_of(m, SA(n));
+
+        for (addr = area.first; (s->sectors & SA(n)) && addr <= area.last; addr++)
+            forget(m, place(m, addr), kind, 0xFF, false);
+    }
+    if (kind != F2MC8_UNKNOWN_OLD)
+        m->flash_erased |= s->sectors;
+}
+
+/*
+ * The job hangs until a reset command. HANG goes up now, and the flag of the failure a little
+ * later, as the drawings on p. 574-576 have it: assumption 58.
+ */
+static void give_up(f2mc8 *m, const struct use *u, struct state *s, uint64_t due_ps)
+{
+    const uint32_t job = s->job;
+
+    s->hung = 1;
+    s->low = 1;                    /* a very slow machine clock can be behind */
+    s->fsr2 &= (uint8_t)~(job == A_PROGRAM ? PGMEND : job == AN_ERASE ? ERSEND : 0);
+    if (job == A_CHIP_ERASE)
+        s->fsr4 &= (uint8_t)~CEREND;
+    look_at_requests(m, u, s);
+    f2mc8_book(m, u, SLOT_BEGIN, f2mc8_edge_time(m, MCLK, f2mc8_edges(m, MCLK, due_ps) + 2));
+    tell_log(m, F2MC8_FLASH_GAVE_UP, job == A_PROGRAM ? s->address : 0,
+             job == A_PROGRAM ? s->value : s->sectors);
+}
+
 static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
 {
     struct state *s = f2mc8_state(m, u);
     const uint32_t job = s->job;
 
     if (slot == SLOT_BEGIN) {
-        s->low = 1;
+        if (!s->hung) {
+            s->low = 1;
+            return;
+        }
+        if (job == A_PROGRAM)
+            s->fsr2 |= PGMTO;
+        else if (job == A_CHIP_ERASE)
+            s->fsr4 |= CERTO;
+        else
+            s->fsr2 |= ERSTO;
+        f2mc8_assume(m, ASSUME_HANG_FIRST);
+        look_at_requests(m, u, s);
         return;
     }
     if (job == A_WINDOW) {
         s->job = AN_ERASE;
-        s->ends = due_ps + erase_time(m, s->sectors);
+        s->ends = due_ps + start_erase(m, s);
         f2mc8_book(m, u, SLOT_END, s->ends);
+        return;
+    }
+    if (s->fails) {
+        spoil(m, s, job);
+        f2mc8_assume(m, ASSUME_FAILED_JOB);
+        give_up(m, u, s, due_ps);
         return;
     }
     if (job == A_PROGRAM) {
@@ -421,10 +506,7 @@ static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
         store_byte(m, s);
         if (!possible) {               /* p. 546, and the drawing on p. 574 */
             f2mc8_assume(m, ASSUME_GIVES_UP);
-            s->hung = 1;
-            s->fsr2 = (uint8_t)((s->fsr2 & ~PGMEND) | PGMTO);
-            look_at_requests(m, u, s);
-            tell_log(m, F2MC8_FLASH_GAVE_UP, s->address, s->value);
+            give_up(m, u, s, due_ps);
             return;
         }
         s->fsr2 |= PGMEND;
@@ -449,9 +531,7 @@ static void event(f2mc8 *m, const struct use *u, uint32_t slot, uint64_t due_ps)
  */
 void f2mc8_cut_flash(f2mc8 *m)
 {
-    const uint32_t kind = m->unknown_kind;
     struct state *s;
-    uint32_t n, addr;
 
     if (!has_flash(m))
         return;
@@ -459,21 +539,11 @@ void f2mc8_cut_flash(f2mc8 *m)
     if (s->job != NO_JOB) {
         const uint32_t job = s->job;
 
-        m->chance = f2mc8_next_random(&m->random);
         tell_log(m, F2MC8_FLASH_CUT, job == A_PROGRAM ? s->address : 0,
                  job == A_PROGRAM ? s->value : s->sectors);
         leave_job(m, s);
         swap(m, false);
-        if (job == A_PROGRAM)
-            forget(m, s->address, kind, m->mem[s->address] & s->value, true);
-        for (n = 0; job != A_PROGRAM && n < 3; n++) {
-            const struct area area = area_of(m, SA(n));
-
-            for (addr = area.first; (s->sectors & SA(n)) && addr <= area.last; addr++)
-                forget(m, addr, kind, 0xFF, false);
-        }
-        if (job != A_PROGRAM && kind != F2MC8_UNKNOWN_OLD)
-            m->flash_erased |= s->sectors;
+        spoil(m, s, job);
         f2mc8_assume(m, ASSUME_CUT);
     }
     swap(m, false);
@@ -529,7 +599,25 @@ static bool changes(const f2mc8 *m, const struct state *s, struct work *w, enum 
         f2mc8_rests_on(w, ASSUME_PROTECTION);
         return ignore(m, w, F2MC8_FLASH_PROTECTED, s->bypass ? BYPASS : READY);
     }
+    if (act != ADD_SECTOR && s->cleared) {             /* p. 563, 566 and 572 */
+        f2mc8_rests_on(w, ASSUME_FLAGS_CLEARED);
+        return ignore(m, w, F2MC8_FLASH_FLAG_CLEARED, s->bypass ? BYPASS : READY);
+    }
     return does(w, act, READY);
+}
+
+/* p. 539. The banks that SWRE0 has to open for a command, p. 540 and 570. */
+static uint32_t side_of(const f2mc8 *m, uint16_t addr)
+{
+    return addr >= m->chip->flash[1].first ? UPPER : LOWER;
+}
+
+static bool admit_reset_command(const f2mc8 *m, const struct state *s, struct work *w, uint16_t addr)
+{
+    if (!may_change(m, s, side_of(m, addr) == UPPER ? SA(2) : SA(0)) &&
+        f2mc8_breaks(m, w, F2MC8_STRICT_RESET_NOT_ENABLED))
+        return false;
+    return does(w, RESET_COMMAND, READY);
 }
 
 /* A write while a job runs, p. 547, 551 and 566. */
@@ -537,7 +625,7 @@ static bool admit_while_busy(const f2mc8 *m, const struct state *s, struct work 
                              uint8_t value)
 {
     if (s->hung && value == 0xF0)
-        return does(w, RESET_COMMAND, READY);
+        return admit_reset_command(m, s, w, addr);
     if (s->job == A_WINDOW && value == 0x30)
         return changes(m, s, w, ADD_SECTOR, sector_of(m, place(m, addr)));
     if ((s->job == A_WINDOW || s->job == AN_ERASE) && value == 0xB0)
@@ -545,18 +633,29 @@ static bool admit_while_busy(const f2mc8 *m, const struct state *s, struct work 
     return ignore(m, w, F2MC8_FLASH_IS_BUSY, s->step);
 }
 
-/* p. 539 */
+/* p. 549: "continuously", which no page puts a number to. */
+static bool is_broken_off(const f2mc8 *m, const struct state *s)
+{
+    return s->step != READY && s->step != BYPASS &&
+           (m->interrupts != s->interrupts || f2mc8_edges(m, MCLK, f2mc8_now(m)) - s->wrote > CONTINUOUS);
+}
+
 static bool admit_command(const f2mc8 *m, const struct state *s, struct work *w, uint16_t addr,
                           uint8_t value)
 {
-    const uint32_t side = addr >= m->chip->flash[1].first ? UPPER : LOWER;
+    const uint32_t side = side_of(m, addr);
     const bool at_aaa = (addr & 0x0FFF) == 0x0AAA, at_554 = (addr & 0x0FFF) == 0x0554;
     const uint32_t step = s->step;
 
     if (step != PROGRAMMING && step != BYPASS_PROGRAMMING && step != BYPASS_LEAVING && value == 0xF0)
-        return does(w, RESET_COMMAND, READY);
+        return admit_reset_command(m, s, w, addr);
     if (!may_change(m, s, side == UPPER ? SA(2) : SA(0)))
         return ignore(m, w, F2MC8_FLASH_NOT_ENABLED, step);
+    if ((m->strict >> (F2MC8_STRICT_BROKEN_SEQUENCE - 1) & 1) && is_broken_off(m, s)) {
+        f2mc8_rests_on(w, ASSUME_CONTINUOUS);
+        if (f2mc8_breaks(m, w, F2MC8_STRICT_BROKEN_SEQUENCE))
+            return false;
+    }
     if (step != READY && step != BYPASS && side != s->side)
         return refuse(w, F2MC8_STOP_FLASH_COMMAND, F2MC8_FLASH_OTHER_BANK);
     switch ((enum step)step) {
@@ -631,9 +730,11 @@ void f2mc8_write_flash(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
     case GO_ON:
         if (s->job != NO_JOB || s->step == w->flash_next)
             break;
-        s->side = addr >= m->chip->flash[1].first ? UPPER : LOWER;
+        s->side = (uint8_t)side_of(m, addr);
         s->bypass = w->flash_next >= BYPASS;
         s->step = w->flash_next;
+        s->wrote = f2mc8_edges(m, MCLK, f2mc8_now(m));
+        s->interrupts = m->interrupts;
         break;
     case RESET_COMMAND:
         if (s->job != NO_JOB) {
@@ -654,7 +755,13 @@ void f2mc8_write_flash(f2mc8 *m, struct work *w, uint16_t addr, uint8_t value)
         if (w->flash_act == ERASE)
             begin_job(m, u, s, A_WINDOW, banks_of(sector), WINDOW);
         else
-            begin_job(m, u, s, A_CHIP_ERASE, LOWER | UPPER, erase_time(m, SECTORS));
+        {
+            const uint64_t time = start_erase(m, s);
+            const uint8_t fails = s->fails;
+
+            begin_job(m, u, s, A_CHIP_ERASE, LOWER | UPPER, time);
+            s->fails = fails;
+        }
         tell_log(m, F2MC8_FLASH_ERASES, 0, s->sectors);
         break;
     case ADD_SECTOR:
@@ -764,8 +871,15 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
     case FLASH_FSR:
         if (value & RESERVED)
             return refuse(w, F2MC8_STOP_RESERVED_SETTING, RESERVED);
-        if (s->job == NO_JOB)
+        if (s->job == NO_JOB) {
+            /* p. 559: disable the flash interrupts around a change of SSEN */
+            const bool enabled = ((value | s->fsr) & IRQEN) || (s->fsr2 & (PEIEN | PTIEN | EEIEN | ETIEN)) ||
+                                 (s->fsr4 & CTIEN);
+
+            if (((value ^ s->fsr) & SSEN) && enabled && f2mc8_breaks(m, w, F2MC8_STRICT_SWAP_WITH_IRQ))
+                return false;
             break;
+        }
         if ((value ^ s->fsr) & SSEN)   /* p. 559 */
             return refuse(w, F2MC8_STOP_RESERVED_SETTING, SSEN);
         if (!(value & WRE))            /* nothing says what becomes of the job */
@@ -774,6 +888,11 @@ static bool admit(const f2mc8 *m, const struct use *u, struct work *w, uint32_t 
     case FLASH_SWRE0:
         if (value & ~SECTORS)
             return refuse(w, F2MC8_STOP_RESERVED_SETTING, value & ~SECTORS);
+        if (value && !(s->fsr & WRE) && f2mc8_breaks(m, w, F2MC8_STRICT_SWRE0_BEFORE_WRE))
+            return false;
+        if (s->job != NO_JOB && !s->hung && (s->enabled & ~value) &&
+            f2mc8_breaks(m, w, F2MC8_STRICT_SWRE0_WHILE_BUSY))
+            return false;
         break;
     }
     return true;
@@ -795,7 +914,7 @@ static uint8_t peek(const f2mc8 *m, const struct use *u, uint32_t reg, bool rmw)
             return s->hung ? HANG : 0;
         if (s->job == A_PROGRAM)       /* p. 571 has a limit for this one alone */
             return (m->whole > US ? 0 : PGMS) | (s->hung ? HANG : 0);
-        return s->job == A_CHIP_ERASE ? CERS : SERS;
+        return (s->job == A_CHIP_ERASE ? CERS : SERS) | (s->hung ? HANG : 0);
     default:
         return s->fsr4 | (rmw ? FSR4_FLAGS : 0);
     }

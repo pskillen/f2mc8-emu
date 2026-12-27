@@ -42,7 +42,8 @@ cut SA0
 ```
 
 A program does the same with `MOV`. Its code has to be in RAM or in the other bank meanwhile.
-[`examples/update.py`](../examples/update.py) has routines for it in assembly.
+[`examples/update.py`](../examples/update.py) has routines for it in assembly, and runs with the
+[strict rules](#strict-rules) on.
 
 ## Sectors and banks
 
@@ -72,9 +73,55 @@ the command is for.
 | erase the chip | works |
 | pause an erase, and go on | stops with `unbuilt` |
 
+**Enable first:** WRE in FSR, then the sector in SWRE0 (p. 579), then the command.
+
+**After a job's flag is cleared, send F0 before the next command.** RDYIRQ, PGMEND, ERSEND and CEREND
+say that a job has ended. Once a program writes 0 to one that was set, further programming and
+erasing is disabled until a reset command (p. 563, 566, 572), so the next command is ignored:
+`flash-ignored` ([assumption 54](assumptions.md)). A flag that was 0 already doesn't count.
+
+**A byte written to FSR with bit 5 at 0 clears RDYIRQ:** `MOV FSR,#0x02` after a job does, and so does
+`MOV FSR,#0x00`. `SETB FSR:1` and `CLRB FSR:1` change WRE and leave the flag alone. After such a `MOV`,
+send F0; or write bit 5 as 1, `MOV FSR,#0x22`, which has no effect on the flag (p. 566). The flag then
+stays 1, so wait for the next job with RDY or DQ7, not with RDYIRQ.
+
 A byte can only lose ones. **Writing a 1 over a 0** never succeeds: after 272 µs the bits that could be
 cleared are cleared, DQ5 goes up, and flash is busy until the program sends F0
 ([assumption 53](assumptions.md)).
+
+When a job gives up, HANG in FSR3 and DQ5 go up, and two machine clocks later PGMTO, or ERSTO or
+CERTO after an erase ([assumption 58](assumptions.md)), with their requests. Read the flag after you
+have seen HANG, not in the same breath. F0 ends the job; it needs WRE, as every write to flash does.
+
+## A write or an erase that fails
+
+A loader needs a path for a chip that fails, and no good chip takes it. Ask for a failure:
+
+```python
+from f2mc8emu.testing import Bench
+
+bench = Bench()
+bench.write("FSR", 0x02)
+bench.write("SWRE0", 0x07)
+bench.machine.fail_flash("erase", 0x1000)    # the next erase that takes in the sector of 1000
+for addr, value in (0x1AAA, 0xAA), (0x1554, 0x55), (0x1AAA, 0x80), (0x1AAA, 0xAA), (0x1554, 0x55):
+    bench.write(addr, value)
+bench.write(0x1000, 0x30)
+bench.idle(ms=3000)
+print(f"FSR3 {bench.read('FSR3'):02x}, FSR2 {bench.read('FSR2'):02x}")
+bench.write(0x1000, 0xF0)
+print(f"FSR3 {bench.read('FSR3'):02x}")
+```
+
+```text
+FSR3 05, FSR2 01
+FSR3 00
+```
+
+`fail_flash("program")` or `fail_flash("erase")` makes the next such command fail; an address picks
+the byte, or a sector. It gives up after the slowest time, and the byte or all bytes of the sectors are
+unknown then, as [after a power cut](#power-cuts-and-resets) ([assumption 60](assumptions.md)). One of
+each kind can wait. It waits across resets, is part of a snapshot, and `fail_flash(None)` takes it back.
 
 ## While flash is busy
 
@@ -110,14 +157,41 @@ each may work with one and lose bytes with the other.
 | Reason | When | Can be counted with `note` |
 |---|---|---|
 | `flash-command` | a write that is no command, one that goes on in the other bank, or one of two bytes at once | no |
-| `flash-ignored` | a write that the chip ignores: WRE is 0, the sector isn't enabled, flash is busy, or 01 at FFFC protects it | yes |
+| `flash-ignored` | a write that the chip ignores: WRE is 0, the sector isn't enabled, flash is busy, 01 at FFFC protects it, or a flag was cleared and no F0 came | yes |
 | `flash-busy` | code from the busy bank | no |
 | `flash-unknown` | a read of a byte that a reset has spoilt, or code there | it is, unless you call `stop_on("flash-unknown")` |
+| `strict` | a [strict rule](#strict-rules), only if you ask for them | yes |
 
-An erased byte is FF for a read. Code there stops with `unwritten`, as in an image without these bytes.
+An erased byte is FF for a read. Code there stops with `fetch-unwritten`, as in an image without these
+bytes. If an update leaves out bytes that are FF anyway, and the program runs one of them as part of an
+instruction, say that it belongs to the program: check it with `ram.peek`, then
+`machine.load({addr: b"\xff"})`. On a chip it is FF either way.
 
 `Machine.record_flash()` puts a `FlashEvent` in the log for each beginning and end of a job. Its `what`
 is `programs`, `programmed`, `gave up`, `erases`, `erased` or `cut`.
+
+## Strict rules
+
+A chip may refuse more than it surely does. `Machine(strict=True)`, or `Bench(strict=True)`, stops a
+run at what the manual forbids or leaves doubtful, though the model would go on: the reason is
+`strict`, and the text names the rule and the address. Turn it on in the tests of a loader.
+
+| Rule | Stops | Page |
+|---|---|---|
+| `swre0-before-wre` | a write to SWRE0 with a 1 in it while WRE is 0 | 579 |
+| `reset-not-enabled` | F0 to a bank whose sectors SWRE0 doesn't enable | 540 |
+| `swre0-while-busy` | a write to SWRE0 that closes a sector while a job runs | none: no page says what becomes of the job |
+| `broken-sequence` | more than 100 machine clocks, or an interrupt, between two writes of one command ([assumption 59](assumptions.md)) | 549 |
+| `swap-with-interrupts` | a change of SSEN while a flash interrupt is enabled | 559 |
+| `pllc-in-pll-mode` | a write to PLLC in the main CR PLL clock mode, also of the value that it has | 29 |
+
+`strict` also takes names, `Machine(strict=["broken-sequence"])`, and `m.strict` can be set at any time,
+so a test can switch a rule off around the one place that breaks it on purpose.
+`m.note("strict")` counts in `m.notes` and goes on, for all rules. A snapshot holds the rules.
+
+Not among them: WRE left at 1. P. 567 advises to clear it when there is nothing to write, against
+accidents, but there is no moment at which a program is wrong to keep it. A test can look at the end:
+`assert not bench.read("FSR") & 0x02`.
 
 ## Power cuts and resets
 
@@ -168,5 +242,5 @@ and write it back: once it has erased SA2, the bytes are gone here as on a chip.
 - Whether a chip's flash is worn out, or how long it keeps its data.
 - How the supply falls. A cut is instant here, while a real one passes through voltages at which the
   processor still runs and flash no longer writes well.
-- An erase that fails: ERSTO, ETIEN and CERTO never report one.
+- When a chip's erase or write fails. `fail_flash` makes one fail when you say so.
 - That a chip stays off for a while. `run_to` on whatever else is there does that.

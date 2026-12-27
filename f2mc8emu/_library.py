@@ -46,6 +46,7 @@ STOP_FLASH_BUSY = 46
 STOP_FLASH_IGNORED = 47
 STOP_FLASH_COMMAND = 48
 STOP_TRIM_LOST = 49
+STOP_STRICT = 50
 START_MODE = 1
 
 POLICY_STOP = 0
@@ -63,6 +64,9 @@ OPT_FINE_STEP_HZ = 7
 OPT_UNKNOWN_FLASH = 8
 OPT_FLASH_TIME = 9
 OPT_FACTORY_TRIM = 10
+OPT_STRICT = 11
+FAIL_NONE, FAIL_PROGRAM, FAIL_ERASE = 0, 1, 2
+ANY_ADDRESS = 0x10000
 
 RESET_POWER_ON = 0
 RESET_PIN = 1
@@ -271,6 +275,7 @@ _CHECKED = {
     "f2mc8_log_register": (_Machine, c_uint32, ctypes.c_int32),
     "f2mc8_unlog_register": (_Machine, c_uint32),
     "f2mc8_log_flash": (_Machine, c_uint32),
+    "f2mc8_fail_flash": (_Machine, c_uint32, c_uint32),
     "f2mc8_log_take": (_Machine, POINTER(LogEntry), c_size_t, c_size_t, POINTER(c_size_t)),
     "f2mc8_pin_find": (_Machine, c_char_p, POINTER(c_uint32)),
     "f2mc8_pin_output": (_Machine, c_uint32, POINTER(c_uint32)),
