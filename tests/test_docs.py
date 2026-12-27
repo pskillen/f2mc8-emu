@@ -129,11 +129,13 @@ class DocsTest(unittest.TestCase):
                 blocks = re.findall(r"^```(\w+)\n(.*?)^```", text, re.M | re.S)
                 output, names = io.StringIO(), {}
                 with contextlib.redirect_stdout(output):
-                    exec(blocks[0][1], names)
+                    for kind, code in blocks:
+                        if kind == "python":
+                            exec(code, names)
                     if page == "sweep":
                         print(re.sub(r"\d+ cuts at \d+ points",
                                      "148 cuts at 40 points", str(names["found"])))
-                self.assertEqual(blocks[1:], [("text", output.getvalue())])
+                self.assertEqual(output.getvalue(), "".join(b for k, b in blocks if k == "text"))
 
     def test_every_link_goes_somewhere(self):
         def anchor(title):
