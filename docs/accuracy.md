@@ -102,7 +102,7 @@ Another 61 are in the composite timers and in how a device answers them, and onl
 timers run against them.
 Another 48 are in the UART/SIO, and only its own tests run against them.
 Another 68 are in the LIN-UART, and only its own tests run against them.
-Another 69 are in flash that a program writes and in the strict rules, and only the tests of those
+Another 71 are in flash that a program writes and in the strict rules, and only the tests of those
 and of the sweep run against them.
 Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.

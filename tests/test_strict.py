@@ -106,11 +106,40 @@ class StrictTest(unittest.TestCase):
         self.assertEqual((bench.read("SWRE0"), bench.m.notes["strict"]), (3, 1))
 
     def test_a_rule_that_is_off_says_nothing(self):
-        for rule in STRICT_RULES:
+        """Each rule is broken with all the others on."""
+        def pllc(bench):
+            bench.write("PLLC", 0x60)
+            bench.write("PLLC", 0xE0)
+            bench.idle(ms=1)
+            bench.write("SYCC", PLL)
+            bench.write("PLLC", 0xE0)
+
+        def busy(bench):
+            bench.program(0x9000, 0)
+            bench.write("SWRE0", 0)
+
+        def sequence(bench):
+            bench.write(0x8AAA, 0xAA)
+            bench.idle(110)
+            bench.write(0x8554, 0x55)
+
+        cases = {
+            "swre0-before-wre": ({"wre": False}, lambda bench: bench.write("SWRE0", 1)),
+            "reset-not-enabled": ({"enable": 0}, lambda bench: bench.write(0x8000, 0xF0)),
+            "swre0-while-busy": ({}, busy),
+            "broken-sequence": ({}, sequence),
+            "swap-with-interrupts": (
+                {}, lambda bench: bench.give(("FSR2", 0x80), ("FSR", WRE | SSEN))),
+            "pllc-in-pll-mode": ({}, pllc),
+        }
+        self.assertEqual(set(cases), set(STRICT_RULES))
+        for rule, (settings, breaking) in cases.items():
             with self.subTest(rule):
-                bench = FlashBench(wre=False,
-                                   strict=[n for n in STRICT_RULES if n != "swre0-before-wre"])
-                bench.write("SWRE0", 1)
+                others = [name for name in STRICT_RULES if name != rule]
+                breaking(FlashBench(strict=others, **settings))
+                with self.assertRaisesRegex(StopError, rule):
+                    breaking(FlashBench(strict=True, **settings))
+
 
     def test_reset_command_to_a_bank_that_isnt_enabled(self):
         for enable, addr, fine in ((0, 0x8000, False), (4, 0x8000, True), (4, 0x1000, False),
@@ -268,20 +297,29 @@ class FailTest(unittest.TestCase):
             with self.subTest(addr=addr, chip=chip):
                 bench = FlashBench(image={**START, 0x1000: b"\0"}, unknown_flash="old")
                 bench.give(("FSR2", 0x02), ("FSR4", 0x20))  # ETIEN, CTIEN
+
+                def erase(sector):
+                    if chip:
+                        bench.unlock_erase(0x8000)
+                        bench.write(0x8AAA, 0x10)
+                    else:
+                        bench.erase(sector)
+
+                erase(0x8000)  # once with success, which leaves ERSEND or CEREND up
+                bench.wait()
+                ended = ("FSR4", 0x40) if chip else ("FSR2", 0x04)
+                self.assertTrue(bench.read(ended[0]) & ended[1])
                 bench.m.record_flash()
                 bench.m.fail_flash("erase", addr)
-                if chip:
-                    bench.unlock_erase(0x8000)
-                    bench.write(0x8AAA, 0x10)
-                else:
-                    bench.erase(0x1000)
+                erase(0x1000)
                 bench.idle(ms=30_000)
                 self.assertEqual(bench.read("FSR3"), hangs)
                 self.assertEqual(bench.read(flags[0]) & 0x11 & flags[1], flags[1])
                 self.assertEqual(bench.requests, {FLASH})
-                self.assertEqual(bench.read("FSR2") & 0x04, 0)  # ERSEND
+                self.assertEqual(bench.read(ended[0]) & ended[1], 0)  # ERSEND or CEREND
                 bench.write(0x8000, 0xF0)
-                self.assertEqual(bench.read(0x1000), 0)  # "old"
+                # "old": what was there, which the first erase of the chip has made FF
+                self.assertEqual(bench.read(0x1000), 0xFF if chip else 0)
                 self.assertIn("flash-unknown", bench.m.notes)
                 self.assertEqual(bench.m.log[-1].what, "gave up")
                 self.assertIn("SA0", bench.m.log[-1].sectors)
