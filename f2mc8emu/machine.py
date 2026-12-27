@@ -41,7 +41,7 @@ _FLASH_EVENTS = {
 }
 # The rules of Machine(strict=...), in the order of F2MC8_STRICT_ in f2mc8.h: what each forbids.
 STRICT_RULES = {
-    "swre0-before-wre": "SWRE0 opens a sector while FSR:WRE is 0",
+    "swre0-before-wre": "SWRE0 is written with a 1 while FSR:WRE is 0",
     "reset-not-enabled": "the reset command to a bank that SWRE0 doesn't enable",
     "swre0-while-busy": "SWRE0 closes a sector while flash is busy",
     "broken-sequence": "the writes of a command aren't continuous",

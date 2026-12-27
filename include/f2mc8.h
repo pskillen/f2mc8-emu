@@ -83,7 +83,7 @@ void f2mc8_destroy(f2mc8 *m);              /* null is allowed */
 /* Stops the run at what the manual forbids, or leaves doubtful, though the chip may well take it: F2MC8_STOP_STRICT.
    A mask with bit n - 1 for rule n below; 0, the default: none. At any time. */
 #define F2MC8_OPT_STRICT          11u
-#define F2MC8_STRICT_SWRE0_BEFORE_WRE  1u  /* SWRE0 opens a sector while FSR:WRE is 0, MN702-00009 p. 579 */
+#define F2MC8_STRICT_SWRE0_BEFORE_WRE  1u  /* a 1 written to SWRE0 while FSR:WRE is 0, MN702-00009 p. 579 */
 #define F2MC8_STRICT_RESET_NOT_ENABLED 2u  /* the reset command to a bank that SWRE0 doesn't enable, p. 540 */
 #define F2MC8_STRICT_SWRE0_WHILE_BUSY  3u  /* SWRE0 closes a sector while a program or erase command runs */
 #define F2MC8_STRICT_BROKEN_SEQUENCE   4u  /* the writes of a command aren't continuous, p. 549 */
