@@ -651,9 +651,10 @@ static bool admit_command(const f2mc8 *m, const struct state *s, struct work *w,
         return admit_reset_command(m, s, w, addr);
     if (!may_change(m, s, side == UPPER ? SA(2) : SA(0)))
         return ignore(m, w, F2MC8_FLASH_NOT_ENABLED, step);
-    if (is_broken_off(m, s) && f2mc8_breaks(m, w, F2MC8_STRICT_BROKEN_SEQUENCE)) {
+    if ((m->strict >> (F2MC8_STRICT_BROKEN_SEQUENCE - 1) & 1) && is_broken_off(m, s)) {
         f2mc8_rests_on(w, ASSUME_CONTINUOUS);
-        return false;
+        if (f2mc8_breaks(m, w, F2MC8_STRICT_BROKEN_SEQUENCE))
+            return false;
     }
     if (step != READY && step != BYPASS && side != s->side)
         return refuse(w, F2MC8_STOP_FLASH_COMMAND, F2MC8_FLASH_OTHER_BANK);
