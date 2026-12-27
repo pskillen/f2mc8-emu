@@ -80,6 +80,11 @@ say that a job has ended. Once a program writes 0 to one that was set, further p
 erasing is disabled until a reset command (p. 563, 566, 572), so the next command is ignored:
 `flash-ignored` ([assumption 54](assumptions.md)). A flag that was 0 already doesn't count.
 
+**A byte written to FSR with bit 5 at 0 clears RDYIRQ:** `MOV FSR,#0x02` after a job does, and so does
+`MOV FSR,#0x00`. `SETB FSR:1` and `CLRB FSR:1` change WRE and leave the flag alone. After such a `MOV`,
+send F0; or write bit 5 as 1, `MOV FSR,#0x22`, which has no effect on the flag (p. 566). The flag then
+stays 1, so wait for the next job with RDY or DQ7, not with RDYIRQ.
+
 A byte can only lose ones. **Writing a 1 over a 0** never succeeds: after 272 µs the bits that could be
 cleared are cleared, DQ5 goes up, and flash is busy until the program sends F0
 ([assumption 53](assumptions.md)).
@@ -173,7 +178,7 @@ run at what the manual forbids or leaves doubtful, though the model would go on:
 
 | Rule | Stops | Page |
 |---|---|---|
-| `swre0-before-wre` | a write to SWRE0 that opens a sector while WRE is 0 | 579 |
+| `swre0-before-wre` | a write to SWRE0 with a 1 in it while WRE is 0 | 579 |
 | `reset-not-enabled` | F0 to a bank whose sectors SWRE0 doesn't enable | 540 |
 | `swre0-while-busy` | a write to SWRE0 that closes a sector while a job runs | none: no page says what becomes of the job |
 | `broken-sequence` | more than 100 machine clocks, or an interrupt, between two writes of one command ([assumption 59](assumptions.md)) | 549 |
