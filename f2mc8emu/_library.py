@@ -351,6 +351,10 @@ def load() -> ctypes.CDLL:
     except AttributeError as error:
         raise LibraryError(f"{path} is another version of the library: {error}") from error
     check_layout(library)
+    # Older libraries with the same interface still work without this shortcut.
+    if hasattr(library, "f2mc8_pair_step"):
+        library.f2mc8_pair_step.argtypes = (_Machine, c_uint64, POINTER(Counts), POINTER(Stop))
+        library.f2mc8_pair_step.restype = c_int
     return library
 
 

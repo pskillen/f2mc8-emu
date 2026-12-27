@@ -739,14 +739,46 @@ class Machine:
         self._needs_time()
         if type(time_ps) is not int or time_ps >= lib.NO_TIME:
             raise ValueError(f"time_ps must be a whole number of picoseconds, not {time_ps!r}")
-        allow, stop = self._allowed(allow), None
-        while self.time_ps < time_ps:
-            before = self.time_ps, self.instructions
-            stop = self._expect(self._run(None, None, None, None, time_ps), ("time", *allow),
-                                f"running to {in_ms(time_ps)}")
-            if (self.time_ps, self.instructions) == before:
+        return self._run_to(time_ps, self._allowed(allow), self._counts())
+
+    def _run_to(self, time_ps, allow, before, first=None):
+        stop = None
+        while before.time_ps < time_ps:
+            stop = self._run(None, None, None, None, time_ps, first=first)
+            first = None
+            if stop.reason != "time":
+                self._expect(stop, ("time", *allow), f"running to {in_ms(time_ps)}")
+            else:
+                self._keep(stop)
+            now = self._counts()
+            if now.time_ps == before.time_ps and now.instructions == before.instructions:
                 raise StopError(stop, f"running to {in_ms(time_ps)}")
+            before = now
         return stop
+
+    def _pair_step(self, time_ps, allow, step, start, stop):
+        """As run_to, but the pair needs no Stop for an ordinary end on time.
+
+        Only cross into C once in that case. Don't pass anything that needs
+        attention before the next instruction, even after a KeyboardInterrupt.
+        """
+        if step is None or not self._keeps_time or type(time_ps) is not int or not 0 < time_ps < lib.NO_TIME:
+            self.run_to(time_ps, allow=allow)
+            return
+        allowed = self._allowed(allow)
+        if (not self._started or self._in_function
+                or self._planned or self._untold or self._taken.value or self._records
+                or self._ending or self._log_is_at_its_limit()):
+            self._run_to(time_ps, allowed, self._counts())
+            return
+        result = step(self._handle, time_ps, start, stop)
+        if result == 2:  # a log still in the core
+            self._run_to(time_ps, allowed, self._counts())
+        elif result:
+            if stop.reason == lib.STOP_TIME:
+                self._take_in(stop)
+            else:
+                self._run_to(time_ps, allowed, start, (start, stop))
 
     def at(self, time_ps, function) -> None:
         """Have `function` called with the machine once its time is time_ps or a little later.
@@ -919,10 +951,10 @@ class Machine:
             self._library.f2mc8_set_asleep(self._handle, 1)
         return result
 
-    def _run(self, *limits, held=False):
+    def _run(self, *limits, held=False, first=None):
         self._refuse_in_function()
         self._ending = None  # it stays that way if the run is interrupted
-        return self._end(self._run_on(*limits, held=held))
+        return self._end(self._run_on(*limits, held=held, first=first))
 
     def _access(self, access, cycles):
         """Make one access to the bus as an instruction would. None, or the Stop if it can't be."""
@@ -963,7 +995,8 @@ class Machine:
             self._ending = None
         return stop
 
-    def _run_on(self, cycles, instructions, pc=None, sp=None, until_ps=None, held=False):
+    def _run_on(self, cycles, instructions, pc=None, sp=None, until_ps=None, held=False,
+                first=None):
         """Run on through a full log, watched pins and the functions of `at`. If several things
         end the run, a reset comes first, then trouble with a pin, a limit, the address, and the
         limit of the log.
@@ -985,23 +1018,22 @@ class Machine:
             stop_pc=pc or 0,
             stop_sp=sp or 0,
         )
-        stop = lib.Stop()
-        # If the last run was interrupted, its log may still be in the core. And if the log got
-        # full just as that run ended, the core would take this one for its continuation, and
-        # stop at a breakpoint at PC instead of passing it. A poke ends that, even one of no
-        # bytes.
-        self._take_log()
-        self._library.f2mc8_poke(self._handle, 0, b"", 0)
-        if goes and self._log_is_at_its_limit():
-            return self._stop_here(_LOG_LIMIT, self.log_limit)
-        start = self._counts()
-        self._tell_devices()  # what an error has left undone
+        if first:
+            # The pair has already made exactly the first call of go().
+            start, stop = first
+        else:
+            start, stop = self._begin_run(goes), lib.Stop()
+            if start is None:
+                return self._stop_here(_LOG_LIMIT, self.log_limit)
         while True:
-            if goes:
-                self._call_planned()
-            nearest = self._planned[0][0] if self._planned else None
-            args.until_ps = min((t for t in (nearest, until_ps) if t is not None), default=0)
-            go(self._handle, args, stop)
+            if first:
+                first = None
+            else:
+                if goes:
+                    self._call_planned()
+                nearest = self._planned[0][0] if self._planned else None
+                args.until_ps = min((t for t in (nearest, until_ps) if t is not None), default=0)
+                go(self._handle, args, stop)
             self._take_in(stop)
             # A full log can hide the trouble of the same step.
             if stop.reason in (lib.STOP_LOG_FULL, lib.STOP_PIN) and self._is_in_trouble(stop):
@@ -1034,6 +1066,19 @@ class Machine:
                 if regs.pc == pc and sp in (None, regs.sp):
                     return self._stop_here("pc")
                 return self._stop_here(_LOG_LIMIT, self.log_limit)
+
+    def _begin_run(self, goes):
+        # If the last run was interrupted, its log may still be in the core. And if the log got
+        # full just as that run ended, the core would take this one for its continuation, and
+        # stop at a breakpoint at PC instead of passing it. A poke ends that, even one of no
+        # bytes.
+        self._take_log()
+        self._library.f2mc8_poke(self._handle, 0, b"", 0)
+        if goes and self._log_is_at_its_limit():
+            return None
+        start = self._counts()
+        self._tell_devices()  # what an error has left undone
+        return start
 
     def _is_in_trouble(self, stop):
         """Whether there is trouble with a pin now that the devices know of the last changes.

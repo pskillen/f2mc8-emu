@@ -5,6 +5,7 @@ docs/pair.md has examples. `Pair` is all there is to call.
 
 from fractions import Fraction
 
+from . import _library as lib
 from .board import Device
 from .machine import Machine
 
@@ -127,8 +128,11 @@ class Pair:
 
 
 def _hand_over(sender, receiver, wires, delay_ps):
+    sent = sender.take_changes()
+    if type(sent) is list and not sent:
+        return
     changes = [(wires[line], time_ps + delay_ps, level)
-               for line, time_ps, level in sender.take_changes() if line in wires]
+               for line, time_ps, level in sent if line in wires]
     if changes:
         receiver.give_changes(changes)
 
@@ -148,6 +152,8 @@ class _Side:
 
     def __init__(self, machine, outputs, inputs):
         self.machine, self.inputs = machine, inputs
+        self.step = getattr(machine._library, "f2mc8_pair_step", None)
+        self.start, self.stop = lib.Counts(), lib.Stop()
         self.recorder = _Recorder()
         if outputs:
             self.recorder.attach(machine, recorded=outputs)
@@ -161,7 +167,11 @@ class _Side:
         return self.machine.time_ps
 
     def run_until(self, time_ps, allow):
-        self.machine.run_to(time_ps, allow=allow)
+        m = self.machine
+        if type(m) is Machine and "run_to" not in vars(m):
+            m._pair_step(time_ps, allow, self.step, self.start, self.stop)
+        else:
+            m.run_to(time_ps, allow=allow)
 
     def take_changes(self):
         changes, self.recorder.changes = self.recorder.changes, []

@@ -106,6 +106,8 @@ Another 71 are in flash that a program writes and in the strict rules, and only 
 and of the sweep run against them.
 Another 13 are about the order of stops in C, a rule for blocks or a table of the chip, which only
 the C tests see.
+Four more check that a pair ends each step at the right time and handles logs and stops,
+including a log left over from an interrupted call.
 
 The tests most likely to catch a fault run first, so most faults are caught in a second or
 two. A fault counts as missed only after all the tests for its kind have passed. Before the

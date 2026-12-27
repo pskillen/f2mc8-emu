@@ -1,11 +1,14 @@
 """Two chips connected to each other. They run at 16 MHz, and the UART/SIO at 38,400 baud."""
 
 import unittest
+from unittest.mock import patch
 
 from f2mc8emu import Machine, StopError
 from f2mc8emu.asm import assemble
 from f2mc8emu.pair import Pair
 from f2mc8emu.sweep import sweep
+from tests.test_devices import COUNTER, Follower
+from tests.test_time import CYCLE, chip as test_chip
 
 US = 10**6
 MS = 10**9
@@ -200,6 +203,69 @@ class Scripted:
 
 
 BOTH_WAYS = {"to_second": {"out": "in"}, "to_first": {"out": "in"}}
+
+
+class PairStepTest(unittest.TestCase):
+    """The same steps as Machine.run_to, including what interrupts one."""
+
+    def test_end_of_each_step(self):
+        m, other = test_chip(COUNTER), test_chip(COUNTER)
+        for machine in (m, other):
+            machine.record_pins("P00")
+        pair = Pair(m, Scripted())
+        pair.run_to(m.time_ps)
+        # Within one instruction, across several changes, then a quiet step.
+        for delta in (1, 1, 70 * CYCLE, 1):
+            end = pair.time_ps + delta
+            other.run_to(end)
+            pair.run_to(end)
+            self.assertEqual((m.time_ps, m.instructions, m.log),
+                             (other.time_ps, other.instructions, other.log))
+        self.assertTrue(m.log)
+
+    def test_a_log_left_in_the_core_must_count_before_running(self):
+        m = test_chip(COUNTER)
+        m.record_pins("P00")
+        m.log_limit = 1
+        pair = Pair(m, Scripted(), delay_us=1000)
+        end = m.time_ps + 100 * CYCLE
+        with patch.object(m, "_take_in", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                pair.run_to(end)
+        before = m.instructions
+        with self.assertRaisesRegex(StopError, "log-limit"):
+            pair.run_to(end + MS)
+        self.assertEqual(m.instructions, before)
+        self.assertTrue(m.log)
+
+    def test_a_watched_pin_and_a_planned_call(self):
+        m, device = test_chip(COUNTER), Follower()
+        device.attach(m, "P00")
+        pair = Pair(m, Scripted(), delay_us=1000)
+        pair.run_to(m.time_ps)
+        pair.run_for(0.5)
+        self.assertTrue(device.calls)
+        calls = []
+        m.at(m.time_ps, lambda chip: calls.append(chip.instructions))
+        before = m.instructions
+        pair.run_for(0.5)
+        self.assertEqual(calls, [before])
+        self.assertEqual(m.log, device.calls)
+
+    def test_a_full_core_log_in_one_step(self):
+        m = test_chip(COUNTER)
+        m.record_pins("P00")
+        pair = Pair(m, Scripted(), delay_us=100_000)
+        pair.run_for(400)
+        self.assertGreater(len(m.log), 4096)
+        self.assertGreaterEqual(m.time_ps, pair.time_ps)
+
+    def test_no_progress_on_an_allowed_stop(self):
+        m = test_chip(".db 0x44")
+        pair = Pair(m, Scripted())
+        with self.assertRaises(StopError) as caught:
+            pair.run_for(1, allow="undefined-opcode")
+        self.assertEqual(caught.exception.stop.pc, 0x9000)
 
 
 class PairTest(unittest.TestCase):
