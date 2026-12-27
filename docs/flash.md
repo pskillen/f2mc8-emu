@@ -82,8 +82,9 @@ erasing is disabled until a reset command (p. 563, 566, 572), so the next comman
 
 **A byte written to FSR with bit 5 at 0 clears RDYIRQ:** `MOV FSR,#0x02` after a job does, and so does
 `MOV FSR,#0x00`. `SETB FSR:1` and `CLRB FSR:1` change WRE and leave the flag alone. After such a `MOV`,
-send F0; or write bit 5 as 1, `MOV FSR,#0x22`, which has no effect on the flag (p. 566). The flag then
-stays 1, so wait for the next job with RDY or DQ7, not with RDYIRQ.
+send F0. Or use `MOV FSR,#0x22` in place of `MOV FSR,#0x02`: a 1 written to bit 5 has no effect on the
+flag (p. 566). The flag then stays 1 and can't say when the next job has ended, so wait for that with
+DQ7, or with RDY, which goes to 0 only two machine clocks after the command (p. 566).
 
 A byte can only lose ones. **Writing a 1 over a 0** never succeeds: after 272 µs the bits that could be
 cleared are cleared, DQ5 goes up, and flash is busy until the program sends F0
