@@ -65,6 +65,9 @@ ASSUMPTIONS = {
     55: Assumption("Addresses in commands while two sectors are swapped", False),
     56: Assumption("What the protection byte does to a program's own commands", False),
     57: Assumption("A trim of the main CR clock other than the factory's", False),
+    58: Assumption("When the flag of a failed job comes", False),
+    59: Assumption("How close the writes of a command have to be", False),
+    60: Assumption("What a job that was made to fail does and leaves", False),
 }
 MODE_BYTE = 13  # in the second half after all if the byte is in the image
 NEVER_MARKED = 14  # every cycles_with_extras rests on it
@@ -77,6 +80,7 @@ NOTES = {
     "pin-floating": "a read of a pin whose level nothing decided, which gave 0 or 1 by the seed",
     "flash-unknown": "a read of flash that a reset had interrupted, or code there",
     "flash-ignored": "a write to flash that the chip ignores",
+    "strict": "something that a strict rule forbids, done all the same",
     "trim-lost": "a reset without a trim for the main CR clock, which the program has erased",
     "unbuilt-read": "a read of a register that isn't modelled, which gave its reset value",
 }

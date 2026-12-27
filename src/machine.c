@@ -223,6 +223,7 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
         [F2MC8_OPT_UNKNOWN_FLASH] = {F2MC8_UNKNOWN_OLD, F2MC8_UNKNOWN_CHANGING},
         [F2MC8_OPT_FLASH_TIME] = {F2MC8_FLASH_TYPICAL, F2MC8_FLASH_SEEDED},
         [F2MC8_OPT_FACTORY_TRIM] = {0, 0x1F1F1F},
+        [F2MC8_OPT_STRICT] = {0, (1 << F2MC8_STRICT_RULES) - 1},
     };
 
     bool at_any_time;
@@ -231,7 +232,7 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
         value < ranges[option].lowest || value > ranges[option].highest)
         return F2MC8_E_ARG;
     at_any_time = option == F2MC8_OPT_STACK_FLOOR || option == F2MC8_OPT_UNKNOWN_FLASH ||
-                  option == F2MC8_OPT_FLASH_TIME;
+                  option == F2MC8_OPT_FLASH_TIME || option == F2MC8_OPT_STRICT;
     if ((option != F2MC8_OPT_STACK_FLOOR && m->chip == NULL) || (!at_any_time && m->time_ps != 0))
         return F2MC8_E_UNSUPPORTED;
     if (option == F2MC8_OPT_FACTORY_TRIM && (m->flash_use == NO_USE || (value & ~0x1F1F1F) != 0))
@@ -267,6 +268,9 @@ int f2mc8_set_option(f2mc8 *m, uint32_t option, int64_t value)
     case F2MC8_OPT_FACTORY_TRIM:
         trim_in_factory(m, (uint32_t)value);
         break;
+    case F2MC8_OPT_STRICT:
+        m->strict = (uint8_t)value;
+        break;
     }
     if (option >= F2MC8_OPT_MAIN_CR_HZ && !at_any_time)
         f2mc8_use_options(m);
@@ -281,7 +285,7 @@ int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value)
         *value = m->stack_floor;
         return F2MC8_OK;
     }
-    if (option < F2MC8_OPT_TIME_FROM || option > F2MC8_OPT_FACTORY_TRIM)
+    if (option < F2MC8_OPT_TIME_FROM || option > F2MC8_OPT_STRICT)
         return F2MC8_E_ARG;
     if (m->chip == NULL)
         return F2MC8_E_UNSUPPORTED;
@@ -293,6 +297,7 @@ int f2mc8_get_option(const f2mc8 *m, uint32_t option, int64_t *value)
              : option == F2MC8_OPT_FINE_STEP_HZ   ? m->fine_step_hz
              : option == F2MC8_OPT_UNKNOWN_FLASH  ? m->unknown_kind
              : option == F2MC8_OPT_FLASH_TIME     ? m->flash_time
+             : option == F2MC8_OPT_STRICT         ? m->strict
                                                   : (int64_t)m->mem[CRTDA_ADDRESS] << 16 |
                                                         m->factory[0] << 8 | m->factory[1];
     return F2MC8_OK;
@@ -549,6 +554,7 @@ const char *f2mc8_reason_name(uint32_t reason)
         [F2MC8_STOP_FLASH_IGNORED] = "flash-ignored",
         [F2MC8_STOP_FLASH_COMMAND] = "flash-command",
         [F2MC8_STOP_TRIM_LOST] = "trim-lost",
+        [F2MC8_STOP_STRICT] = "strict",
     };
 
     return reason < REASONS && names[reason] != NULL ? names[reason] : "";
@@ -583,6 +589,7 @@ int f2mc8_set_policy(f2mc8 *m, uint32_t reason, uint32_t policy)
         case F2MC8_STOP_FLASH_UNKNOWN:
         case F2MC8_STOP_FLASH_IGNORED:
         case F2MC8_STOP_TRIM_LOST:
+        case F2MC8_STOP_STRICT:
             break;
         default:
             return F2MC8_E_UNSUPPORTED;

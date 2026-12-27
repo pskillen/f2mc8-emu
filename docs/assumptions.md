@@ -719,12 +719,12 @@ Page numbers are those of MN702-00009 here.
 ### 54. A command to flash after a flag was cleared
 
 - **Open:** p. 563, 566 and 572 say that clearing the flag of a job that has ended disables further
-  commands. The flow on p. 578 clears no flag between two bytes, and nothing says what enables
-  commands again.
-- **Choice:** a command works all the same.
-- **Why:** otherwise a program could write once per reset, or would need a step that no page describes.
-- **Marked when:** a job begins after RDYIRQ, PGMEND, ERSEND or CEREND was cleared, and no reset command
-  came in between. A program that sends F0 first doesn't rest on it.
+  programming and erasing until a reset command. The sample flows, as on p. 578, clear no flag, so no
+  page shows it happen.
+- **Choice:** the next command to program or erase is ignored: `flash-ignored`. F0 ends that.
+  Version 0.2.0 took the command all the same.
+- **Why:** the pages say it plainly, and F0 costs a program nothing on a chip that doesn't mind.
+- **Marked when:** such a command is met.
 - **Chip test:** write a byte, clear PGMEND, write the next one without F0, and read both.
 
 ### 55. Addresses in commands while two sectors are swapped
@@ -797,3 +797,33 @@ Two more points need a second look at the pages, but are settled there:
   waiting time for the clocks comes before it and depends on the cause of the reset
   (MN702-00009 p. 63 and 64). It isn't part of `cycles`, but [time](time.md) has it, and
   assumption 18 is about it.
+
+### 58. When the flag of a failed job comes
+
+- **Open:** MN702-00009 p. 574-576 draw PGMTO, ERSTO and CERTO rising after HANG, and give no time.
+  Their drawings of jobs that succeed draw the end flags a little late in the same way.
+- **Choice:** two machine clocks after HANG. DQ5 goes up with HANG.
+- **Why:** a program that reads HANG and then at once the flag may miss it here, and may on a chip.
+- **Marked when:** the flag goes up.
+- **Chip test:** write 0F over F0, and store reads of FSR3 and FSR2 in RAM one right after the other.
+
+### 59. How close the writes of a command have to be
+
+- **Open:** MN702-00009 p. 549 says to write them continuously, and no page gives a time or says
+  what a chip does otherwise.
+- **Choice:** more than 100 machine clocks from one write of a command to the next, or an interrupt
+  in between, counts. Only the strict rule `broken-sequence` acts on it; otherwise the command works.
+- **Why:** a routine that writes one command right away needs far fewer, one that waits for
+  something in between far more.
+- **Marked when:** the rule acts.
+- **Chip test:** write a byte with a delay of 1 s before the last write of the command.
+
+### 60. What a job that was made to fail does and leaves
+
+- **Open:** only the programming of a 1 over a 0 fails in a way that the pages describe (assumption
+  53). Nothing says when a worn or faulty chip gives up, or what it leaves.
+- **Choice:** `fail_flash` makes a job give up after the slowest time that 002-04627 p. 89 allows for
+  it. The byte, or all bytes of the sectors, are unknown, as after a power cut (assumption 52).
+- **Why:** a loader has to read and check, or erase again, whatever it finds there.
+- **Marked when:** it gives up.
+- **Chip test:** none without a chip that fails.

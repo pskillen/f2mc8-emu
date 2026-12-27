@@ -80,6 +80,16 @@ void f2mc8_destroy(f2mc8 *m);              /* null is allowed */
 #define F2MC8_FLASH_TYPICAL     0          /* the default */
 #define F2MC8_FLASH_SLOWEST     1
 #define F2MC8_FLASH_SEEDED      2          /* anything between the two */
+/* Stops the run at what the manual forbids, or leaves doubtful, though the chip may well take it: F2MC8_STOP_STRICT.
+   A mask with bit n - 1 for rule n below; 0, the default: none. At any time. */
+#define F2MC8_OPT_STRICT          11u
+#define F2MC8_STRICT_SWRE0_BEFORE_WRE  1u  /* SWRE0 opens a sector while FSR:WRE is 0, MN702-00009 p. 579 */
+#define F2MC8_STRICT_RESET_NOT_ENABLED 2u  /* the reset command to a bank that SWRE0 doesn't enable, p. 540 */
+#define F2MC8_STRICT_SWRE0_WHILE_BUSY  3u  /* SWRE0 closes a sector while a program or erase command runs */
+#define F2MC8_STRICT_BROKEN_SEQUENCE   4u  /* the writes of a command aren't continuous, p. 549 */
+#define F2MC8_STRICT_SWAP_WITH_IRQ     5u  /* FSR:SSEN changes while a flash interrupt is enabled, p. 559 */
+#define F2MC8_STRICT_PLLC_IN_PLL_MODE  6u  /* a write to PLLC in the main CR PLL clock mode, p. 29 */
+#define F2MC8_STRICT_RULES             6u
 /* This one only before the first reset or run, and before an image is loaded: CRTDA, CRTH and CRTL, 8 bits each from the
    top, of a chip for which the image has none. 0x101410 by default. */
 #define F2MC8_OPT_FACTORY_TRIM   10u
@@ -186,12 +196,14 @@ uint8_t *f2mc8_memory(f2mc8 *m);
 #define F2MC8_STOP_FLASH_IGNORED    47u    /* a write to flash that the chip ignores: detail says why. If noted, it does */
 #define F2MC8_STOP_FLASH_COMMAND    48u    /* a write to flash that is no command, or no part of the one begun */
 #define F2MC8_STOP_TRIM_LOST        49u    /* a reset found the trim of the main CR clock erased by a program */
+#define F2MC8_STOP_STRICT           50u    /* a rule of F2MC8_OPT_STRICT, which is the detail */
 
 /* Details of FLASH_IGNORED */
 #define F2MC8_FLASH_NO_WRE       1u        /* FSR:WRE is 0 */
 #define F2MC8_FLASH_NOT_ENABLED  2u        /* by SWRE0, or not any more */
 #define F2MC8_FLASH_IS_BUSY      3u
 #define F2MC8_FLASH_PROTECTED    4u        /* 0x01 at 0xFFFC: only a chip erase is left */
+#define F2MC8_FLASH_FLAG_CLEARED 5u        /* a job's flag was cleared, and no reset command came since */
 /* and of FLASH_COMMAND */
 #define F2MC8_FLASH_NO_COMMAND   1u
 #define F2MC8_FLASH_OTHER_BANK   2u        /* than the writes before it */
@@ -360,11 +372,24 @@ typedef struct f2mc8_log_entry {
 #define F2MC8_LOG_FLASH     3u
 #define F2MC8_FLASH_PROGRAMS   1u          /* it began: addr, and the byte in value */
 #define F2MC8_FLASH_PROGRAMMED 2u          /* it is over */
-#define F2MC8_FLASH_GAVE_UP    3u          /* the byte had 0 where 1 was wanted */
+#define F2MC8_FLASH_GAVE_UP    3u          /* the byte had 0 where 1 was wanted, or it was made to fail: addr and the
+                                              byte, or for an erase addr 0 and the sectors */
 #define F2MC8_FLASH_ERASES     4u          /* value: bit n for SAn; again when a sector is added */
 #define F2MC8_FLASH_ERASED     5u
 #define F2MC8_FLASH_CUT        6u          /* a reset came in between: addr and the byte, or addr 0 and the sectors */
 int f2mc8_log_flash(f2mc8 *m, uint32_t on);
+
+/*
+ * Makes the next command of a kind fail, as a worn or faulty chip's may: it gives up after the slowest time that it
+ * can take, DQ5 and FSR3:HANG go up, then PGMTO, ERSTO or CERTO, and it waits for the reset command. addr: the byte of
+ * a program command, or any address of a sector that an erase takes; F2MC8_ANY_ADDRESS: the next one. One can wait of
+ * each kind. It waits across resets, and is part of a snapshot.
+ */
+#define F2MC8_FAIL_NONE     0u             /* takes both back; addr is ignored */
+#define F2MC8_FAIL_PROGRAM  1u
+#define F2MC8_FAIL_ERASE    2u             /* of sectors, or of the chip */
+#define F2MC8_ANY_ADDRESS   0x10000u
+int f2mc8_fail_flash(f2mc8 *m, uint32_t what, uint32_t addr);
 
 #define F2MC8_READS_STOP  (-1)
 

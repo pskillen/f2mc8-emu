@@ -193,6 +193,9 @@ the moment of an event or an interrupt (3, 12, 16 to 21, 24, 30, 31, 37, 40, 44 
 | 55 Addresses in commands while two sectors are swapped | second | another byte or sector could be written |
 | 56 What the protection byte does to a program's own commands | second | whether the byte is written at all |
 | 57 A trim of the main CR clock other than the factory's | second | as 22: everything runs at a speed that a chip hardly has exactly |
+| 58 When the flag of a failed job comes | second | a loader that reads HANG and at once the flag could miss it |
+| 59 How close the writes of a command have to be | second | only the strict rule marks it: a command could be refused, or not |
+| 60 What a job that was made to fail does and leaves | second | the test made it fail, and expects other bytes |
 
 Some of these were close:
 

@@ -32,7 +32,7 @@
 #define NO_PUSH 0x10000u
 #define SLOTS 4u                   /* events that a use of a block can have booked */
 #define NEVER UINT64_MAX
-#define REASONS 50u                /* one more than the last F2MC8_STOP_ number */
+#define REASONS 51u                /* one more than the last F2MC8_STOP_ number */
 
 /*
  * f2mc8.info also holds what an access needs no further question for. These bits
@@ -115,7 +115,10 @@ enum assumption {
     ASSUME_SWAPPED_ADDRESS = 55,
     ASSUME_PROTECTION = 56,
     ASSUME_OTHER_TRIM = 57,
-    ASSUMPTIONS = 58
+    ASSUME_HANG_FIRST = 58,        /* 58 to 60: src/blocks/flash.c */
+    ASSUME_CONTINUOUS = 59,
+    ASSUME_FAILED_JOB = 60,
+    ASSUMPTIONS = 61
 };
 
 enum start_state { NEVER_RESET, NO_VALID_START, NO_TRIM, STARTED };
@@ -425,6 +428,8 @@ struct f2mc8 {
     bool swapped;
     bool without_code;             /* the access is one of f2mc8_bus_access, no instruction's */
     uint8_t flash_erased;          /* bit n: a program has erased sector n */
+    uint8_t strict;                /* F2MC8_OPT_STRICT */
+    uint32_t fail_program, fail_erase;                 /* f2mc8_fail_flash: an address plus 1, or 0 */
     uint8_t factory[2];            /* CRTH and CRTL with which the main CR clock has its own rate */
     int8_t start_coarse, start_fine;                   /* the trim that the last reset loaded */
     uint32_t unknown;              /* how many bytes nobody can know, and which: a bit for each */
@@ -466,6 +471,8 @@ struct work {
 
 /* True if the step must stop, false if the caller asked for a count instead. */
 bool f2mc8_stops(const f2mc8 *m, struct work *w, uint32_t reason);
+/* The same for a rule of F2MC8_OPT_STRICT: false too if the rule is off. */
+bool f2mc8_breaks(const f2mc8 *m, struct work *w, uint32_t rule);
 
 /*
  * For an access without its MAY_ bit: true if it may happen all the same. If not,

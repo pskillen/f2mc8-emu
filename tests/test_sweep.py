@@ -45,7 +45,9 @@ write:  CALL unlock
 ready:  BBC 0x72:5, ready
         MOV 0x72, #0x02
         RET
-unlock: MOV A, #0xAA
+unlock: MOV A, #0xF0
+        MOV 0x1000, A
+        MOV A, #0xAA
         MOV 0x1AAA, A
         MOV A, #0x55
         MOV 0x1554, A
@@ -129,7 +131,8 @@ class SweepTest(unittest.TestCase):
                       unknown="old")
         self.assertEqual(len(found.failures), 2)
         for time_ps, wanted in zip(seen, (3 * MS, 9 * MS), strict=True):
-            self.assertLess(abs(time_ps - wanted - 2_000_000), 2_000_001)
+            # at the end of the instruction that the point falls in, of a few us each here
+            self.assertTrue(0 <= time_ps - wanted <= 10_000_000, time_ps - wanted)
 
     def test_an_update_that_never_ends(self):
         m = writer()

@@ -39,6 +39,16 @@ _FLASH_EVENTS = {
     lib.FLASH_ERASED: "erased",
     lib.FLASH_CUT: "cut",
 }
+# The rules of Machine(strict=...), in the order of F2MC8_STRICT_ in f2mc8.h: what each forbids.
+STRICT_RULES = {
+    "swre0-before-wre": "SWRE0 opens a sector while FSR:WRE is 0",
+    "reset-not-enabled": "the reset command to a bank that SWRE0 doesn't enable",
+    "swre0-while-busy": "SWRE0 closes a sector while flash is busy",
+    "broken-sequence": "the writes of a command aren't continuous",
+    "swap-with-interrupts": "FSR:SSEN changes while a flash interrupt is enabled",
+    "pllc-in-pll-mode": "PLLC is written in the main CR PLL clock mode",
+}
+_FAILS = {"program": lib.FAIL_PROGRAM, "erase": lib.FAIL_ERASE}
 _TRIM = 0xFFBB  # CRTDA, CRTH and CRTL
 _SECTORS = ("SA0", "SA1", "SA2")
 _PROTECTION = 0xFFFC
@@ -233,8 +243,15 @@ def _explain(stop):
                 2: "SWRE0 doesn't enable that sector, or has been written 0 there since the reset",
                 3: "the last command isn't done",
                 4: "01 at fffc protects the chip",
+                5: "a job's flag has been cleared and no reset command, F0, has come since",
             }[stop.detail]
             return f'{did}, which the chip ignores as {why}; m.note("flash-ignored") counts those'
+        case "strict":
+            rule = list(STRICT_RULES)[stop.detail - 1]
+            return (
+                f'{did}, against the strict rule "{rule}": {STRICT_RULES[rule]}; '
+                'm.note("strict") counts these, and m.strict chooses the rules'
+            )
         case "flash-command":
             why = {
                 1: "is no command to flash, or no part of the one that has begun",
@@ -309,6 +326,16 @@ def _number(name, word, words):
     if type(word) is not str or word not in words:
         raise ValueError(f"{name} must be one of {', '.join(words)}, not {word!r}")
     return words.index(word)
+
+
+def _strict_mask(value):
+    if value is True or value is False:
+        return (1 << len(STRICT_RULES)) - 1 if value else 0
+    names = [value] if isinstance(value, str) else list(value)
+    for name in names:
+        if name not in STRICT_RULES:
+            raise ValueError(f"there is no strict rule {name!r}; they are {', '.join(STRICT_RULES)}")
+    return sum(1 << n for n, rule in enumerate(STRICT_RULES) if rule in names)
 
 
 def _is_stateless(device):
@@ -472,6 +499,9 @@ class Machine:
     docs/flash.md has the others: flash_times is "typical", "slowest" or "seeded"; unknown_flash
     says what a reset leaves where flash is being written or erased, "old", "erased", "intended",
     "random" or "changing"; factory_trim has CRTDA, CRTH and CRTL for an image without them.
+
+    strict, True or names from docs/flash.md, stops the run at what the manual forbids or leaves
+    doubtful, though a chip may well take it.
     """
 
     def __init__(
@@ -491,6 +521,7 @@ class Machine:
         flash_times=None,
         unknown_flash=None,
         factory_trim=None,
+        strict=False,
     ):
         if type(seed) is not int or not 0 <= seed < 1 << 64:
             raise ValueError(f"seed must be 0 to 2**64 - 1, not {seed!r}")
@@ -499,6 +530,7 @@ class Machine:
         self.log_limit = log_limit
         self._library = lib.load()
         self._handle = ctypes.c_void_p()
+        strict = _strict_mask(strict)
         try:
             self._library.f2mc8_create(_c_name(chip), seed, ctypes.byref(self._handle))
         except lib.LibraryError as error:
@@ -522,6 +554,9 @@ class Machine:
         if unknown_flash is not None:
             number = _number("unknown_flash", unknown_flash, UNKNOWN)
             self._set_clock("unknown_flash", lib.OPT_UNKNOWN_FLASH, number)
+        if strict:
+            self._needs_time()
+            self._library.f2mc8_set_option(self._handle, lib.OPT_STRICT, strict)
         if factory_trim is not None:
             values = tuple(factory_trim)
             if len(values) != 3 or any(type(n) is not int or not 0 <= n < 32 for n in values):
@@ -1171,6 +1206,48 @@ class Machine:
         value = 0 if value is None else _address(value, "stack_floor")
         self._library.f2mc8_set_option(self._handle, lib.OPT_STACK_FLOOR, value)
 
+    @property
+    def strict(self) -> frozenset[str]:
+        """The strict rules in force: docs/flash.md has them. Empty, the usual, on chip "cpu".
+
+        Set it to True for all, False for none, or to some names, at any time.
+        """
+        if not self._keeps_time:
+            return frozenset()
+        mask = self._option(lib.OPT_STRICT)
+        return frozenset(rule for n, rule in enumerate(STRICT_RULES) if mask >> n & 1)
+
+    @strict.setter
+    def strict(self, value):
+        mask = _strict_mask(value)
+        self._needs_time()
+        self._library.f2mc8_set_option(self._handle, lib.OPT_STRICT, mask)
+
+    def fail_flash(self, what, addr=None) -> None:
+        """Make the next "program" or "erase" command fail, or with None no command after all.
+
+        It gives up after the slowest time that it can take, sets the flags of a failure and
+        waits for the reset command; the byte or the sectors are unknown, as after a power cut.
+        addr: only a program of that byte, or an erase of the sector that has it. One of each
+        kind can wait, also across resets, and it is part of a snapshot.
+        """
+        self._needs_time()
+        if what is not None and what not in _FAILS:
+            raise ValueError(f"what must be 'program', 'erase' or None, not {what!r}")
+        if addr is not None:
+            if what is None:
+                raise ValueError("None takes back both, and needs no address")
+            _address(addr)
+        number = lib.FAIL_NONE if what is None else _FAILS[what]
+        try:
+            self._library.f2mc8_fail_flash(
+                self._handle, number, lib.ANY_ADDRESS if addr is None else addr
+            )
+        except lib.LibraryError as error:
+            if error.code != lib.E_MEMORY:
+                raise ValueError(f"{self.chip} has no flash that a program writes") from None
+            raise ValueError(f"{addr:04x} isn't flash on {self.chip}") from None
+
     def note(self, reason) -> None:
         """Count this kind of trouble from now on instead of stopping."""
         try:
@@ -1266,6 +1343,9 @@ class Machine:
                     f"{_FLASH_TIMES[self._option(lib.OPT_FLASH_TIME)]} times for flash",
                     f"flash cut while it is written: {self._unknown_flash()}",
                 ]
+                if self.strict:
+                    rules = [rule for rule in STRICT_RULES if rule in self.strict]
+                    found.append(f"strict: {', '.join(rules)}")
                 if self._filled_trim:
                     found.append(
                         "main CR trim filled in, as the image has no bytes at ffbc and ffbd"
