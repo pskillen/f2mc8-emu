@@ -421,6 +421,28 @@ int f2mc8_get_counts(const f2mc8 *m, f2mc8_counts *counts)
     return F2MC8_OK;
 }
 
+/*
+ * Private to the Python binding. Do the first call of a timed run, including
+ * the checks on either side, in one crossing. The binding has ruled out work
+ * waiting in Python. Leave a log from an interrupted call to the normal path.
+ * Return 0 for nothing to do in Python, 1 to handle the stop, 2 to start over.
+ */
+int f2mc8_pair_step(f2mc8 *m, uint64_t until_ps, f2mc8_counts *start, f2mc8_stop *stop)
+{
+    const f2mc8_run_args args = {
+        .size = sizeof args, .flags = F2MC8_RUN_ANNOUNCES, .until_ps = until_ps
+    };
+
+    if (m->time_ps >= until_ps)
+        return 0;
+    if (m->log_count != 0)
+        return 2;
+    f2mc8_get_counts(m, start);
+    m->paused = false;       /* the empty poke at the start of Machine._run_on */
+    f2mc8_run(m, &args, stop);
+    return stop->reason != F2MC8_STOP_TIME || m->log_count != 0;
+}
+
 int f2mc8_restart_lowest_sp(f2mc8 *m)
 {
     if (m == NULL)

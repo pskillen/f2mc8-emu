@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Faster short runs in Python, especially with `Pair`. The timing of both machines and the
+  handover of pin changes stay the same.
+
 ## 0.3.0 (2026-12-27)
 
 From the first real use of the model: a loader that had written SWRE0 before it set WRE passed every

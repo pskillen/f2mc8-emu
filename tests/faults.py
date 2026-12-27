@@ -40,6 +40,7 @@ UARTSIO = "src/blocks/uartsio.c"
 FLASH = "src/blocks/flash.c"
 
 METHODS = {
+    "pair tests": ["-m", "unittest", "-f", "tests.test_pair"],
     "cases": ["-m", "unittest", "tests.test_instruction_cases.InstructionCasesTest.test_cases"],
     "comparison": ["-m", "tests.compare", "--steps", "200000"],
     "other tests": ["-m", "unittest", "-f", "tests.test_machine", "tests.test_running",
@@ -104,7 +105,6 @@ LEFT_OUT = {
     "tests.test_images": "the reading of images, which is in Python",
     "tests.test_instructions": "the processor, against the table in which faults are planted",
     "tests.test_library": "the version and which library is loaded",
-    "tests.test_pair": "two machines side by side, which is in Python",
     "tests.test_peer": "the scripted other side, which is in Python",
     "tests.test_report": "the report, which is in Python",
     "tests.test_second_model": "the comparison, which is a method itself",
@@ -1646,6 +1646,16 @@ FAULTS += [(fault, AROUND) for fault in IN_SYSC]
 FAULTS += [(fault, UART) for fault in IN_THE_UART_SIO]
 FAULTS += [(fault, LIN_UART) for fault in IN_THE_LIN_UART]
 FAULTS += [(fault, IN_FLASH) for fault in FOR_FLASH]
+FAULTS += [(fault, ("pair tests",)) for fault in [
+    Fault("a pair runs a little too far", MACHINE,
+          ".until_ps = until_ps", ".until_ps = until_ps + 100000000u"),
+    Fault("a pair doesn't take the log at the end of a step", MACHINE,
+          "F2MC8_STOP_TIME || m->log_count != 0", "F2MC8_STOP_TIME"),
+    Fault("a pair runs past a log left in the core", MACHINE,
+          "if (m->log_count != 0)\n        return 2;", ""),
+    Fault("a pair misses a stop without a log", MACHINE,
+          "stop->reason != F2MC8_STOP_TIME || m->log_count != 0", "m->log_count != 0"),
+]]
 
 
 class Broken(Exception):
